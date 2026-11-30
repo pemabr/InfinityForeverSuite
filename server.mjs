@@ -12,7 +12,7 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = "0.0.0.0";
-const WOWHEAD_CACHE_PATH = path.join(__dirname, "PluribusData", "Data", "WowheadCache.lua");
+const WOWHEAD_CACHE_PATH = path.join(__dirname, "PluribusCore", "Data", "WowheadCache.lua");
 const CORE_DIR = path.join(__dirname, "PluribusCore");
 const CORE_TOC_PATH = path.join(CORE_DIR, "PluribusCore.toc");
 
@@ -176,7 +176,7 @@ function parseWowheadCacheLua() {
 
 function writeWowheadCacheLua(cache) {
   const lines = [
-    "-- PluribusData Wowhead On-Demand Cache",
+    "-- PluribusCore Wowhead On-Demand Cache",
     "-- Pre-seeded Classic / Warcraft Forever item, quest & NPC reference data",
     "-- Updated live via the companion app's \"Sync from Wowhead\" tool and propagated P2P across the guild!",
     "",
@@ -513,7 +513,7 @@ function renderHtml() {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Pluribus Suite — Warcraft Forever Addon Suite</title>
-  <meta name="description" content="Warcraft Forever 1.60.1 Lua Addon Suite Explorer for all 27 Pluribus* addons." />
+  <meta name="description" content="Warcraft Forever 1.60.1 Lua Addon Suite Explorer for the unified PluribusCore + PluribusWowheadDB suite." />
   <style>
     :root {
       --bg: #0c0e14;
@@ -931,7 +931,7 @@ function renderHtml() {
   <div id="syncModal" class="modal-backdrop">
     <div class="modal">
       <h2>On-Demand Wowhead Classic Data Sync</h2>
-      <p>Pull live item, quest, or NPC data directly from Wowhead into <code>PluribusData/Data/WowheadCache.lua</code>. Once updated and installed by any guild member, the in-game Guild Hive P2P network automatically distributes the new revision to the whole guild.</p>
+      <p>Pull live item, quest, or NPC data directly from Wowhead into <code>PluribusCore/Data/WowheadCache.lua</code>. Once updated and installed by any guild member, the in-game Guild Hive P2P network automatically distributes the new revision to the whole guild.</p>
       <div class="modal-row">
         <select id="whType">
           <option value="item">Item IDs</option>
@@ -965,7 +965,7 @@ function renderHtml() {
         <span id="viewerPath" class="viewer-path">Select a file to inspect</span>
         <span id="viewerInfo">Warcraft Forever 1.60.1 (Lua 5.1)</span>
       </div>
-      <pre id="codeView">-- Copy all 27 Pluribus* folders into your Warcraft Forever Interface/AddOns/ directory.
+      <pre id="codeView">-- Copy PluribusCore (and optional PluribusWowheadDB) into your Warcraft Forever Interface/AddOns/ directory.
 -- Use /pluribus, /hive, /bags, /sos, or click the minimap orb in-game to open the Guild Hive Hub.</pre>
     </section>
   </main>

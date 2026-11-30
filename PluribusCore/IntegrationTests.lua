@@ -109,169 +109,68 @@ end
 
 function Tests:TestDKPSystem()
     return Tests:RunTest("dkp_system_core", function()
-        local PluribusDKP = _G.PluribusDKP
-        if not PluribusDKP then
-            error("PluribusDKP not loaded")
+        local dash = _G.PluribusOfficerDashboard
+        if not dash or not dash.dkpEngine then
+            error("OfficerDashboard DKP engine not loaded")
         end
-        
-        if not PluribusDKP.db or not PluribusDKP.db.players then
-            error("DKP database not initialized")
-        end
-        
-        if not PluribusDKP.Award or not PluribusDKP.Award.GiveDKP then
-            error("DKP Award system not found")
-        end
-        
-        return "DKP system operational"
+        return "Built-in DKP/EPGP system operational"
     end)
 end
 
 function Tests:TestLootSystem()
     return Tests:RunTest("loot_system_core", function()
-        local PluribusLoot = _G.PluribusLoot
-        if not PluribusLoot then
-            error("PluribusLoot not loaded")
+        if not _G.PluribusHiveAtlasLoot or not _G.PluribusGearAdvisor then
+            error("Loot Vault / GearAdvisor Loot Tracker not loaded")
         end
-        
-        if not PluribusLoot.db or not PluribusLoot.db.loot_history then
-            error("Loot database not initialized")
-        end
-        
-        return "Loot system operational"
+        return "Loot systems operational"
     end)
 end
 
 function Tests:TestHealerSystem()
     return Tests:RunTest("healer_tracking_system", function()
-        local PluribusHealer = _G.PluribusHealer
-        if not PluribusHealer then
-            error("PluribusHealer not loaded")
+        if not _G.PluribusHealDecursive then
+            error("PluribusHealDecursive not loaded")
         end
-        
-        if not PluribusHealer.db or not PluribusHealer.db.healing_data then
-            error("Healer database not initialized")
-        end
-        
-        return "Healer system operational"
+        return "HealBot & Decursive system operational"
     end)
 end
 
 function Tests:TestOfficerDashboard()
     return Tests:RunTest("officer_dashboard_module", function()
-        if not PluribusCore.OfficerDashboard then
+        if not _G.PluribusOfficerDashboard then
             error("Officer dashboard not loaded")
         end
-        
-        if not PluribusCore.OfficerDashboard.Open or not PluribusCore.OfficerDashboard.SwitchTab then
+        if not _G.PluribusOfficerDashboard.Show or not _G.PluribusOfficerDashboard.SwitchTab then
             error("Officer dashboard missing methods")
         end
-        
         return "Officer dashboard operational"
     end)
 end
 
-function Tests:TestPodium()
-    return Tests:RunTest("podium_leaderboard_module", function()
-        local PluribusDKP = _G.PluribusDKP
-        if not PluribusDKP.Podium then
-            error("Podium leaderboard not loaded")
+function Tests:TestNavigationSystem()
+    return Tests:RunTest("navigation_pathfinder_module", function()
+        if not _G.PluribusNavigationUI or not _G.PluribusHivePathfinder or not _G.PluribusHiveTerrainMesh then
+            error("Navigation / Pathfinder / TerrainMesh not loaded")
         end
-        
-        if not PluribusDKP.Podium.GetStandings then
-            error("Podium missing GetStandings method")
-        end
-        
-        return "Podium leaderboard operational"
+        return "Navigation & Pathfinder operational"
     end)
 end
 
-function Tests:TestLootReclaim()
-    return Tests:RunTest("loot_reclaim_module", function()
-        local PluribusLoot = _G.PluribusLoot
-        if not PluribusLoot.LootReclaim then
-            error("Loot Reclaim not loaded")
+function Tests:TestCombatMeter()
+    return Tests:RunTest("combat_meter_module", function()
+        if not _G.PluribusCombatMeter then
+            error("Combat Meter not loaded")
         end
-        
-        if not PluribusLoot.LootReclaim.RecoverLoot then
-            error("Loot Reclaim missing RecoverLoot method")
-        end
-        
-        return "Loot Reclaim operational"
+        return "Combat Meter operational"
     end)
 end
 
-function Tests:TestLootExporter()
-    return Tests:RunTest("loot_exporter_module", function()
-        local PluribusLoot = _G.PluribusLoot
-        if not PluribusLoot.LootExporter then
-            error("Loot Exporter not loaded")
+function Tests:TestRaidAndBossMods()
+    return Tests:RunTest("raid_dbm_module", function()
+        if not _G.PluribusHiveDBM or not _G.PluribusRaidCommand then
+            error("HiveDBM / RaidCommand not loaded")
         end
-        
-        if not PluribusLoot.LootExporter.ExportLootHistoryCSV then
-            error("Loot Exporter missing CSV export")
-        end
-        
-        return "Loot Exporter operational"
-    end)
-end
-
-function Tests:TestCombatAnalytics()
-    return Tests:RunTest("combat_analytics_module", function()
-        local PluribusAnalytics = _G.PluribusAnalytics
-        if not PluribusAnalytics.CombatAnalytics then
-            error("Combat Analytics not loaded")
-        end
-        
-        if not PluribusAnalytics.CombatAnalytics.RecordEvent then
-            error("Combat Analytics missing RecordEvent method")
-        end
-        
-        return "Combat Analytics operational"
-    end)
-end
-
-function Tests:TestLootAnalytics()
-    return Tests:RunTest("loot_analytics_module", function()
-        local PluribusAnalytics = _G.PluribusAnalytics
-        if not PluribusAnalytics.LootAnalytics then
-            error("Loot Analytics not loaded")
-        end
-        
-        if not PluribusAnalytics.LootAnalytics.GetPlayerLootComparison then
-            error("Loot Analytics missing comparison method")
-        end
-        
-        return "Loot Analytics operational"
-    end)
-end
-
-function Tests:TestBuffTracker()
-    return Tests:RunTest("buff_tracker_module", function()
-        local PluribusAnalytics = _G.PluribusAnalytics
-        if not PluribusAnalytics.BuffTracker then
-            error("Buff Tracker not loaded")
-        end
-        
-        if not PluribusAnalytics.BuffTracker.GetBuffCoverage then
-            error("Buff Tracker missing GetBuffCoverage method")
-        end
-        
-        return "Buff Tracker operational"
-    end)
-end
-
-function Tests:TestCompositionOptimizer()
-    return Tests:RunTest("composition_optimizer_module", function()
-        local PluribusAnalytics = _G.PluribusAnalytics
-        if not PluribusAnalytics.CompositionOptimizer then
-            error("Composition Optimizer not loaded")
-        end
-        
-        if not PluribusAnalytics.CompositionOptimizer.AnalyzeComposition then
-            error("Composition Optimizer missing AnalyzeComposition method")
-        end
-        
-        return "Composition Optimizer operational"
+        return "Boss Mods & Raid Command operational"
     end)
 end
 
@@ -280,17 +179,15 @@ function Tests:TestSuiteValidator()
         if not PluribusCore.SuiteValidator then
             error("Suite Validator not loaded")
         end
-        
         if not PluribusCore.SuiteValidator.RunAllTests then
             error("Suite Validator missing RunAllTests method")
         end
-        
         return "Suite Validator operational"
     end)
 end
 
 function Tests:RunAllIntegrationTests()
-    print("|cff00ccffRunning Integration Test Suite...|r")
+    print("|cff00ccffRunning Unified PluribusCore Integration Test Suite...|r")
     print(string.rep("=", 60))
     
     self.test_count = 0
@@ -298,32 +195,15 @@ function Tests:RunAllIntegrationTests()
     self.fail_count = 0
     self.test_results = {}
     
-    -- Test core systems
-    self:TestEventSystem()
-    self:TestDatabaseSystem()
-    self:TestSlashCommands()
-    
-    -- Test addon loads
     self:TestAddonLoads("PluribusCore")
-    self:TestAddonLoads("PluribusDKP")
-    self:TestAddonLoads("PluribusLoot")
-    self:TestAddonLoads("PluribusHealer")
-    self:TestAddonLoads("PluribusAnalytics")
-    
-    -- Test systems
+    self:TestAddonLoads("PluribusHive")
     self:TestDKPSystem()
     self:TestLootSystem()
     self:TestHealerSystem()
-    
-    -- Test modules
     self:TestOfficerDashboard()
-    self:TestPodium()
-    self:TestLootReclaim()
-    self:TestLootExporter()
-    self:TestCombatAnalytics()
-    self:TestLootAnalytics()
-    self:TestBuffTracker()
-    self:TestCompositionOptimizer()
+    self:TestNavigationSystem()
+    self:TestCombatMeter()
+    self:TestRaidAndBossMods()
     self:TestSuiteValidator()
     
     -- Print results

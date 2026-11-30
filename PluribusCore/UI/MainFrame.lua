@@ -7,7 +7,7 @@
 --   5. Guild Mail     (In-Addon Inbox/Sent + Write Letter/Message Composer)
 --   6. Guild Tax      (Guild Vault Balance, Auto-Tracking, Mail Tax to Banker, Compliance Ledger & Rate Config)
 --   7. Nav & Guides   (Smart Pathfinder & Map Pins | Auto-Calculated Leveling & Farming Guides)
---   8. Market & Tools (Searchable Guild AH Prices & P2P DB, Raid Cooldowns, All 27 Suite Addons)
+--   8. Market & Tools (Searchable Guild AH Prices & P2P DB, Raid Cooldowns, Unified Suite Modules)
 
 PluribusMainFrame = {
 	currentTab = "Guild Hub",
@@ -44,39 +44,26 @@ local SIDE_TABS = {
 	{ key = "Guild Tax",      lKey = "TAB_TAX",         icon = "Interface\\Icons\\INV_Misc_Coin_02",              title = "Guild Tax",      tooltip = "Guild Treasury Tax Tracker, Auto-Loot/Quest Tax, Pay Banker & Compliance Ledger" },
 	{ key = "Nav & Guides",   lKey = "TAB_NAV",         icon = "Interface\\Icons\\INV_Misc_Map_01",               title = "Nav & Guides",   tooltip = "Smart Azeroth Pathfinder, Map Pins & Auto-Calculated Leveling/Farming Guides" },
 	{ key = "HealBot",        lKey = "TAB_HEALBOT",     icon = "Interface\\Icons\\Spell_Holy_FlashHeal",          title = "HealBot",        tooltip = "HealBot + Decursive: Klick-Heilung, 1-Klick Entzauberung, Live-Raid-Grid & Vorschau (/healbot)" },
-	{ key = "Market & Tools", lKey = "TAB_MARKET",      icon = "Interface\\Icons\\Trade_Engineering",             title = "Market & Tools", tooltip = "Searchable Guild AH Prices & P2P DB, Raid Cooldowns, and All 27 Suite Addons" },
+	{ key = "Market & Tools", lKey = "TAB_MARKET",      icon = "Interface\\Icons\\Trade_Engineering",             title = "Market & Tools", tooltip = "Searchable Guild AH Prices & P2P DB, Raid Cooldowns, and Unified Suite Modules" },
 }
 
--- Direct launcher mapping for all 27 actual Pluribus Suite addons
+-- Direct launcher mapping for integrated PluribusCore modules & PluribusWowheadDB
 local ADDON_LAUNCHERS = {
-	PluribusCore                 = function() PluribusMainFrame:OpenToTab("Guild Hub") end,
-	PluribusAttendance           = function() if _G.PluribusAttendanceUI and _G.PluribusAttendanceUI.Toggle then _G.PluribusAttendanceUI:Toggle() end end,
-	PluribusCalendar             = function() if _G.PluribusCalendarUI and _G.PluribusCalendarUI.Toggle then _G.PluribusCalendarUI:Toggle() end end,
-	PluribusConsumables          = function() if _G.PluribusHiveRestocker and _G.PluribusHiveRestocker.Toggle then _G.PluribusHiveRestocker:Toggle("connoisseur") elseif _G.PluribusConsumablesUI and _G.PluribusConsumablesUI.Toggle then _G.PluribusConsumablesUI:Toggle() end end,
-	PluribusDKP                  = function() if _G.PluribusDKPUI and _G.PluribusDKPUI.Toggle then _G.PluribusDKPUI:Toggle() elseif _G.PluribusDKPUI and _G.PluribusDKPUI.Show then _G.PluribusDKPUI:Show() end end,
-	PluribusData                 = function() if _G.PluribusDataUI and _G.PluribusDataUI.Toggle then _G.PluribusDataUI:Toggle() else PluribusMainFrame:OpenToTab("Market & Tools") end end,
-	PluribusDataCollector        = function() if _G.PluribusDataCollectorUI and _G.PluribusDataCollectorUI.Toggle then _G.PluribusDataCollectorUI:Toggle() else PluribusMainFrame:OpenToTab("Market & Tools") end end,
-	PluribusDetails              = function() if _G.PluribusDetailsUI and _G.PluribusDetailsUI.Toggle then _G.PluribusDetailsUI:Toggle() end end,
-	PluribusEncounter            = function() if _G.PluribusHiveDBM and _G.PluribusHiveDBM.Toggle then _G.PluribusHiveDBM:Toggle() elseif _G.PluribusEncounterUI and _G.PluribusEncounterUI.Toggle then _G.PluribusEncounterUI:Toggle() end end,
-	PluribusGather               = function() if _G.PluribusGatherUI and _G.PluribusGatherUI.Toggle then _G.PluribusGatherUI:Toggle() end end,
-	PluribusGatherPath           = function() if _G.PluribusGatherPathUI and _G.PluribusGatherPathUI.Toggle then _G.PluribusGatherPathUI:Toggle() end end,
-	PluribusGear                 = function() PluribusMainFrame:OpenToTab("GearAdvisor") end,
-	PluribusGearMgr              = function() if _G.PluribusGearMgrUI and _G.PluribusGearMgrUI.Toggle then _G.PluribusGearMgrUI:Toggle() else PluribusMainFrame:OpenToTab("GearAdvisor") end end,
-	PluribusGuide                = function() PluribusMainFrame.navSubTab = "guides" PluribusMainFrame:OpenToTab("Nav & Guides") end,
-	PluribusGuild                = function() if _G.PluribusGuildUI and _G.PluribusGuildUI.Toggle then _G.PluribusGuildUI:Toggle() end end,
-	PluribusHealer               = function() PluribusMainFrame:OpenToTab("HealBot") end,
-	PluribusInventory            = function() PluribusMainFrame:OpenToTab("Bags & Bank") end,
-	PluribusLoot                 = function() if _G.PluribusLootUI and _G.PluribusLootUI.Toggle then _G.PluribusLootUI:Toggle() elseif _G.PluribusLootAuctionUI and _G.PluribusLootAuctionUI.CreateAuctionFrame then _G.PluribusLootAuctionUI:CreateAuctionFrame() end end,
-	PluribusLootHistory          = function() if _G.PluribusLootHistoryUI and _G.PluribusLootHistoryUI.Toggle then _G.PluribusLootHistoryUI:Toggle() elseif _G.PluribusLootUI and _G.PluribusLootUI.Toggle then _G.PluribusLootUI:Toggle() end end,
-	PluribusNavigation           = function() PluribusMainFrame.navSubTab = "compass" PluribusMainFrame:OpenToTab("Nav & Guides") end,
-	PluribusPerformanceAnalytics = function() if _G.PluribusPerformanceUI and _G.PluribusPerformanceUI.Toggle then _G.PluribusPerformanceUI:Toggle() end end,
-	PluribusProfiler             = function() if _G.PluribusProfilerUI and _G.PluribusProfilerUI.Toggle then _G.PluribusProfilerUI:Toggle() end end,
-	PluribusQoL                  = function() if _G.PluribusQoLUI and _G.PluribusQoLUI.Toggle then _G.PluribusQoLUI:Toggle() end end,
-	PluribusQuestie              = function() if _G.PluribusQuestieUI and _G.PluribusQuestieUI.Toggle then _G.PluribusQuestieUI:Toggle() end end,
-	PluribusRaid                 = function() if _G.PluribusRaidUI and _G.PluribusRaidUI.Toggle then _G.PluribusRaidUI:Toggle() end end,
-	PluribusRosterMgr            = function() if _G.PluribusHiveGRM and _G.PluribusHiveGRM.Toggle then _G.PluribusHiveGRM:Toggle() elseif _G.PluribusRosterUI and _G.PluribusRosterUI.Toggle then _G.PluribusRosterUI:Toggle() elseif _G.PluribusOfficerDashboard then _G.PluribusOfficerDashboard:Toggle() end end,
-	PluribusWorldBoss            = function() if _G.PluribusWorldBossUI and _G.PluribusWorldBossUI.Toggle then _G.PluribusWorldBossUI:Toggle() end end,
-	PluribusWowheadDB            = function() if _G.PluribusSettingsPanel and _G.PluribusSettingsPanel.Open then _G.PluribusSettingsPanel:Open("Modules & Data") end end,
+	PluribusCore      = function() PluribusMainFrame:OpenToTab("Guild Hub") end,
+	HiveNavigation    = function() PluribusMainFrame.navSubTab = "compass" PluribusMainFrame:OpenToTab("Nav & Guides") end,
+	HiveGearJudge     = function() PluribusMainFrame:OpenToTab("GearAdvisor") end,
+	HiveHealBot       = function() PluribusMainFrame:OpenToTab("HealBot") end,
+	HiveDBM           = function() if _G.PluribusHiveDBM and _G.PluribusHiveDBM.Toggle then _G.PluribusHiveDBM:Toggle() end end,
+	HiveRaidCommand   = function() if _G.PluribusRaidCommand and _G.PluribusRaidCommand.Toggle then _G.PluribusRaidCommand:Toggle() end end,
+	HiveCombatMeter   = function() if _G.PluribusCombatMeter and _G.PluribusCombatMeter.Toggle then _G.PluribusCombatMeter:Toggle() end end,
+	OfficerDashboard  = function() if _G.PluribusOfficerDashboard and _G.PluribusOfficerDashboard.Toggle then _G.PluribusOfficerDashboard:Toggle() end end,
+	HiveGRM           = function() if _G.PluribusHiveGRM and _G.PluribusHiveGRM.Toggle then _G.PluribusHiveGRM:Toggle() end end,
+	HiveAtlasLoot     = function() if _G.PluribusHiveAtlasLoot and _G.PluribusHiveAtlasLoot.Toggle then _G.PluribusHiveAtlasLoot:Toggle() end end,
+	HiveRestocker     = function() if _G.PluribusHiveRestocker and _G.PluribusHiveRestocker.Toggle then _G.PluribusHiveRestocker:Toggle("restocker") end end,
+	HiveForever       = function() if _G.PluribusHiveForever and _G.PluribusHiveForever.Toggle then _G.PluribusHiveForever:Toggle() end end,
+	HiveCodex         = function() if _G.PluribusCodex and _G.PluribusCodex.Toggle then _G.PluribusCodex:Toggle() end end,
+	HiveAuctionator   = function() PluribusMainFrame:OpenToTab("Market & Tools") end,
+	PluribusWowheadDB = function() if _G.PluribusSettingsPanel and _G.PluribusSettingsPanel.Open then _G.PluribusSettingsPanel:Open("Modules & Data") end end,
 }
 
 function PluribusMainFrame:LaunchAddon(addonName)
@@ -169,9 +156,9 @@ function PluribusMainFrame:Create()
 		{ label = "Forever",   w = 58, fn = function() if _G.PluribusHiveForever then _G.PluribusHiveForever:Toggle() end end },
 		{ label = "Codex",     w = 54, fn = function() if _G.PluribusCodex then _G.PluribusCodex:Toggle() end end },
 		{ label = "Raid/CLM",  w = 68, fn = function() if _G.PluribusRaidCommand then _G.PluribusRaidCommand:Toggle() end end },
-		{ label = "Details",   w = 56, fn = function() if _G.PluribusDetailsUI and _G.PluribusDetailsUI.Toggle then _G.PluribusDetailsUI:Toggle() end end },
-		{ label = "Questie",   w = 58, fn = function() if _G.PluribusQuestieUI and _G.PluribusQuestieUI.Toggle then _G.PluribusQuestieUI:Toggle() end end },
-		{ label = "Gather",    w = 54, fn = function() if _G.PluribusGatherUI and _G.PluribusGatherUI.Toggle then _G.PluribusGatherUI:Toggle() end end },
+		{ label = "DPS",       w = 56, fn = function() if _G.PluribusCombatMeter and _G.PluribusCombatMeter.Toggle then _G.PluribusCombatMeter:Toggle() end end },
+		{ label = "Quests",    w = 58, fn = function() if _G.PluribusHiveForever and _G.PluribusHiveForever.Open then _G.PluribusHiveForever:Open("shortestpath") end end },
+		{ label = "Gather",    w = 54, fn = function() if _G.PluribusHiveForever and _G.PluribusHiveForever.Open then _G.PluribusHiveForever:Open("gathering") end end },
 		{ label = "LootTrack", w = 70, fn = function() local gj = _G.PluribusGearAdvisor or _G.PluribusHiveGearJudge if gj and gj.ToggleLootTracker then gj:ToggleLootTracker() end end },
 		{ label = "Finanz",    w = 54, fn = function() PluribusMainFrame.taxSubTab = "cashflow" PluribusMainFrame:ShowTab(mainFrame, "Guild Tax") end },
 	}
@@ -1660,14 +1647,14 @@ function PluribusMainFrame:ShowNavigationTab(frame)
 				PluribusMainFrame:ShowTab(frame, "Nav & Guides")
 			end)
 		else
-			local lbl = UI:CreateLabel(holder, "Enable PluribusNavigation addon in your WoW AddOns list to use Compass Navigation.", 0.85, 0.72, 0.35)
+			local lbl = UI:CreateLabel(holder, "Hive Navigation Compass is initializing...", 0.85, 0.72, 0.35)
 			lbl:SetPoint("CENTER")
 		end
 	end
 end
 
 -- ============================================================================
--- TAB 7: MARKET & TOOLS (AH Prices & P2P DB | Raid Cooldowns | All 27 Suite Addons)
+-- TAB 7: MARKET & TOOLS (AH Prices & P2P DB | Raid Cooldowns | Suite Modules)
 -- ============================================================================
 function PluribusMainFrame:ShowMarketToolsTab(frame)
 	local UI = _G.PluribusUIFramework
@@ -1883,10 +1870,10 @@ function PluribusMainFrame:ShowMarketToolsTab(frame)
 		local row2 = {
 			{ label = "Loot Vault", w = 78, fn = function() if _G.PluribusHiveAtlasLoot then _G.PluribusHiveAtlasLoot:Toggle() end end },
 			{ label = "Wayfinder", w = 78, fn = function() if _G.PluribusHiveForever then _G.PluribusHiveForever:Toggle() end end },
-			{ label = "Details DPS", w = 82, fn = function() PluribusMainFrame:LaunchAddon("PluribusDetails") end },
-			{ label = "Quest Radar", w = 82, fn = function() PluribusMainFrame:LaunchAddon("PluribusQuestie") end },
-			{ label = "GatherMate", w = 82, fn = function() PluribusMainFrame:LaunchAddon("PluribusGather") end },
-			{ label = "Gather Path", w = 82, fn = function() PluribusMainFrame:LaunchAddon("PluribusGatherPath") end },
+			{ label = "Combat DPS", w = 82, fn = function() if _G.PluribusCombatMeter then _G.PluribusCombatMeter:Toggle() end end },
+			{ label = "Quest Route", w = 82, fn = function() PluribusMainFrame.navSubTab = "compass"; PluribusMainFrame:OpenToTab("Nav & Guides") end },
+			{ label = "Gather Guide", w = 82, fn = function() if _G.PluribusHiveForever then _G.PluribusHiveForever:Open("gathering") end end },
+			{ label = "Officer DKP", w = 82, fn = function() if _G.PluribusOfficerDashboard then _G.PluribusOfficerDashboard:Toggle() end end },
 			{ label = "Finanzamt", w = 76, fn = function() PluribusMainFrame.taxSubTab = "cashflow"; PluribusMainFrame:OpenToTab("Guild Tax") end },
 			{ label = "HealBot+LoS", w = 84, fn = function() PluribusMainFrame:OpenToTab("HealBot") end },
 		}

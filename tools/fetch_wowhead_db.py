@@ -1,35 +1,42 @@
 #!/usr/bin/env python3
 """
-Pluribus Wowhead Classic Database Fetcher & Addon Builder
-=========================================================
-Fetches item, quest, NPC, gathering object (herbs/ores/chests), and spell
-metadata from Wowhead Classic (https://www.wowhead.com/classic) and compiles
-a standalone, zero-dependency World of Warcraft Classic Era / TBC database
-addon (`PluribusWowheadDB`) directly consumed by the Pluribus Suite.
+Pluribus Wowhead Classic Database Fetcher & Addon Builder (v2.0.0)
+==================================================================
+Downloads the FULL World of Warcraft Classic Era database (Items, Quests,
+NPCs & Bosses, Gathering Objects/Nodes, and Spells — ~65,000+ entries) and
+compiles a standalone, zero-dependency WoW Classic Era database addon
+(`PluribusWowheadDB`) inside `tools/PluribusWowheadDB/`.
 
-Credits & Community Inspiration:
-  - Wowhead Classic database & tooltip endpoints
-  - Questie, GatherMate2, AtlasLootClassic, idTip, and Forever DB schemas
+Data Sources & Community Credits:
+  - Wowhead Classic live tooltip CDN (`nether.wowhead.com/classic/tooltip/...`)
+  - pfQuest Classic Era open datasets (`shagu/pfQuest` items, quests, units, objects, zones)
+  - WoW Classic Items open dataset (`nexus-devs/wow-classic-items` item metadata & talents)
+  - Blizzard Classic Era SpellName DB2 via `wago.tools`
+  - Community inspiration: Questie, GatherMate2, AtlasLootClassic, idTip
 
 Usage:
-  python3 tools/fetch_wowhead_db.py --seed-only
-      Builds PluribusWowheadDB immediately from the curated built-in Classic
-      reference seed (offline-safe, zero network calls).
+  python tools/fetch_wowhead_db.py
+      Downloads the FULL Classic Era database (cached in tools/.wowhead_cache/)
+      and builds `tools/PluribusWowheadDB` in ~15-25 seconds.
 
-  python3 tools/fetch_wowhead_db.py --all --delay 0.8 --max-per-category 150
-      Fetches live data from Wowhead Classic tooltips/pages (with local JSON
-      caching in tools/.wowhead_cache/), merges with the curated Classic seed,
-      and writes the full PluribusWowheadDB addon.
+  python tools/fetch_wowhead_db.py --wowhead-enrich --max-per-category 300
+      Builds the full Classic Era database AND enriches entries live via
+      Wowhead Classic tooltips (`nether.wowhead.com`).
 
-  python3 tools/fetch_wowhead_db.py --items 19019,17182,19364 --quests 7488,7489
-      Fetches specific IDs and updates the generated addon.
+  python tools/fetch_wowhead_db.py --items 19019,17182,19340-19380
+      Fetches/enriches specific extra IDs live from Wowhead Classic.
+
+  python tools/fetch_wowhead_db.py --seed-only
+      Instant offline build (<1s) using only the built-in curated Classic seed.
 """
 
 from __future__ import annotations
 
 import argparse
+import csv
 import datetime
 import html
+import io
 import json
 import os
 import re
@@ -42,7 +49,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-SCRIPT_VERSION = "1.2.1"
+SCRIPT_VERSION = "2.0.0"
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
 DEFAULT_OUT_DIR = SCRIPT_DIR / "PluribusWowheadDB"
@@ -56,13 +63,96 @@ USER_AGENT = (
 WOWHEAD_TOOLTIP_URL = "https://nether.wowhead.com/classic/tooltip/{kind}/{entity_id}?dataEnv=4&locale=0"
 WOWHEAD_PAGE_URL = "https://www.wowhead.com/classic/{kind}={entity_id}"
 
+# Open Classic Era Bulk Catalog Mirrors (zero Cloudflare blocks, complete Classic Era coverage)
+PFQUEST_BASE = "https://raw.githubusercontent.com/shagu/pfQuest/master/db"
+BULK_URLS = {
+    "zones_enUS": f"{PFQUEST_BASE}/enUS/zones.lua",
+    "items_enUS": f"{PFQUEST_BASE}/enUS/items.lua",
+    "quests_enUS": f"{PFQUEST_BASE}/enUS/quests.lua",
+    "quests_data": f"{PFQUEST_BASE}/quests.lua",
+    "units_enUS": f"{PFQUEST_BASE}/enUS/units.lua",
+    "units_data": f"{PFQUEST_BASE}/units.lua",
+    "objects_enUS": f"{PFQUEST_BASE}/enUS/objects.lua",
+    "objects_data": f"{PFQUEST_BASE}/objects.lua",
+    "classic_items_json": "https://raw.githubusercontent.com/nexus-devs/wow-classic-items/master/data/json/data.json",
+    "classic_talents_json": "https://raw.githubusercontent.com/nexus-devs/wow-classic-items/master/data/json/talents.json",
+    "wago_builds": "https://wago.tools/api/builds",
+}
+DEFAULT_CLASSIC_ERA_BUILD = "1.15.9.70576"
+
+QUALITY_NAME_TO_INT = {
+    "poor": 0,
+    "common": 1,
+    "uncommon": 2,
+    "rare": 3,
+    "epic": 4,
+    "legendary": 5,
+    "artifact": 6,
+}
+
+# Known Classic Era gathering node keywords -> (profession, required skill)
+GATHERING_HINTS: List[Tuple[str, str, int]] = [
+    ("black lotus", "Herbalism", 300),
+    ("icecap", "Herbalism", 290),
+    ("plaguebloom", "Herbalism", 285),
+    ("mountain silversage", "Herbalism", 280),
+    ("dreamfoil", "Herbalism", 270),
+    ("golden sansam", "Herbalism", 260),
+    ("gromsblood", "Herbalism", 250),
+    ("ghost mushroom", "Herbalism", 245),
+    ("blindweed", "Herbalism", 235),
+    ("sungrass", "Herbalism", 230),
+    ("arthas' tears", "Herbalism", 220),
+    ("purple lotus", "Herbalism", 210),
+    ("firebloom", "Herbalism", 205),
+    ("khadgar's whisker", "Herbalism", 185),
+    ("goldthorn", "Herbalism", 170),
+    ("fadeleaf", "Herbalism", 160),
+    ("wintersbite", "Herbalism", 195),
+    ("liferoot", "Herbalism", 150),
+    ("kingsblood", "Herbalism", 125),
+    ("wild steelbloom", "Herbalism", 115),
+    ("grave moss", "Herbalism", 120),
+    ("bruiseweed", "Herbalism", 100),
+    ("stranglekelp", "Herbalism", 85),
+    ("briarthorn", "Herbalism", 70),
+    ("mageroyal", "Herbalism", 50),
+    ("earthroot", "Herbalism", 15),
+    ("silverleaf", "Herbalism", 1),
+    ("peacebloom", "Herbalism", 1),
+    ("rich thorium", "Mining", 275),
+    ("small thorium", "Mining", 245),
+    ("thorium vein", "Mining", 245),
+    ("ooze covered rich thorium", "Mining", 275),
+    ("ooze covered thorium", "Mining", 245),
+    ("dark iron deposit", "Mining", 230),
+    ("truesilver deposit", "Mining", 230),
+    ("mithril deposit", "Mining", 175),
+    ("gold vein", "Mining", 155),
+    ("iron deposit", "Mining", 125),
+    ("silver vein", "Mining", 75),
+    ("tin vein", "Mining", 65),
+    ("copper vein", "Mining", 1),
+    ("incendicite mineral vein", "Mining", 65),
+    ("floating wreckage", "Fishing", 205),
+    ("school of", "Fishing", 100),
+    ("patch of elemental water", "Fishing", 205),
+    ("oil spill", "Fishing", 150),
+    ("solid chest", "Treasure", 0),
+    ("battered chest", "Treasure", 0),
+    ("large iron bound chest", "Treasure", 0),
+    ("large mithril bound chest", "Treasure", 0),
+    ("large solid chest", "Treasure", 0),
+    ("footlocker", "Treasure", 0),
+]
+
 # ---------------------------------------------------------------------------
-# Curated Classic Era / Forever Seed Dataset
-# Ensures PluribusWowheadDB is immediately rich and functional even offline.
+# Curated Classic Era Seed Dataset
+# Ensures iconic raid items, attunements, bosses, nodes, and world buffs
+# always have hand-verified Classic metadata (and powers --seed-only mode).
 # ---------------------------------------------------------------------------
 
 SEED_ITEMS: Dict[int, Dict[str, Any]] = {
-    # Legendaries & Iconic Weapons
     19019: {"name": "Thunderfury, Blessed Blade of the Windseeker", "q": 5, "ilvl": 80, "slot": "One-Hand", "class": "Sword", "src": "Molten Core / Quest"},
     17182: {"name": "Sulfuras, Hand of Ragnaros", "q": 5, "ilvl": 80, "slot": "Two-Hand", "class": "Mace", "src": "Molten Core / Blacksmithing"},
     22589: {"name": "Atiesh, Greatstaff of the Guardian", "q": 5, "ilvl": 90, "slot": "Two-Hand", "class": "Staff", "src": "Naxxramas / Quest"},
@@ -89,7 +179,6 @@ SEED_ITEMS: Dict[int, Dict[str, Any]] = {
     21670: {"name": "Badge of the Swarmguard", "q": 4, "ilvl": 76, "slot": "Trinket", "class": "Trinket", "src": "Temple of Ahn'Qiraj - Battleguard Sartura"},
     22691: {"name": "Corrupted Ashbringer", "q": 4, "ilvl": 86, "slot": "Two-Hand", "class": "Sword", "src": "Naxxramas - Four Horsemen"},
     23054: {"name": "Gressil, Dawn of Ruin", "q": 4, "ilvl": 89, "slot": "One-Hand", "class": "Sword", "src": "Naxxramas - Kel'Thuzad"},
-    # Attunement Keys & Essential Consumables / Mats
     16309: {"name": "Drakefire Amulet", "q": 3, "ilvl": 60, "slot": "Neck", "class": "Key", "src": "Onyxia Attunement Quest"},
     12344: {"name": "Seal of Ascension", "q": 3, "ilvl": 60, "slot": "Finger", "class": "Key", "src": "UBRS Attunement Quest"},
     11000: {"name": "Shadowforge Key", "q": 2, "ilvl": 52, "slot": "Key", "class": "Key", "src": "Blackrock Depths - Franclorn Forgewright"},
@@ -225,11 +314,11 @@ SEED_SPELLS: Dict[int, Dict[str, Any]] = {
     25899: {"name": "Greater Blessing of Sanctuary", "school": "Raid Buff", "desc": "Reduces damage taken by up to 24"},
     25916: {"name": "Greater Blessing of Might", "school": "Raid Buff", "desc": "+185 Attack Power"},
     25918: {"name": "Greater Blessing of Wisdom", "school": "Raid Buff", "desc": "+33 Mana per 5 sec"},
-    20475: {"name": "Living Bomb", "school": "Boss Mechanic", "desc": "Baron Geddon — run out of raid before 8s detonation!"},
-    18173: {"name": "Burning Adrenaline", "school": "Boss Mechanic", "desc": "Vaelastrasz — instant casts, explodes on death!"},
-    23170: {"name": "Brood Affliction: Bronze", "school": "Boss Mechanic", "desc": "Chromaggus — use Hourglass Sand immediately!"},
-    28089: {"name": "Polarity Shift", "school": "Boss Mechanic", "desc": "Thaddius — stack with matching +/- polarity!"},
-    29204: {"name": "Fungal Creep", "school": "Boss Mechanic", "desc": "Loatheb — +50% Crit, zero threat for 90s"},
+    20475: {"name": "Living Bomb", "school": "Boss Mechanic", "desc": "Baron Geddon - run out of raid before 8s detonation!"},
+    18173: {"name": "Burning Adrenaline", "school": "Boss Mechanic", "desc": "Vaelastrasz - instant casts, explodes on death!"},
+    23170: {"name": "Brood Affliction: Bronze", "school": "Boss Mechanic", "desc": "Chromaggus - use Hourglass Sand immediately!"},
+    28089: {"name": "Polarity Shift", "school": "Boss Mechanic", "desc": "Thaddius - stack with matching +/- polarity!"},
+    29204: {"name": "Fungal Creep", "school": "Boss Mechanic", "desc": "Loatheb - +50% Crit, zero threat for 90s"},
 }
 
 
@@ -252,7 +341,15 @@ def format_duration(seconds: float) -> str:
     return f"{hrs}h {mins:02d}m {secs:02d}s"
 
 
-def render_progress_bar(current: int, total: int, width: int = 22) -> str:
+def format_bytes(num_bytes: float) -> str:
+    if num_bytes < 1024:
+        return f"{int(num_bytes)} B"
+    if num_bytes < 1024 * 1024:
+        return f"{num_bytes / 1024:.1f} KB"
+    return f"{num_bytes / (1024 * 1024):.1f} MB"
+
+
+def render_progress_bar(current: float, total: float, width: int = 16) -> str:
     if total <= 0:
         return "[" + ("#" * width) + "]"
     ratio = max(0.0, min(1.0, current / total))
@@ -296,28 +393,9 @@ class ProgressReporter:
         sys.stderr.write(message + "\n")
         sys.stderr.flush()
 
-    def update(
-        self,
-        *,
-        step_label: str,
-        current: int,
-        total: int,
-        live_count: int,
-        cache_count: int,
-        miss_count: int,
-        eta_seconds: Optional[float],
-        detail: str,
-        emit_line: bool = False,
-    ) -> None:
+    def write_inline(self, line: str, emit_line: bool = False) -> None:
         if self.quiet:
             return
-
-        pct = (100.0 * current / total) if total > 0 else 100.0
-        bar = render_progress_bar(current, total, width=16)
-        eta_txt = format_duration(eta_seconds) if eta_seconds is not None else "--"
-        stats = f"L:{live_count} C:{cache_count} M:{miss_count}"
-        line = f"{step_label} {bar} {pct:5.1f}% ({current}/{total}) {stats} ETA {eta_txt} | {detail}"
-
         if self.verbose or not self.is_tty:
             if self.verbose or emit_line:
                 sys.stdout.write(line + "\n")
@@ -333,6 +411,26 @@ class ProgressReporter:
         self._last_line_len = len(line)
         self._inline_active = True
 
+    def update(
+        self,
+        *,
+        step_label: str,
+        current: int,
+        total: int,
+        live_count: int,
+        cache_count: int,
+        miss_count: int,
+        eta_seconds: Optional[float],
+        detail: str,
+        emit_line: bool = False,
+    ) -> None:
+        pct = (100.0 * current / total) if total > 0 else 100.0
+        bar = render_progress_bar(current, total, width=16)
+        eta_txt = format_duration(eta_seconds) if eta_seconds is not None else "--"
+        stats = f"L:{live_count} C:{cache_count} M:{miss_count}"
+        line = f"{step_label} {bar} {pct:5.1f}% ({current}/{total}) {stats} ETA {eta_txt} | {detail}"
+        self.write_inline(line, emit_line=emit_line)
+
     def finish_inline(self, summary: str) -> None:
         if self.quiet:
             return
@@ -342,7 +440,7 @@ class ProgressReporter:
 
 
 # ---------------------------------------------------------------------------
-# Polite HTTP Client with Local Disk Cache, Preflight & Fast-Fail Safeguards
+# Networking Helpers, Streaming Bulk Downloader & Wowhead Tooltip Client
 # ---------------------------------------------------------------------------
 
 _ORIG_GETADDRINFO = socket.getaddrinfo
@@ -372,16 +470,563 @@ def build_url_opener(no_proxy: bool = False) -> urllib.request.OpenerDirector:
     return urllib.request.build_opener()
 
 
-def _make_request(url: str) -> urllib.request.Request:
-    return urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": USER_AGENT,
-            "Accept": "application/json, text/plain, */*",
-            "Referer": "https://www.wowhead.com/classic/",
-        },
+def _make_request(url: str, referer: Optional[str] = None) -> urllib.request.Request:
+    headers = {
+        "User-Agent": USER_AGENT,
+        "Accept": "application/json, text/plain, */*",
+    }
+    if referer:
+        headers["Referer"] = referer
+    return urllib.request.Request(url, headers=headers)
+
+
+def download_bulk_cached(
+    url: str,
+    cache_path: Path,
+    label: str,
+    reporter: ProgressReporter,
+    timeout: float = 20.0,
+    opener: Optional[urllib.request.OpenerDirector] = None,
+    force_refresh: bool = False,
+) -> Optional[str]:
+    """Download a bulk dataset file with streaming MB progress bar & atomic disk cache."""
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    if cache_path.exists() and cache_path.stat().st_size > 0 and not force_refresh:
+        size_txt = format_bytes(cache_path.stat().st_size)
+        reporter.log(f"  [cache] {label} ({size_txt})")
+        return cache_path.read_text(encoding="utf-8", errors="replace")
+
+    req = _make_request(url)
+    open_fn = opener.open if opener is not None else urllib.request.urlopen
+    t0 = time.monotonic()
+    tmp_path = cache_path.with_suffix(cache_path.suffix + ".part")
+
+    try:
+        with open_fn(req, timeout=timeout) as resp:
+            cl_hdr = resp.headers.get("Content-Length")
+            total_bytes = int(cl_hdr) if (cl_hdr and cl_hdr.isdigit()) else 0
+            downloaded = 0
+            last_ui = 0.0
+            chunks: List[bytes] = []
+
+            while True:
+                block = resp.read(65536)
+                if not block:
+                    break
+                chunks.append(block)
+                downloaded += len(block)
+                now = time.monotonic()
+                if now - last_ui >= 0.12:
+                    elapsed = max(0.01, now - t0)
+                    speed = format_bytes(downloaded / elapsed) + "/s"
+                    if total_bytes > 0:
+                        pct = min(100.0, 100.0 * downloaded / total_bytes)
+                        bar = render_progress_bar(downloaded, total_bytes, width=16)
+                        line = (
+                            f"  [fetch] {label} {bar} {pct:5.1f}% "
+                            f"({format_bytes(downloaded)}/{format_bytes(total_bytes)}) {speed}"
+                        )
+                    else:
+                        line = f"  [fetch] {label} {format_bytes(downloaded)} ({speed})"
+                    reporter.write_inline(line, emit_line=False)
+                    last_ui = now
+
+            raw = b"".join(chunks)
+            tmp_path.write_bytes(raw)
+            tmp_path.replace(cache_path)
+            elapsed = time.monotonic() - t0
+            reporter.finish_inline(
+                f"  [fetch] {label} -- {format_bytes(len(raw))} in {format_duration(elapsed)}"
+            )
+            return raw.decode("utf-8", errors="replace")
+    except Exception as exc:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except Exception:
+                pass
+        reporter.warn(f"  [warn] Failed to download {label} ({type(exc).__name__}: {exc})")
+        return None
+
+
+def resolve_classic_era_build(
+    cache_dir: Path,
+    reporter: ProgressReporter,
+    timeout: float = 10.0,
+    opener: Optional[urllib.request.OpenerDirector] = None,
+    force_refresh: bool = False,
+) -> str:
+    txt = download_bulk_cached(
+        BULK_URLS["wago_builds"],
+        cache_dir / "wago_builds.json",
+        "Classic Era build manifest (wago.tools)",
+        reporter,
+        timeout=timeout,
+        opener=opener,
+        force_refresh=force_refresh,
+    )
+    if txt:
+        try:
+            data = json.loads(txt)
+            era_list = data.get("wow_classic_era")
+            if isinstance(era_list, list) and era_list:
+                first = era_list[0]
+                if isinstance(first, dict) and first.get("version"):
+                    return str(first["version"])
+        except Exception:
+            pass
+    return DEFAULT_CLASSIC_ERA_BUILD
+
+
+# ---------------------------------------------------------------------------
+# Fast Parsers for Full Classic Era Bulk Datasets
+# ---------------------------------------------------------------------------
+
+def lua_unescape(text: str) -> str:
+    return (
+        text.replace('\\"', '"')
+        .replace("\\'", "'")
+        .replace("\\n", " ")
+        .replace("\\r", " ")
+        .replace("\\\\", "\\")
+        .strip()
     )
 
+
+def parse_pf_flat_string_table(lua_text: str) -> Dict[int, str]:
+    """Parse `[123] = "Name",` tables from pfQuest localization Lua files."""
+    out: Dict[int, str] = {}
+    for m in re.finditer(r'^\s*\[(\d+)\]\s*=\s*"((?:\\.|[^"\\])*)"', lua_text, re.M):
+        out[int(m.group(1))] = lua_unescape(m.group(2))
+    return out
+
+
+def parse_pf_quests_enUS(lua_text: str) -> Dict[int, str]:
+    """Parse quest titles (`["T"]`) from pfQuest enUS/quests.lua."""
+    out: Dict[int, str] = {}
+    cur_id: Optional[int] = None
+    id_re = re.compile(r'^\s{2}\[(\d+)\]\s*=\s*\{')
+    title_re = re.compile(r'\["T"\]\s*=\s*"((?:\\.|[^"\\])*)"')
+    for line in lua_text.splitlines():
+        m_id = id_re.match(line)
+        if m_id:
+            cur_id = int(m_id.group(1))
+            continue
+        if cur_id is not None:
+            m_t = title_re.search(line)
+            if m_t:
+                out[cur_id] = lua_unescape(m_t.group(1))
+                cur_id = None
+    return out
+
+
+def parse_pf_quests_data(lua_text: str) -> Dict[int, Dict[str, Any]]:
+    """Parse quest level, min level, race bitmask, and start giver from pfQuest db/quests.lua."""
+    out: Dict[int, Dict[str, Any]] = {}
+    blocks = re.split(r'(?m)^  \[(\d+)\] = \{', lua_text)
+    # blocks = [header, id1, body1, id2, body2, ...]
+    for i in range(1, len(blocks) - 1, 2):
+        qid = int(blocks[i])
+        body = blocks[i + 1]
+        rec: Dict[str, Any] = {}
+        m_lvl = re.search(r'\["lvl"\]\s*=\s*(\d+)', body)
+        if m_lvl:
+            rec["lvl"] = int(m_lvl.group(1))
+        m_min = re.search(r'\["min"\]\s*=\s*(\d+)', body)
+        if m_min:
+            rec["min"] = int(m_min.group(1))
+        m_race = re.search(r'\["race"\]\s*=\s*(\d+)', body)
+        if m_race:
+            mask = int(m_race.group(1))
+            is_ally = bool(mask & 77)
+            is_horde = bool(mask & 178)
+            if is_ally and not is_horde:
+                rec["side"] = "Alliance"
+            elif is_horde and not is_ally:
+                rec["side"] = "Horde"
+            else:
+                rec["side"] = "Both"
+        m_start_u = re.search(r'\["start"\]\s*=\s*\{[^}]*\["U"\]\s*=\s*\{\s*(\d+)', body, re.S)
+        if m_start_u:
+            rec["start_npc"] = int(m_start_u.group(1))
+        out[qid] = rec
+    return out
+
+
+def parse_pf_coords_blocks(
+    lua_text: str,
+    zones: Dict[int, str],
+    collect_all_zones: bool = False,
+) -> Dict[int, Dict[str, Any]]:
+    """Parse pfQuest db/units.lua or db/objects.lua spawn coordinates & level."""
+    out: Dict[int, Dict[str, Any]] = {}
+    blocks = re.split(r'(?m)^  \[(\d+)\] = \{', lua_text)
+    coord_re = re.compile(r'\[\d+\]\s*=\s*\{\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*(\d+)')
+    lvl_re = re.compile(r'\["lvl"\]\s*=\s*"([^"]+)"')
+    for i in range(1, len(blocks) - 1, 2):
+        eid = int(blocks[i])
+        body = blocks[i + 1]
+        rec: Dict[str, Any] = {}
+
+        m_lvl = lvl_re.search(body)
+        if m_lvl:
+            raw_lvl = m_lvl.group(1).strip()
+            if raw_lvl == "??":
+                rec["lvl"] = 63
+                rec["boss"] = True
+            else:
+                m_num = re.search(r'(\d+)$', raw_lvl)
+                if m_num:
+                    lv = int(m_num.group(1))
+                    rec["lvl"] = lv
+                    if lv >= 63:
+                        rec["boss"] = True
+
+        if collect_all_zones:
+            z_seen: List[str] = []
+            for mc in coord_re.finditer(body):
+                zid = int(mc.group(3))
+                zname = zones.get(zid)
+                if zname and zname not in z_seen:
+                    z_seen.append(zname)
+                    if len(z_seen) >= 6:
+                        break
+            if z_seen:
+                rec["zones"] = z_seen
+        else:
+            mc = coord_re.search(body)
+            if mc:
+                rec["x"] = round(float(mc.group(1)), 1)
+                rec["y"] = round(float(mc.group(2)), 1)
+                zid = int(mc.group(3))
+                if zid in zones:
+                    rec["zone"] = zones[zid]
+        out[eid] = rec
+    return out
+
+
+def format_classic_item_source(src: Any) -> str:
+    if not isinstance(src, dict):
+        return ""
+    cat = str(src.get("category") or "").strip()
+    if cat == "Boss Drop":
+        name = str(src.get("name") or "").strip()
+        zone = str(src.get("zone") or "").strip()
+        if name and zone:
+            return f"{zone} - {name}"
+        return name or zone or "Boss Drop"
+    if cat == "Quest":
+        quests = src.get("quests")
+        if isinstance(quests, list) and quests:
+            qname = str(quests[0].get("name") or "").strip()
+            if qname:
+                return f"Quest: {qname}"
+        return "Quest"
+    if cat == "Vendor":
+        return "Vendor"
+    if cat == "Drop":
+        name = str(src.get("name") or "").strip()
+        return f"Drop: {name}" if name else "World Drop"
+    return cat
+
+
+def infer_object_profession(name: str) -> Tuple[str, int]:
+    low = name.lower()
+    for needle, prof, skill in GATHERING_HINTS:
+        if needle in low:
+            return prof, skill
+    return "", 0
+
+
+def build_full_classic_database(
+    cache_dir: Path,
+    reporter: ProgressReporter,
+    timeout: float = 20.0,
+    opener: Optional[urllib.request.OpenerDirector] = None,
+    force_refresh: bool = False,
+    include_tbc: bool = False,
+) -> Tuple[
+    Dict[int, Dict[str, Any]],
+    Dict[int, Dict[str, Any]],
+    Dict[int, Dict[str, Any]],
+    Dict[int, Dict[str, Any]],
+    Dict[int, Dict[str, Any]],
+    bool,
+]:
+    """Download & compile the complete WoW Classic Era database (~65,000+ entries)."""
+    bulk_dir = cache_dir / "bulk"
+    bulk_dir.mkdir(parents=True, exist_ok=True)
+
+    items: Dict[int, Dict[str, Any]] = {}
+    quests: Dict[int, Dict[str, Any]] = {}
+    npcs: Dict[int, Dict[str, Any]] = {}
+    objects: Dict[int, Dict[str, Any]] = {}
+    spells: Dict[int, Dict[str, Any]] = {}
+
+    reporter.log("[1/6 Zones] Downloading Classic Era zone index...")
+    zones_txt = download_bulk_cached(
+        BULK_URLS["zones_enUS"], bulk_dir / "pf_zones_enUS.lua", "Zones (enUS)",
+        reporter, timeout=timeout, opener=opener, force_refresh=force_refresh,
+    )
+    zones = parse_pf_flat_string_table(zones_txt) if zones_txt else {}
+    reporter.log(f"[1/6 Zones] Parsed {len(zones):,} Classic zones.")
+
+    # --- 2. Items ---
+    reporter.log("[2/6 Items] Downloading complete Classic Era item database...")
+    pf_items_txt = download_bulk_cached(
+        BULK_URLS["items_enUS"], bulk_dir / "pf_items_enUS.lua", "pfQuest Classic Items",
+        reporter, timeout=timeout, opener=opener, force_refresh=force_refresh,
+    )
+    classic_items_txt = download_bulk_cached(
+        BULK_URLS["classic_items_json"], bulk_dir / "classic_items.json", "WoW Classic Items Metadata",
+        reporter, timeout=max(timeout, 30.0), opener=opener, force_refresh=force_refresh,
+    )
+    pf_item_names = parse_pf_flat_string_table(pf_items_txt) if pf_items_txt else {}
+    for iid, iname in pf_item_names.items():
+        if iname:
+            items[iid] = {"name": iname}
+
+    if classic_items_txt:
+        try:
+            raw_items = json.loads(classic_items_txt)
+            if isinstance(raw_items, list):
+                for entry in raw_items:
+                    if not isinstance(entry, dict):
+                        continue
+                    iid = entry.get("itemId")
+                    if not isinstance(iid, int):
+                        continue
+                    # Keep Classic Era items (either present in pfQuest 1.12 or ID <= 24500) unless --include-tbc
+                    if not include_tbc and (iid not in pf_item_names and iid > 24500):
+                        continue
+                    name = str(entry.get("name") or pf_item_names.get(iid) or "").strip()
+                    if not name:
+                        continue
+                    rec: Dict[str, Any] = {"name": name}
+                    q_raw = entry.get("quality")
+                    if isinstance(q_raw, str):
+                        rec["q"] = QUALITY_NAME_TO_INT.get(q_raw.lower(), 1)
+                    elif isinstance(q_raw, int):
+                        rec["q"] = q_raw
+                    ilvl = entry.get("itemLevel")
+                    if isinstance(ilvl, int) and ilvl > 0:
+                        rec["ilvl"] = ilvl
+                    slot = str(entry.get("slot") or "").strip()
+                    if slot and slot != "Non-equippable":
+                        rec["slot"] = slot
+                    cls = str(entry.get("subclass") or entry.get("class") or "").strip()
+                    if cls:
+                        rec["class"] = cls
+                    icon = str(entry.get("icon") or "").strip()
+                    if icon:
+                        rec["icon"] = icon
+                    src = format_classic_item_source(entry.get("source"))
+                    if src:
+                        rec["src"] = src
+                    items[iid] = rec
+        except Exception as exc:
+            reporter.warn(f"  [warn] Could not parse classic_items.json ({exc})")
+
+    # Overlay hand-curated Classic seed items while preserving icon if discovered
+    for sid, sdata in SEED_ITEMS.items():
+        merged_item = dict(items.get(sid, {}))
+        merged_item.update(sdata)
+        items[sid] = merged_item
+    reporter.log(f"[2/6 Items] Compiled {len(items):,} Classic Era items.")
+
+    # --- 3. NPCs ---
+    reporter.log("[3/6 NPCs] Downloading complete Classic Era NPC & boss database...")
+    units_en_txt = download_bulk_cached(
+        BULK_URLS["units_enUS"], bulk_dir / "pf_units_enUS.lua", "pfQuest Classic NPC Names",
+        reporter, timeout=timeout, opener=opener, force_refresh=force_refresh,
+    )
+    units_data_txt = download_bulk_cached(
+        BULK_URLS["units_data"], bulk_dir / "pf_units_data.lua", "pfQuest Classic NPC Spawns",
+        reporter, timeout=timeout, opener=opener, force_refresh=force_refresh,
+    )
+    unit_names = parse_pf_flat_string_table(units_en_txt) if units_en_txt else {}
+    unit_meta = parse_pf_coords_blocks(units_data_txt, zones, collect_all_zones=False) if units_data_txt else {}
+
+    for uid, uname in unit_names.items():
+        if not uname:
+            continue
+        low = uname.lower()
+        if "(only gm" in low or "[dnt]" in low or "[ph]" in low:
+            continue
+        rec: Dict[str, Any] = {"name": uname}
+        meta = unit_meta.get(uid)
+        if meta:
+            if "lvl" in meta:
+                rec["lvl"] = meta["lvl"]
+            if meta.get("zone"):
+                rec["zone"] = meta["zone"]
+            if meta.get("boss"):
+                rec["boss"] = True
+        npcs[uid] = rec
+
+    for nid, ndata in SEED_NPCS.items():
+        merged_npc = dict(npcs.get(nid, {}))
+        merged_npc.update(ndata)
+        npcs[nid] = merged_npc
+    reporter.log(f"[3/6 NPCs] Compiled {len(npcs):,} Classic Era NPCs & bosses.")
+
+    # --- 4. Quests ---
+    reporter.log("[4/6 Quests] Downloading complete Classic Era quest database...")
+    quests_en_txt = download_bulk_cached(
+        BULK_URLS["quests_enUS"], bulk_dir / "pf_quests_enUS.lua", "pfQuest Classic Quest Titles",
+        reporter, timeout=timeout, opener=opener, force_refresh=force_refresh,
+    )
+    quests_data_txt = download_bulk_cached(
+        BULK_URLS["quests_data"], bulk_dir / "pf_quests_data.lua", "pfQuest Classic Quest Metadata",
+        reporter, timeout=timeout, opener=opener, force_refresh=force_refresh,
+    )
+    quest_titles = parse_pf_quests_enUS(quests_en_txt) if quests_en_txt else {}
+    quest_meta = parse_pf_quests_data(quests_data_txt) if quests_data_txt else {}
+
+    for qid, qtitle in quest_titles.items():
+        if not qtitle:
+            continue
+        low = qtitle.lower()
+        if "<unused>" in low or "deprecated" in low or "new test again" in low:
+            continue
+        rec = {"name": qtitle}
+        qm = quest_meta.get(qid)
+        if qm:
+            if "lvl" in qm:
+                rec["lvl"] = qm["lvl"]
+            if "min" in qm:
+                rec["min"] = qm["min"]
+            if "side" in qm:
+                rec["side"] = qm["side"]
+            giver_id = qm.get("start_npc")
+            if isinstance(giver_id, int):
+                gname = unit_names.get(giver_id)
+                if gname:
+                    rec["giver"] = gname
+                gm = unit_meta.get(giver_id)
+                if gm:
+                    if gm.get("zone"):
+                        rec["zone"] = gm["zone"]
+                    if "x" in gm and "y" in gm:
+                        rec["x"] = gm["x"]
+                        rec["y"] = gm["y"]
+        quests[qid] = rec
+
+    for qid, qdata in SEED_QUESTS.items():
+        merged_q = dict(quests.get(qid, {}))
+        merged_q.update(qdata)
+        quests[qid] = merged_q
+    reporter.log(f"[4/6 Quests] Compiled {len(quests):,} Classic Era quests.")
+
+    # --- 5. Objects & Gathering Nodes ---
+    reporter.log("[5/6 Objects] Downloading complete Classic Era objects & gathering nodes...")
+    objs_en_txt = download_bulk_cached(
+        BULK_URLS["objects_enUS"], bulk_dir / "pf_objects_enUS.lua", "pfQuest Classic Object Names",
+        reporter, timeout=timeout, opener=opener, force_refresh=force_refresh,
+    )
+    objs_data_txt = download_bulk_cached(
+        BULK_URLS["objects_data"], bulk_dir / "pf_objects_data.lua", "pfQuest Classic Object Spawns",
+        reporter, timeout=timeout, opener=opener, force_refresh=force_refresh,
+    )
+    obj_names = parse_pf_flat_string_table(objs_en_txt) if objs_en_txt else {}
+    obj_meta = parse_pf_coords_blocks(objs_data_txt, zones, collect_all_zones=True) if objs_data_txt else {}
+
+    for oid, oname in obj_names.items():
+        if not oname:
+            continue
+        low = oname.lower()
+        if "doodad_" in low or "[dnt]" in low or "[ph]" in low:
+            continue
+        rec = {"name": oname}
+        prof, skill = infer_object_profession(oname)
+        if prof:
+            rec["prof"] = prof
+        if skill > 0:
+            rec["skill"] = skill
+        om = obj_meta.get(oid)
+        if om and om.get("zones"):
+            rec["zones"] = om["zones"]
+        objects[oid] = rec
+
+    for oid, odata in SEED_OBJECTS.items():
+        merged_o = dict(objects.get(oid, {}))
+        merged_o.update(odata)
+        objects[oid] = merged_o
+    reporter.log(f"[5/6 Objects] Compiled {len(objects):,} Classic Era objects & gathering nodes.")
+
+    # --- 6. Spells ---
+    reporter.log("[6/6 Spells] Downloading complete Classic Era spell database...")
+    era_build = resolve_classic_era_build(
+        bulk_dir, reporter, timeout=timeout, opener=opener, force_refresh=force_refresh,
+    )
+    spell_csv_url = f"https://wago.tools/db2/SpellName/csv?build={era_build}"
+    spell_csv_txt = download_bulk_cached(
+        spell_csv_url, bulk_dir / f"wago_SpellName_{era_build}.csv",
+        f"Blizzard Classic Era SpellName ({era_build})",
+        reporter, timeout=timeout, opener=opener, force_refresh=force_refresh,
+    )
+    talents_txt = download_bulk_cached(
+        BULK_URLS["classic_talents_json"], bulk_dir / "classic_talents.json", "Classic Talents & Spell Metadata",
+        reporter, timeout=timeout, opener=opener, force_refresh=force_refresh,
+    )
+
+    if spell_csv_txt:
+        reader = csv.reader(io.StringIO(spell_csv_txt))
+        next(reader, None)  # skip header
+        for row in reader:
+            if len(row) < 2 or not row[0].isdigit():
+                continue
+            spid = int(row[0])
+            spname = row[1].strip()
+            if not spname:
+                continue
+            low = spname.lower()
+            if "(old)" in low or "(test)" in low or "(dnd)" in low or low.startswith("zzold") or low.startswith("ph "):
+                continue
+            spells[spid] = {"name": spname}
+
+    if talents_txt:
+        try:
+            talents = json.loads(talents_txt)
+            if isinstance(talents, list):
+                for t in talents:
+                    if not isinstance(t, dict) or not isinstance(t.get("id"), int):
+                        continue
+                    spid = t["id"]
+                    name = str(t.get("name") or "").strip()
+                    if not name:
+                        continue
+                    rec = dict(spells.get(spid, {"name": name}))
+                    rec["name"] = name
+                    if t.get("icon"):
+                        rec["icon"] = str(t["icon"])
+                    tt = t.get("tooltip")
+                    if isinstance(tt, list):
+                        desc_parts = [
+                            str(x.get("label") or "").strip()
+                            for x in tt[1:]
+                            if isinstance(x, dict) and x.get("label")
+                        ]
+                        if desc_parts:
+                            rec["desc"] = " · ".join(desc_parts)[:160]
+                    rec.setdefault("school", "Talent")
+                    spells[spid] = rec
+        except Exception as exc:
+            reporter.warn(f"  [warn] Could not parse classic_talents.json ({exc})")
+
+    for spid, spdata in SEED_SPELLS.items():
+        merged_sp = dict(spells.get(spid, {}))
+        merged_sp.update(spdata)
+        spells[spid] = merged_sp
+    reporter.log(f"[6/6 Spells] Compiled {len(spells):,} Classic Era spells.")
+
+    got_bulk = (len(items) > len(SEED_ITEMS)) or (len(quests) > len(SEED_QUESTS)) or (len(spells) > len(SEED_SPELLS))
+    return items, quests, npcs, objects, spells, got_bulk
+
+
+# ---------------------------------------------------------------------------
+# Wowhead Live Tooltip Enricher (for custom IDs or --wowhead-enrich)
+# ---------------------------------------------------------------------------
 
 def preflight_check(
     cache_dir: Path,
@@ -391,7 +1036,7 @@ def preflight_check(
     """Quick single-request connectivity check against Wowhead Classic tooltips."""
     t0 = time.monotonic()
     url = WOWHEAD_TOOLTIP_URL.format(kind="item", entity_id=19019)
-    req = _make_request(url)
+    req = _make_request(url, referer="https://www.wowhead.com/classic/")
     open_fn = opener.open if opener is not None else urllib.request.urlopen
     try:
         with open_fn(req, timeout=min(timeout, 6.0)) as resp:
@@ -421,11 +1066,6 @@ def fetch_json_cached_with_status(
     warn_fn: Optional[Callable[[str], None]] = None,
     opener: Optional[urllib.request.OpenerDirector] = None,
 ) -> Tuple[Optional[Dict[str, Any]], str]:
-    """Fetch a Wowhead tooltip JSON payload with local disk caching.
-
-    Returns (data, status) where status is one of:
-    'cache', 'live', 'miss', 'blocked', 'error'.
-    """
     cache_dir.mkdir(parents=True, exist_ok=True)
     cache_file = cache_dir / f"{kind}_{entity_id}.json"
     if cache_file.exists():
@@ -437,7 +1077,7 @@ def fetch_json_cached_with_status(
             pass
 
     url = WOWHEAD_TOOLTIP_URL.format(kind=kind, entity_id=entity_id)
-    req = _make_request(url)
+    req = _make_request(url, referer="https://www.wowhead.com/classic/")
     open_fn = opener.open if opener is not None else urllib.request.urlopen
 
     last_err: Optional[Exception] = None
@@ -519,9 +1159,6 @@ def parse_item_tooltip(data: Dict[str, Any], fallback: Optional[Dict[str, Any]] 
     if data.get("icon"):
         out["icon"] = str(data["icon"])
     out.setdefault("q", 1)
-    out.setdefault("ilvl", 0)
-    out.setdefault("slot", "")
-    out.setdefault("class", "")
     out.setdefault("src", "Wowhead Classic")
     return out
 
@@ -534,12 +1171,6 @@ def parse_quest_tooltip(data: Dict[str, Any], fallback: Optional[Dict[str, Any]]
     if m_lvl:
         out["lvl"] = int(m_lvl.group(1))
     out.setdefault("lvl", 60)
-    out.setdefault("min", max(1, out["lvl"] - 5))
-    out.setdefault("zone", "Azeroth")
-    out.setdefault("side", "Both")
-    out.setdefault("giver", "")
-    out.setdefault("x", 50)
-    out.setdefault("y", 50)
     return out
 
 
@@ -550,10 +1181,8 @@ def parse_npc_tooltip(data: Dict[str, Any], fallback: Optional[Dict[str, Any]] =
     m_lvl = re.search(r"Level\s+(\d+|\?\?)", tooltip, re.IGNORECASE)
     if m_lvl:
         out["lvl"] = 63 if m_lvl.group(1) == "??" else int(m_lvl.group(1))
-    out.setdefault("lvl", 60)
-    out.setdefault("type", "Humanoid")
-    out.setdefault("zone", "Azeroth")
-    out.setdefault("boss", out.get("lvl", 60) >= 63)
+    if out.get("lvl", 0) >= 63:
+        out["boss"] = True
     return out
 
 
@@ -565,9 +1194,6 @@ def parse_object_tooltip(data: Dict[str, Any], fallback: Optional[Dict[str, Any]
     if m_req:
         out["prof"] = m_req.group(1).title()
         out["skill"] = int(m_req.group(2))
-    out.setdefault("prof", "Object")
-    out.setdefault("skill", 0)
-    out.setdefault("zones", [])
     return out
 
 
@@ -579,13 +1205,11 @@ def parse_spell_tooltip(data: Dict[str, Any], fallback: Optional[Dict[str, Any]]
     tooltip = strip_html(str(data.get("tooltip") or ""))
     if tooltip and not out.get("desc"):
         out["desc"] = tooltip[:160]
-    out.setdefault("school", "Spell")
-    out.setdefault("desc", "")
     return out
 
 
 # ---------------------------------------------------------------------------
-# Safe Lua 5.1 Serializer
+# Safe Lua 5.1 Serializer (Chunked to avoid Lua 5.1 262k constant-pool limit!)
 # ---------------------------------------------------------------------------
 
 def lua_escape(value: str) -> str:
@@ -607,33 +1231,55 @@ def to_lua_value(val: Any) -> str:
     if isinstance(val, str):
         return f'"{lua_escape(val)}"'
     if isinstance(val, (list, tuple)):
-        return "{ " + ", ".join(to_lua_value(v) for v in val) + " }"
+        return "{" + ",".join(to_lua_value(v) for v in val) + "}"
     if isinstance(val, dict):
         parts = []
         for k in sorted(val.keys()):
             v = val[k]
+            if v is None or v == "" or v == []:
+                continue
             if isinstance(k, str) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", k):
-                parts.append(f"{k} = {to_lua_value(v)}")
+                parts.append(f"{k}={to_lua_value(v)}")
             else:
-                parts.append(f"[{to_lua_value(k)}] = {to_lua_value(v)}")
-        return "{ " + ", ".join(parts) + " }"
+                parts.append(f"[{to_lua_value(k)}]={to_lua_value(v)}")
+        return "{" + ",".join(parts) + "}"
     return f'"{lua_escape(str(val))}"'
 
 
-def write_lua_table_file(path: Path, table_name: str, entries: Dict[int, Dict[str, Any]], header_note: str) -> None:
+def write_lua_table_file(
+    path: Path,
+    table_name: str,
+    entries: Dict[int, Dict[str, Any]],
+    header_note: str,
+    chunk_size: int = 2000,
+) -> int:
+    """Write a Lua 5.1 safe table file split into anonymous loader closures.
+
+    Splitting every 2,000 entries into `(function(T) ... end)(DB.<Table>)`
+    prevents WoW Classic's Lua 5.1 VM from ever hitting the 262,144
+    constant-table limit even with 50,000+ entries in one file.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     lines: List[str] = [
         f"-- PluribusWowheadDB :: {header_note}",
-        "-- Auto-generated by tools/fetch_wowhead_db.py — DO NOT hand-edit; re-run script to refresh.",
+        "-- Auto-generated by tools/fetch_wowhead_db.py -- DO NOT hand-edit; re-run script to refresh.",
         "local DB = _G.PluribusWowheadDB",
         "if not DB then return end",
-        f"DB.{table_name} = {{",
+        "local T = {}",
+        f"DB.{table_name} = T",
+        "local function _c(fn) fn(T) end",
     ]
-    for eid in sorted(entries.keys()):
-        lines.append(f"    [{eid}] = {to_lua_value(entries[eid])},")
-    lines.append("}")
+    sorted_ids = sorted(entries.keys())
+    for start in range(0, len(sorted_ids), chunk_size):
+        batch = sorted_ids[start : start + chunk_size]
+        lines.append("_c(function(t)")
+        for eid in batch:
+            lines.append(f"t[{eid}]={to_lua_value(entries[eid])}")
+        lines.append("end)")
     lines.append("")
-    path.write_text("\n".join(lines), encoding="utf-8")
+    content = "\n".join(lines)
+    path.write_text(content, encoding="utf-8")
+    return len(content.encode("utf-8"))
 
 
 def write_addon_files(
@@ -644,6 +1290,7 @@ def write_addon_files(
     objects: Dict[int, Dict[str, Any]],
     spells: Dict[int, Dict[str, Any]],
     source_mode: str,
+    reporter: Optional[ProgressReporter] = None,
 ) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     data_dir = out_dir / "Data"
@@ -654,9 +1301,9 @@ def write_addon_files(
     toc_content = "\n".join([
         "## Interface: 11508, 11507, 11506, 11505, 20505",
         "## Title: |cff00ccffPluribus|r |cffffd100WowheadDB|r",
-        "## Notes: Standalone Classic Era & Forever Wowhead Database for the Pluribus Suite (Items, Quests, NPCs, Gathering Nodes, Spells). Generated by tools/fetch_wowhead_db.py.",
-        "## Author: Pluribus Community (Data: Wowhead Classic)",
-        "## Version: 1.0.0",
+        "## Notes: Complete Standalone Classic Era Database for the Pluribus Suite (Items, Quests, NPCs, Gathering Nodes, Spells). Generated by tools/fetch_wowhead_db.py.",
+        "## Author: Pluribus Community (Data: Wowhead Classic, pfQuest, Classic DB2)",
+        f"## Version: {SCRIPT_VERSION}",
         "## LoadOnDemand: 0",
         "",
         "Init.lua",
@@ -673,10 +1320,10 @@ def write_addon_files(
         "-- ============================================================================",
         "-- PluribusWowheadDB :: Standalone Database Addon for Pluribus Suite",
         "-- Generated by tools/fetch_wowhead_db.py",
-        "-- Credits & Community Inspiration: Wowhead Classic, Questie, GatherMate2, idTip",
+        "-- Credits: Wowhead Classic, pfQuest, wow-classic-items, wago.tools Classic DB2",
         "-- ============================================================================",
         "local DB = {",
-        '    version = "1.0.0",',
+        f'    version = "{SCRIPT_VERSION}",',
         f'    generatedAt = "{generated_iso}",',
         f'    sourceMode = "{lua_escape(source_mode)}",',
         "    Items = {},",
@@ -714,7 +1361,7 @@ def write_addon_files(
         "    return nil",
         "end",
         "",
-        "function DB:FindByName(kind, query)",
+        "function DB:FindByName(kind, query, maxResults)",
         "    local bucket = (kind == 'item' and self.Items)",
         "        or (kind == 'quest' and self.Quests)",
         "        or (kind == 'npc' and self.NPCs)",
@@ -722,10 +1369,12 @@ def write_addon_files(
         "        or (kind == 'spell' and self.Spells)",
         "    if not bucket or not query or query == '' then return {} end",
         "    local needle = string.lower(tostring(query))",
+        "    local limit = tonumber(maxResults) or 100",
         "    local hits = {}",
         "    for id, entry in pairs(bucket) do",
         "        if entry and entry.name and string.find(string.lower(entry.name), needle, 1, true) then",
         "            hits[#hits + 1] = { id = id, data = entry }",
+        "            if #hits >= limit then break end",
         "        end",
         "    end",
         "    return hits",
@@ -734,11 +1383,17 @@ def write_addon_files(
     ])
     (out_dir / "Init.lua").write_text(init_content, encoding="utf-8")
 
-    write_lua_table_file(data_dir / "Items.lua", "Items", items, f"Classic Items ({len(items)})")
-    write_lua_table_file(data_dir / "Quests.lua", "Quests", quests, f"Classic Quests ({len(quests)})")
-    write_lua_table_file(data_dir / "NPCs.lua", "NPCs", npcs, f"Classic NPCs & Bosses ({len(npcs)})")
-    write_lua_table_file(data_dir / "Objects.lua", "Objects", objects, f"Gathering Nodes & Objects ({len(objects)})")
-    write_lua_table_file(data_dir / "Spells.lua", "Spells", spells, f"World Buffs, Flasks & Boss Mechanics ({len(spells)})")
+    files_spec = [
+        ("Items.lua", "Items", items, f"Classic Items ({len(items)})"),
+        ("Quests.lua", "Quests", quests, f"Classic Quests ({len(quests)})"),
+        ("NPCs.lua", "NPCs", npcs, f"Classic NPCs & Bosses ({len(npcs)})"),
+        ("Objects.lua", "Objects", objects, f"Gathering Nodes & Objects ({len(objects)})"),
+        ("Spells.lua", "Spells", spells, f"Classic Spells, Buffs & Mechanics ({len(spells)})"),
+    ]
+    for fname, tname, data_map, note in files_spec:
+        nbytes = write_lua_table_file(data_dir / fname, tname, data_map, note)
+        if reporter is not None:
+            reporter.log(f"  [write] Data/{fname} ({len(data_map):,} entries, {format_bytes(nbytes)})")
 
 
 def parse_id_list(raw: Optional[str]) -> List[int]:
@@ -753,7 +1408,7 @@ def parse_id_list(raw: Optional[str]) -> List[int]:
             a, b = part.split("-", 1)
             if a.isdigit() and b.isdigit():
                 lo, hi = int(a), int(b)
-                if hi >= lo and (hi - lo) <= 500:
+                if hi >= lo and (hi - lo) <= 5000:
                     ids.extend(range(lo, hi + 1))
         elif part.isdigit():
             ids.append(int(part))
@@ -765,7 +1420,9 @@ def build_target_ids(
     extra_ids: Sequence[int],
     max_items: int,
 ) -> List[int]:
-    return list(dict.fromkeys(list(seed_map.keys()) + list(extra_ids)))[:max_items]
+    # Prioritize user-requested extra IDs first, then curated seed IDs
+    ordered = list(dict.fromkeys(list(extra_ids) + list(seed_map.keys())))
+    return ordered[:max_items]
 
 
 class CircuitBreakerError(RuntimeError):
@@ -775,6 +1432,7 @@ class CircuitBreakerError(RuntimeError):
 def enrich_category(
     kind: str,
     ids: Sequence[int],
+    base_map: Dict[int, Dict[str, Any]],
     seed_map: Dict[int, Dict[str, Any]],
     parser,
     cache_dir: Path,
@@ -789,18 +1447,18 @@ def enrich_category(
     opener: Optional[urllib.request.OpenerDirector] = None,
 ) -> Dict[int, Dict[str, Any]]:
     reporter = progress or ProgressReporter()
-    merged: Dict[int, Dict[str, Any]] = {k: dict(v) for k, v in seed_map.items()}
-    target_ids = build_target_ids(seed_map, ids, max_items)
+    merged: Dict[int, Dict[str, Any]] = {k: dict(v) for k, v in base_map.items()}
+    target_ids = list(dict.fromkeys(ids))[:max_items] if ids else build_target_ids(seed_map, [], max_items)
     total = len(target_ids)
-    step_label = f"[{step_index}/{total_steps} {kind}]"
+    step_label = f"[WH {step_index}/{total_steps} {kind}]"
 
     cached_flags = [(cache_dir / f"{kind}_{eid}.json").exists() for eid in target_ids]
     remaining_uncached = sum(1 for is_cached in cached_flags if not is_cached)
     pre_cached = total - remaining_uncached
 
     reporter.log(
-        f"{step_label} Starting {total} {kind}s "
-        f"({pre_cached} cached, {remaining_uncached} to fetch live)..."
+        f"{step_label} Enriching {total} {kind}s via Wowhead "
+        f"({pre_cached} cached, {remaining_uncached} live)..."
     )
 
     live_hits = 0
@@ -819,7 +1477,6 @@ def enrich_category(
         avg_live_sec = (live_elapsed / live_attempts) if live_attempts > 0 else (max(delay, 0.1) + 0.20)
         est_eta = remaining_uncached * avg_live_sec
 
-        # Show what is currently being fetched right away so live delays never look frozen
         if not was_cached and reporter.is_tty and not reporter.verbose:
             reporter.update(
                 step_label=step_label,
@@ -892,7 +1549,7 @@ def enrich_category(
 
         if max_consecutive_errors > 0 and consecutive_errors >= max_consecutive_errors:
             raise CircuitBreakerError(
-                f"Stopped live fetch after {consecutive_errors} consecutive errors "
+                f"Stopped live Wowhead enrichment after {consecutive_errors} consecutive errors "
                 f"(last status: {status} on {kind}:{eid})."
             )
 
@@ -900,7 +1557,7 @@ def enrich_category(
     enriched_total = live_hits + cache_hits
     reporter.finish_inline(
         f"{step_label} Done in {format_duration(elapsed)} -- "
-        f"{len(merged)} total entries ({enriched_total} enriched: "
+        f"{len(merged):,} total entries ({enriched_total} enriched: "
         f"{live_hits} live, {cache_hits} cached, {misses} missed)"
     )
     return merged
@@ -910,25 +1567,28 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     configure_console()
 
     parser = argparse.ArgumentParser(
-        description="Fetch Wowhead Classic data and build the PluribusWowheadDB WoW addon."
+        description="Download the complete WoW Classic Era database and build the PluribusWowheadDB addon."
     )
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT_DIR, help="Output addon directory (default: tools/PluribusWowheadDB)")
-    parser.add_argument("--cache", type=Path, default=DEFAULT_CACHE_DIR, help="Cache directory for Wowhead JSON responses")
-    parser.add_argument("--delay", type=float, default=0.35, help="Polite delay in seconds between live HTTP requests (default: 0.35)")
-    parser.add_argument("--timeout", type=float, default=8.0, help="Per-request HTTP timeout in seconds (default: 8.0)")
-    parser.add_argument("--retries", type=int, default=1, help="Retries per failed request (default: 1)")
-    parser.add_argument("--max-errors", type=int, default=5, help="Abort live fetch after N consecutive errors (default: 5, 0 to disable)")
-    parser.add_argument("--max-per-category", type=int, default=200, help="Max IDs to fetch live per category")
-    parser.add_argument("--seed-only", action="store_true", help="Skip live HTTP requests and build directly from the curated Classic seed")
-    parser.add_argument("--all", action="store_true", help="Live-fetch all categories (items, quests, npcs, objects, spells)")
-    parser.add_argument("--items", type=str, default="", help="Extra item IDs or ranges (e.g. 19019,17182,19340-19380)")
-    parser.add_argument("--quests", type=str, default="", help="Extra quest IDs or ranges")
-    parser.add_argument("--npcs", type=str, default="", help="Extra NPC IDs or ranges")
-    parser.add_argument("--objects", type=str, default="", help="Extra gathering object IDs or ranges")
-    parser.add_argument("--spells", type=str, default="", help="Extra spell IDs or ranges")
+    parser.add_argument("--cache", type=Path, default=DEFAULT_CACHE_DIR, help="Cache directory for downloaded datasets & Wowhead JSON")
+    parser.add_argument("--seed-only", action="store_true", help="Offline mode: build immediately from the built-in curated Classic seed only")
+    parser.add_argument("--refresh", action="store_true", help="Force re-download of cached bulk Classic Era datasets")
+    parser.add_argument("--include-tbc", action="store_true", help="Also include TBC/expansion items beyond Classic Era IDs")
+    parser.add_argument("--wowhead-enrich", action="store_true", help="Also live-enrich curated/custom IDs via Wowhead Classic tooltips")
+    parser.add_argument("--all", action="store_true", help="Download full Classic Era database (default behavior)")
+    parser.add_argument("--items", type=str, default="", help="Extra item IDs or ranges to fetch live from Wowhead (e.g. 19019,17182,19340-19380)")
+    parser.add_argument("--quests", type=str, default="", help="Extra quest IDs or ranges to fetch live from Wowhead")
+    parser.add_argument("--npcs", type=str, default="", help="Extra NPC IDs or ranges to fetch live from Wowhead")
+    parser.add_argument("--objects", type=str, default="", help="Extra gathering object IDs or ranges to fetch live from Wowhead")
+    parser.add_argument("--spells", type=str, default="", help="Extra spell IDs or ranges to fetch live from Wowhead")
+    parser.add_argument("--delay", type=float, default=0.35, help="Polite delay in seconds between live Wowhead tooltip requests (default: 0.35)")
+    parser.add_argument("--timeout", type=float, default=15.0, help="HTTP timeout in seconds (default: 15.0)")
+    parser.add_argument("--retries", type=int, default=1, help="Retries per failed Wowhead tooltip request (default: 1)")
+    parser.add_argument("--max-errors", type=int, default=5, help="Abort live Wowhead enrichment after N consecutive errors (default: 5)")
+    parser.add_argument("--max-per-category", type=int, default=200, help="Max IDs per category for --wowhead-enrich")
     parser.add_argument("--ipv4", action="store_true", help="Force IPv4 DNS resolution (fixes broken IPv6 stalls on some ISPs)")
     parser.add_argument("--no-proxy", action="store_true", help="Bypass system/Windows auto-proxy settings")
-    parser.add_argument("--skip-preflight", action="store_true", help="Skip initial Wowhead connectivity test")
+    parser.add_argument("--skip-preflight", action="store_true", help="Skip Wowhead preflight check during live tooltip enrichment")
     parser.add_argument("--verbose", action="store_true", help="Print a separate progress line for every entity")
     parser.add_argument("--quiet", action="store_true", help="Suppress progress updates and print only the final summary")
     args = parser.parse_args(argv)
@@ -954,118 +1614,102 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     interrupted = False
     aborted_reason: Optional[str] = None
 
-    if not args.seed_only:
-        do_items = args.all or bool(args.items)
-        do_quests = args.all or bool(args.quests)
-        do_npcs = args.all or bool(args.npcs)
-        do_objects = args.all or bool(args.objects)
-        do_spells = args.all or bool(args.spells)
-        if not any([do_items, do_quests, do_npcs, do_objects, do_spells]):
-            do_items = do_quests = do_npcs = do_objects = do_spells = True
-
-        source_mode = "wowhead-live+seed"
-        plan: List[Tuple[str, List[int], Dict[int, Dict[str, Any]], Any]] = []
-        if do_items:
-            plan.append(("item", parse_id_list(args.items), items, parse_item_tooltip))
-        if do_quests:
-            plan.append(("quest", parse_id_list(args.quests), quests, parse_quest_tooltip))
-        if do_npcs:
-            plan.append(("npc", parse_id_list(args.npcs), npcs, parse_npc_tooltip))
-        if do_objects:
-            plan.append(("object", parse_id_list(args.objects), objects, parse_object_tooltip))
-        if do_spells:
-            plan.append(("spell", parse_id_list(args.spells), spells, parse_spell_tooltip))
-
-        planned_total = sum(
-            len(build_target_ids(seed_map, extra_ids, args.max_per_category))
-            for _, extra_ids, seed_map, _ in plan
-        )
-        planned_cached = sum(
-            1
-            for kind, extra_ids, seed_map, _ in plan
-            for eid in build_target_ids(seed_map, extra_ids, args.max_per_category)
-            if (args.cache / f"{kind}_{eid}.json").exists()
-        )
-        planned_live = planned_total - planned_cached
-        est_total_sec = planned_live * (max(args.delay, 0.1) + 0.20)
-
-        reporter.log(
-            f"[PluribusWowheadDB] Mode: {source_mode} | Categories: {', '.join(k for k, _, _, _ in plan)}"
-        )
-        reporter.log(
-            f"[PluribusWowheadDB] Planned: {planned_total} IDs "
-            f"({planned_cached} cached, {planned_live} live @ {args.delay:.2f}s delay, "
-            f"timeout {args.timeout:.0f}s, est. ~{format_duration(est_total_sec)})"
-        )
+    if args.seed_only:
+        reporter.log(f"[PluribusWowheadDB] Mode: {source_mode} (offline seed only) | Output: {args.out}")
+    else:
         reporter.log(f"[PluribusWowheadDB] Cache: {args.cache} | Output: {args.out}")
-
-        can_fetch_live = True
-        if planned_live > 0 and not args.skip_preflight:
-            reporter.log("[PluribusWowheadDB] Testing connection to Wowhead (nether.wowhead.com)...")
-            ok, detail, probe_sec = preflight_check(
+        try:
+            items, quests, npcs, objects, spells, got_bulk = build_full_classic_database(
                 cache_dir=args.cache,
+                reporter=reporter,
                 timeout=args.timeout,
                 opener=opener,
+                force_refresh=args.refresh,
+                include_tbc=args.include_tbc,
             )
-            if ok:
-                reporter.log(f"[PluribusWowheadDB] Connection OK in {format_duration(probe_sec)}: {detail}")
+            if got_bulk:
+                source_mode = "classic-full+seed"
             else:
-                can_fetch_live = False
-                aborted_reason = f"Wowhead unreachable ({detail})"
-                source_mode = "seed-classic"
+                aborted_reason = "Bulk Classic datasets unreachable"
                 reporter.warn(
-                    f"[PluribusWowheadDB] Preflight check failed in {format_duration(probe_sec)}: {detail}\n"
-                    "[PluribusWowheadDB] Hint: try --ipv4 --no-proxy if your network stalls on IPv6/proxy, "
-                    "or use --seed-only for instant offline build.\n"
-                    "[PluribusWowheadDB] Falling back to curated Classic seed dataset..."
+                    "[PluribusWowheadDB] Could not download bulk Classic datasets. "
+                    "Hint: try --ipv4 --no-proxy or check your internet connection."
                 )
 
-        if can_fetch_live:
-            total_steps = len(plan)
-            try:
-                for step_idx, (kind, extra_ids, seed_map, entity_parser) in enumerate(plan, start=1):
-                    enriched = enrich_category(
-                        kind=kind,
-                        ids=extra_ids,
-                        seed_map=seed_map,
-                        parser=entity_parser,
-                        cache_dir=args.cache,
-                        delay=args.delay,
-                        max_items=args.max_per_category,
-                        progress=reporter,
-                        step_index=step_idx,
-                        total_steps=total_steps,
-                        timeout=args.timeout,
-                        retries=args.retries,
-                        max_consecutive_errors=args.max_errors,
-                        opener=opener,
+            extra_items = parse_id_list(args.items)
+            extra_quests = parse_id_list(args.quests)
+            extra_npcs = parse_id_list(args.npcs)
+            extra_objects = parse_id_list(args.objects)
+            extra_spells = parse_id_list(args.spells)
+            want_wh = args.wowhead_enrich or any([extra_items, extra_quests, extra_npcs, extra_objects, extra_spells])
+
+            if want_wh:
+                plan: List[Tuple[str, List[int], Dict[int, Dict[str, Any]], Dict[int, Dict[str, Any]], Any]] = []
+                if args.wowhead_enrich or extra_items:
+                    plan.append(("item", extra_items, items, SEED_ITEMS, parse_item_tooltip))
+                if args.wowhead_enrich or extra_quests:
+                    plan.append(("quest", extra_quests, quests, SEED_QUESTS, parse_quest_tooltip))
+                if args.wowhead_enrich or extra_npcs:
+                    plan.append(("npc", extra_npcs, npcs, SEED_NPCS, parse_npc_tooltip))
+                if args.wowhead_enrich or extra_objects:
+                    plan.append(("object", extra_objects, objects, SEED_OBJECTS, parse_object_tooltip))
+                if args.wowhead_enrich or extra_spells:
+                    plan.append(("spell", extra_spells, spells, SEED_SPELLS, parse_spell_tooltip))
+
+                can_fetch_wh = True
+                if not args.skip_preflight:
+                    reporter.log("[PluribusWowheadDB] Testing Wowhead tooltip connection (nether.wowhead.com)...")
+                    ok, detail, probe_sec = preflight_check(
+                        cache_dir=args.cache, timeout=min(args.timeout, 8.0), opener=opener,
                     )
-                    if kind == "item":
-                        items = enriched
-                    elif kind == "quest":
-                        quests = enriched
-                    elif kind == "npc":
-                        npcs = enriched
-                    elif kind == "object":
-                        objects = enriched
-                    elif kind == "spell":
-                        spells = enriched
-            except CircuitBreakerError as exc:
-                aborted_reason = str(exc)
-                reporter.warn(
-                    f"\n[PluribusWowheadDB] {exc}\n"
-                    "[PluribusWowheadDB] Saving addon with seed + already-fetched data..."
-                )
-            except KeyboardInterrupt:
-                interrupted = True
-                reporter.warn(
-                    "\n[PluribusWowheadDB] Interrupted by user (Ctrl+C). "
-                    "Fetched responses are saved in cache; writing partial addon files..."
-                )
-    else:
-        reporter.log(f"[PluribusWowheadDB] Mode: {source_mode} (offline seed only) | Output: {args.out}")
+                    if ok:
+                        reporter.log(f"[PluribusWowheadDB] Wowhead OK in {format_duration(probe_sec)}: {detail}")
+                    else:
+                        can_fetch_wh = False
+                        reporter.warn(f"[PluribusWowheadDB] Wowhead tooltip preflight failed ({detail}); skipping live enrichment.")
 
-    reporter.log(f"[PluribusWowheadDB] Writing addon files to {args.out}...")
+                if can_fetch_wh:
+                    source_mode = "classic-full+wowhead" if got_bulk else "wowhead-live+seed"
+                    total_steps = len(plan)
+                    for step_idx, (kind, extra_ids, base_map, seed_map, entity_parser) in enumerate(plan, start=1):
+                        enriched = enrich_category(
+                            kind=kind,
+                            ids=extra_ids,
+                            base_map=base_map,
+                            seed_map=seed_map,
+                            parser=entity_parser,
+                            cache_dir=args.cache,
+                            delay=args.delay,
+                            max_items=args.max_per_category,
+                            progress=reporter,
+                            step_index=step_idx,
+                            total_steps=total_steps,
+                            timeout=min(args.timeout, 10.0),
+                            retries=args.retries,
+                            max_consecutive_errors=args.max_errors,
+                            opener=opener,
+                        )
+                        if kind == "item":
+                            items = enriched
+                        elif kind == "quest":
+                            quests = enriched
+                        elif kind == "npc":
+                            npcs = enriched
+                        elif kind == "object":
+                            objects = enriched
+                        elif kind == "spell":
+                            spells = enriched
+        except CircuitBreakerError as exc:
+            aborted_reason = str(exc)
+            reporter.warn(f"\n[PluribusWowheadDB] {exc}\n[PluribusWowheadDB] Saving database with all downloaded entries...")
+        except KeyboardInterrupt:
+            interrupted = True
+            reporter.warn(
+                "\n[PluribusWowheadDB] Interrupted by user (Ctrl+C). "
+                "Downloaded files are cached; writing partial addon files..."
+            )
+
+    reporter.log(f"[PluribusWowheadDB] Writing Lua addon files to {args.out}...")
     write_addon_files(
         out_dir=args.out,
         items=items,
@@ -1074,20 +1718,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         objects=objects,
         spells=spells,
         source_mode=source_mode,
+        reporter=reporter,
     )
 
     total = len(items) + len(quests) + len(npcs) + len(objects) + len(spells)
     elapsed_all = time.monotonic() - run_start
     if interrupted:
         status_tag = "Partial build saved"
-    elif aborted_reason:
+    elif aborted_reason and not (len(items) > len(SEED_ITEMS)):
         status_tag = "Fallback build saved"
     else:
         status_tag = "Generated"
     print(
         f"[PluribusWowheadDB] {status_tag} {args.out} ({source_mode}) in {format_duration(elapsed_all)}: "
-        f"{len(items)} items, {len(quests)} quests, {len(npcs)} NPCs, "
-        f"{len(objects)} objects, {len(spells)} spells ({total} total).",
+        f"{len(items):,} items, {len(quests):,} quests, {len(npcs):,} NPCs, "
+        f"{len(objects):,} objects, {len(spells):,} spells ({total:,} total).",
         flush=True,
     )
     print(

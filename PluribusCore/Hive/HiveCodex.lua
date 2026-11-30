@@ -4,7 +4,7 @@
 --   * Attune (Classic attunement step-by-step quest/key progress & guild attunement sync)
 --   * Blizzard Dungeon Journal / Classic Dungeon Journal (boss tactics by role & ability overview)
 --   * Instance Atlas / Atlas (wing layouts, boss ordering, entrance coordinates & quick loot jumps)
---   * Questie (quest radar & database bridge via PluribusWowheadDB / PluribusQuestie)
+--   * Quest & Zone Database Bridge via PluribusWowheadDB & HiveNetworkDB
 -- Strict Lua 5.1, zero CLEU, 100% Blizzard-taint-free.
 
 PluribusCodex = {

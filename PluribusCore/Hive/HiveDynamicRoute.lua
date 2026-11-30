@@ -187,11 +187,11 @@ local function LookupQuestCoords(questID, questTitle, fallbackZone, isComplete)
 		end
 	end
 
-	-- 2. Optional QuestieDB / PluribusQuestIntegration coordinates
-	if _G.PluribusQuestIntegration and _G.PluribusQuestIntegration.GetObjectiveLocations and questID then
-		local ok, locs = pcall(_G.PluribusQuestIntegration.GetObjectiveLocations, _G.PluribusQuestIntegration, questID)
-		if ok and type(locs) == "table" and locs[1] and locs[1].zone then
-			return CanonicalZone(locs[1].zone), tonumber(locs[1].x) or 50, tonumber(locs[1].y) or 50
+	-- 2. Optional PluribusWowheadDB quest coordinates
+	if _G.PluribusWowheadDB and _G.PluribusWowheadDB.quests and questID then
+		local qd = _G.PluribusWowheadDB.quests[questID]
+		if type(qd) == "table" and qd.zone and qd.x and qd.y then
+			return CanonicalZone(qd.zone), tonumber(qd.x) or 50, tonumber(qd.y) or 50
 		end
 	end
 

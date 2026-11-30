@@ -21,178 +21,82 @@ function Validator:Initialize()
 end
 
 function Validator:RegisterTests()
-    -- Core addon loading tests
+    -- Core addon & infrastructure tests
     self:RegisterTest("core_load", "PluribusCore loads", function()
-        return PluribusCore ~= nil
+        return _G.PluribusCore ~= nil
     end)
-    
-    self:RegisterTest("dkp_load", "PluribusDKP loads", function()
-        return PluribusDKP ~= nil
+
+    self:RegisterTest("ui_framework", "UIFramework active", function()
+        return _G.PluribusUIFramework ~= nil
     end)
-    
-    self:RegisterTest("loot_load", "PluribusLoot loads", function()
-        return PluribusLoot ~= nil
+
+    self:RegisterTest("error_logger", "ErrorLogger active", function()
+        return _G.PluribusErrorLogger ~= nil
     end)
-    
-    self:RegisterTest("healer_load", "PluribusHealer loads", function()
-        return PluribusHealer ~= nil
-    end)
-    
-    self:RegisterTest("encounter_load", "PluribusEncounterDatabase loads", function()
-        return PluribusEncounterDatabase ~= nil
-    end)
-    
-    -- DKP system tests
-    self:RegisterTest("dkp_engine", "DKP engine functional", function()
-        return PluribusDKP and PluribusDKP.Engine ~= nil
-    end)
-    
-    self:RegisterTest("dkp_balance", "Player balance tracking works", function()
-        if not PluribusDKP or not PluribusDKP.db then
-            return false
-        end
-        return type(PluribusDKP.db.players) == "table"
-    end)
-    
-    self:RegisterTest("decay_system", "Decay system active", function()
-        return PluribusDKP and PluribusDKP.Decay ~= nil
-    end)
-    
-    self:RegisterTest("audit_system", "Point audit system active", function()
-        return PluribusDKP and PluribusDKP.PointAudit ~= nil
-    end)
-    
-    self:RegisterTest("weekly_caps", "Weekly caps system active", function()
-        return PluribusDKP and PluribusDKP.WeeklyCaps ~= nil
-    end)
-    
-    self:RegisterTest("hard_caps", "Hard cap/minimum GP system active", function()
-        return PluribusDKP and PluribusDKP.HardCapMinGP ~= nil
-    end)
-    
-    self:RegisterTest("completion_awards", "Completion awards system active", function()
-        return PluribusDKP and PluribusDKP.CompletionAwards ~= nil
-    end)
-    
-    -- Loot system tests
-    self:RegisterTest("loot_engine", "Loot engine functional", function()
-        return PluribusLoot and PluribusLoot.AuctionEngine ~= nil
-    end)
-    
-    self:RegisterTest("loot_pricing", "Loot pricing system active", function()
-        return PluribusLoot and PluribusLoot.PricingEngine ~= nil
-    end)
-    
-    self:RegisterTest("bid_notification", "Bid notification system active", function()
-        return PluribusLoot and PluribusLoot.BidNotification ~= nil
-    end)
-    
-    self:RegisterTest("loot_queue", "Loot queue display active", function()
-        return PluribusLoot and PluribusLoot.LootQueueDisplay ~= nil
-    end)
-    
-    self:RegisterTest("epgp_system", "EPGP system functional", function()
-        return PluribusLoot and PluribusLoot.EPGP ~= nil
-    end)
-    
-    -- Healer system tests
-    self:RegisterTest("healer_frames", "Healer raid frames active", function()
-        return PluribusHealer and PluribusHealer.HealerFrames ~= nil
-    end)
-    
-    self:RegisterTest("click_casting", "Click-casting system active", function()
-        return PluribusHealer and PluribusHealer.ClickCasting ~= nil
-    end)
-    
-    self:RegisterTest("heal_prediction", "Healing prediction system active", function()
-        return PluribusHealer and PluribusHealer.HealingPrediction ~= nil
-    end)
-    
-    self:RegisterTest("aura_tracking", "Aura tracking system active", function()
-        return PluribusHealer and PluribusHealer.AuraTracking ~= nil
-    end)
-    
-    -- Raid management tests
-    self:RegisterTest("encounter_db", "Encounter database populated", function()
-        if not PluribusEncounterDatabase or not PluribusEncounterDatabase.db then
-            return false
-        end
-        return table.getn(PluribusEncounterDatabase.db) > 50
-    end)
-    
-    self:RegisterTest("guild_roster", "Guild roster system active", function()
-        return PluribusGuildRoster ~= nil
-    end)
-    
-    self:RegisterTest("analytics", "Analytics system active", function()
-        return PluribusAnalytics ~= nil
-    end)
-    
-    -- Infrastructure tests
+
     self:RegisterTest("messaging", "Event messaging system active", function()
-        return PluribusCore and PluribusCore.Events ~= nil
+        return _G.PluribusMessaging ~= nil
     end)
-    
-    self:RegisterTest("performance_monitor", "Performance monitoring active", function()
-        return PluribusCore and PluribusCore.PerformanceOptimizer ~= nil
-    end)
-    
-    self:RegisterTest("compat_matrix", "Compatibility matrix active", function()
-        return PluribusCore and PluribusCore.CompatibilityMatrix ~= nil
-    end)
-    
+
     self:RegisterTest("saved_vars", "SavedVariables persistence active", function()
-        return PluribusDKPDB ~= nil and PluribusLootDB ~= nil
+        return _G.PluribusCoreDB ~= nil
     end)
-    
-    -- Data integrity tests
-    self:RegisterTest("guild_name_exists", "Guild name in database", function()
-        if not PluribusDKPDB or not PluribusDKPDB.guild_name then
-            return false
-        end
-        return string.len(PluribusDKPDB.guild_name) > 0
+
+    -- Hive-Mind & integrated module tests
+    self:RegisterTest("hive_comms", "HiveComms guild mesh active", function()
+        return _G.PluribusHive ~= nil
     end)
-    
-    self:RegisterTest("player_data_valid", "Player data structure valid", function()
-        if not PluribusDKPDB or not PluribusDKPDB.players then
-            return false
-        end
-        for player_name, player_data in pairs(PluribusDKPDB.players) do
-            if type(player_data) ~= "table" then
-                return false
-            end
-        end
-        return true
+
+    self:RegisterTest("hive_network_db", "HiveNetworkDB active", function()
+        return _G.PluribusHiveNetworkDB ~= nil
     end)
-    
-    self:RegisterTest("audit_trail_exists", "Audit trail being logged", function()
-        if not PluribusDKPDB or not PluribusDKPDB.transactions then
-            return false
-        end
-        return table.getn(PluribusDKPDB.transactions) > 0
+
+    self:RegisterTest("hive_navigation", "HiveNavigation compass & map pins active", function()
+        return _G.PluribusNavigationUI ~= nil and _G.PluribusHivePathfinder ~= nil and _G.PluribusHiveTerrainMesh ~= nil
     end)
-    
-    -- Cross-addon integration tests
-    self:RegisterTest("dkp_loot_integration", "DKP and Loot systems integrated", function()
-        -- Check if loot system can read DKP balances
-        if not PluribusLoot or not PluribusDKP then
-            return false
-        end
-        return true
+
+    self:RegisterTest("hive_gear_judge", "GearAdvisor & LootTracker active", function()
+        return _G.PluribusGearAdvisor ~= nil
     end)
-    
-    self:RegisterTest("healer_core_integration", "Healer and Core systems integrated", function()
-        if not PluribusHealer or not PluribusCore then
-            return false
-        end
-        return true
+
+    self:RegisterTest("hive_healbot", "HealBot & Decursive active", function()
+        return _G.PluribusHealDecursive ~= nil
     end)
-    
-    self:RegisterTest("analytics_integration", "Analytics integrated with other systems", function()
-        if not PluribusAnalytics then
-            return false
-        end
-        return true
+
+    self:RegisterTest("hive_dbm", "Boss Mods (HiveDBM) active", function()
+        return _G.PluribusHiveDBM ~= nil
+    end)
+
+    self:RegisterTest("hive_grm", "Guild Roster Manager (HiveGRM) active", function()
+        return _G.PluribusHiveGRM ~= nil
+    end)
+
+    self:RegisterTest("hive_raid_cmd", "Raid Command & CLM active", function()
+        return _G.PluribusRaidCommand ~= nil
+    end)
+
+    self:RegisterTest("hive_combat_meter", "Combat Meter (DPS/HPS) active", function()
+        return _G.PluribusCombatMeter ~= nil
+    end)
+
+    self:RegisterTest("hive_forever", "Wayfinder & Guides (HiveForever) active", function()
+        return _G.PluribusHiveForever ~= nil
+    end)
+
+    self:RegisterTest("hive_codex", "Codex (Attune/Journal/Atlas) active", function()
+        return _G.PluribusCodex ~= nil
+    end)
+
+    self:RegisterTest("officer_dashboard", "Officer Dashboard & built-in DKP/EPGP engine active", function()
+        return _G.PluribusOfficerDashboard ~= nil and _G.PluribusOfficerDashboard.dkpEngine ~= nil
+    end)
+
+    self:RegisterTest("performance_monitor", "Performance monitoring active", function()
+        return _G.PluribusPerformanceOptimizer ~= nil
+    end)
+
+    self:RegisterTest("compat_matrix", "Compatibility matrix active", function()
+        return _G.PluribusCompatibilityMatrix ~= nil
     end)
 end
 

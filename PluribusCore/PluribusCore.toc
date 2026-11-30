@@ -4,7 +4,7 @@
 ## Author: Pluribus Suite Team
 ## Version: 1.1.0
 ## SavedVariables: PluribusCoreDB
-## OptionalDeps: PluribusWowheadDB, Questie, QuestieDB, WowHeadDB, WoWHeadDB, GathererDB, GatherMate2
+## OptionalDeps: PluribusWowheadDB
 ## X-Category: Utility
 ## X-License: MIT
 
@@ -34,6 +34,8 @@ OfficerDashboard.lua
 
 UI\UIFramework.lua
 
+Data\WowheadCache.lua
+
 Hive\HiveComms.lua
 Hive\HiveNetworkDB.lua
 Hive\HiveInventory.lua
@@ -46,11 +48,13 @@ Hive\HiveGuildTransit.lua
 Hive\HivePathfinder.lua
 Hive\HiveTerrainMesh.lua
 Hive\HiveDynamicRoute.lua
+Hive\HiveNavigation.lua
 Hive\HiveMentions.lua
 Hive\HiveGearJudge.lua
 Hive\HiveDistress.lua
 Hive\HiveCooldowns.lua
 Hive\HiveRaidTools.lua
+Hive\HiveCombatMeter.lua
 Hive\HiveHealBot.lua
 Hive\HiveLFG.lua
 Hive\HiveAuction.lua

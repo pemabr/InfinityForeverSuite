@@ -40,8 +40,160 @@ local function EnsureUI()
 	return _G.PluribusUIFramework
 end
 
+local function EnsureDKPStore()
+	_G.PluribusCoreDB = _G.PluribusCoreDB or {}
+	if type(_G.PluribusCoreDB.officerDKP) ~= "table" then
+		_G.PluribusCoreDB.officerDKP = {
+			system_type = "epgp",
+			min_gp = 100,
+			players = {},
+		}
+	end
+	if type(_G.PluribusCoreDB.officerDKP.players) ~= "table" then
+		_G.PluribusCoreDB.officerDKP.players = {}
+	end
+	return _G.PluribusCoreDB.officerDKP
+end
+
+local BuiltinDKPEngine = {
+	callbacks = {},
+}
+
+function BuiltinDKPEngine:RegisterCallback(fn)
+	if type(fn) == "function" then
+		table.insert(self.callbacks, fn)
+	end
+end
+
+function BuiltinDKPEngine:Fire(event, ...)
+	for _, fn in ipairs(self.callbacks) do
+		pcall(fn, event, ...)
+	end
+end
+
+function BuiltinDKPEngine:GetSystemType()
+	return EnsureDKPStore().system_type or "epgp"
+end
+
+function BuiltinDKPEngine:SetSystemType(sys)
+	local st = EnsureDKPStore()
+	st.system_type = tostring(sys or "epgp"):lower()
+	self.system_type = st.system_type
+	self:Fire("system_changed", st.system_type)
+end
+
+function BuiltinDKPEngine:GetPlayer(name)
+	local st = EnsureDKPStore()
+	local clean = tostring(name or ""):gsub("%-.+$", "")
+	return st.players[clean]
+end
+
+function BuiltinDKPEngine:AddPlayer(name, class, level)
+	local st = EnsureDKPStore()
+	local clean = tostring(name or ""):gsub("%-.+$", "")
+	if clean == "" then return nil end
+	if not st.players[clean] then
+		st.players[clean] = {
+			name = clean,
+			class = class or "UNKNOWN",
+			level = tonumber(level) or 60,
+			ep = 0,
+			gp = st.min_gp or 100,
+		}
+		self:Fire("player_added", clean)
+	elseif class and class ~= "UNKNOWN" and st.players[clean].class == "UNKNOWN" then
+		st.players[clean].class = class
+	end
+	return st.players[clean]
+end
+
+function BuiltinDKPEngine:AwardEP(name, amount, reason)
+	local p = self:GetPlayer(name) or self:AddPlayer(name)
+	if not p then return 0 end
+	local amt = tonumber(amount) or 0
+	p.ep = math.max(0, (tonumber(p.ep) or 0) + amt)
+	return p.ep
+end
+
+function BuiltinDKPEngine:AwardGP(name, amount, itemName, reason)
+	local st = EnsureDKPStore()
+	local p = self:GetPlayer(name) or self:AddPlayer(name)
+	if not p then return 0 end
+	local amt = tonumber(amount) or 0
+	p.gp = math.max(st.min_gp or 100, (tonumber(p.gp) or (st.min_gp or 100)) + amt)
+	return p.gp
+end
+
+function BuiltinDKPEngine:ApplyEPDecay(pct)
+	local st = EnsureDKPStore()
+	pct = math.max(1, math.min(50, tonumber(pct) or 10))
+	local factor = (100 - pct) / 100
+	local minGp = st.min_gp or 100
+	for _, p in pairs(st.players) do
+		p.ep = math.floor((tonumber(p.ep) or 0) * factor + 0.5)
+		p.gp = math.max(minGp, math.floor((tonumber(p.gp) or minGp) * factor + 0.5))
+	end
+end
+
+function BuiltinDKPEngine:GetStats()
+	local st = EnsureDKPStore()
+	local count = 0
+	for _ in pairs(st.players) do count = count + 1 end
+	return { total_players = count }
+end
+
+function BuiltinDKPEngine:GetRankedPlayers()
+	local st = EnsureDKPStore()
+	local minGp = st.min_gp or 100
+	local out = {}
+	for _, p in pairs(st.players) do
+		local ep = tonumber(p.ep) or 0
+		local gp = math.max(minGp, tonumber(p.gp) or minGp)
+		table.insert(out, {
+			name = p.name,
+			class = p.class,
+			ep = ep,
+			gp = gp,
+			priority = ep / gp,
+		})
+	end
+	table.sort(out, function(a, b)
+		if a.priority ~= b.priority then return a.priority > b.priority end
+		return a.ep > b.ep
+	end)
+	return out
+end
+
+Dashboard.dkpEngine = BuiltinDKPEngine
+
 local function GetDKPEngine()
-	return _G.PluribusDKPEngine
+	BuiltinDKPEngine.system_type = BuiltinDKPEngine:GetSystemType()
+	return BuiltinDKPEngine
+end
+
+function Dashboard:AdjustPlayerDKP(playerName, delta, reason)
+	local player = NormalizePlayer(playerName or "")
+	local amt = tonumber(delta) or 0
+	if player == "" or amt == 0 then return false end
+	local engine = GetDKPEngine()
+	if not engine:GetPlayer(player) then
+		engine:AddPlayer(player, LookupClassForMember(player) or "UNKNOWN", 60)
+	end
+	local beforeEp = (engine:GetPlayer(player) and engine:GetPlayer(player).ep) or 0
+	engine:AwardEP(player, amt, reason or "Raid Award")
+	local afterEp = (engine:GetPlayer(player) and engine:GetPlayer(player).ep) or (beforeEp + amt)
+	self:RecordTransaction({
+		category = "DKP",
+		action = amt >= 0 and "EP_AWARD" or "DKP_SPEND",
+		player = player,
+		amount = amt,
+		unit = "DKP",
+		beforeVal = beforeEp,
+		afterVal = afterEp,
+		reason = tostring(reason or "Raid Award"),
+		source = "OfficerDashboard",
+	})
+	return true
 end
 
 local function TrimStr(s)
@@ -346,28 +498,6 @@ function Dashboard:AttachAuditHooks()
 		end)
 	end
 
-	if _G.PluribusLootHistory and _G.PluribusLootHistory.RegisterCallback and not _G.PluribusLootHistory._plbOfficerAuditHooked then
-		_G.PluribusLootHistory._plbOfficerAuditHooked = true
-		pcall(function()
-			_G.PluribusLootHistory:RegisterCallback(function(event, entry)
-				if event == "loot_awarded" and type(entry) == "table" then
-					Dashboard:RecordTransaction({
-						timestamp = tonumber(entry.timestamp) or time(),
-						category = "LOOT",
-						action = "LOOT_DIST",
-						player = entry.playerName or "Unknown",
-						amount = tonumber(entry.value) or 0,
-						unit = "GP",
-						itemName = entry.itemName or "Unknown Item",
-						itemLink = entry.itemLink,
-						reason = entry.reason or "Loot Distribution",
-						source = "LootHistory",
-					})
-				end
-			end)
-		end)
-	end
-
 	if _G.PluribusMessaging and _G.PluribusMessaging.Subscribe and not self.hooksAttached then
 		self.hooksAttached = true
 		pcall(function()
@@ -456,101 +586,7 @@ function Dashboard:GetUnifiedTransactions(filters)
 		AddIfNew(tx)
 	end
 
-	-- 2. Historical PointAudit entries (if PluribusDKP PointAudit has older records)
-	if _G.PluribusPointAudit and type(_G.PluribusPointAudit.transactionLog) == "table" then
-		for _, entry in ipairs(_G.PluribusPointAudit.transactionLog) do
-			if type(entry) == "table" then
-				local t = tostring(entry.type or "award"):lower()
-				local act = (t == "spend") and "DKP_SPEND" or (t == "decay" and "DECAY" or "DKP_AWARD")
-				local cat = (t == "decay" or t == "adjust") and "AUDIT" or "DKP"
-				AddIfNew({
-					id = "PA-" .. tostring(entry.id or 0),
-					timestamp = tonumber(entry.timestamp) or 0,
-					category = cat,
-					action = act,
-					player = NormalizePlayer(entry.player or "Unknown"),
-					officer = NormalizePlayer(entry.admin or "System"),
-					amount = tonumber(entry.amount) or 0,
-					unit = "DKP",
-					beforeVal = tonumber(entry.before),
-					afterVal = tonumber(entry.after),
-					itemName = "",
-					reason = tostring(entry.reason or ""),
-					source = tostring(entry.source or "PointAudit"),
-				})
-			end
-		end
-	end
-
-	-- 3. Historical PluribusDKPPoints session entries
-	if _G.PluribusDKPPoints and type(_G.PluribusDKPPoints.point_history) == "table" then
-		for idx, tr in ipairs(_G.PluribusDKPPoints.point_history) do
-			if type(tr) == "table" then
-				AddIfNew({
-					id = "PT-" .. tostring(idx),
-					timestamp = tonumber(tr.epoch) or time(),
-					category = "DKP",
-					action = tostring(tr.type or "DKP_AWARD"):upper(),
-					player = NormalizePlayer(tr.player or "Unknown"),
-					officer = "DKP",
-					amount = tonumber(tr.amount) or 0,
-					unit = tostring(tr.type or "DKP"):upper(),
-					itemName = "",
-					reason = tostring(tr.reason or ""),
-					source = "DKPPoints",
-				})
-			end
-		end
-	end
-
-	-- 4. Historical PluribusLootHistory entries
-	if _G.PluribusLootHistory and type(_G.PluribusLootHistory.lootLog) == "table" then
-		for idx, entry in ipairs(_G.PluribusLootHistory.lootLog) do
-			if type(entry) == "table" then
-				AddIfNew({
-					id = "LH-" .. tostring(idx),
-					timestamp = tonumber(entry.timestamp) or time(),
-					category = "LOOT",
-					action = "LOOT_DIST",
-					player = NormalizePlayer(entry.playerName or "Unknown"),
-					officer = "MasterLooter",
-					amount = tonumber(entry.value) or 0,
-					unit = "GP",
-					itemName = tostring(entry.itemName or "Unknown Item"),
-					itemLink = entry.itemLink,
-					reason = tostring(entry.reason or "Loot Distribution"),
-					source = tostring(entry.source or "LootHistory"),
-				})
-			end
-		end
-	end
-
-	-- 5. Closed PluribusLootAuctions history
-	if _G.PluribusLootAuctions and _G.PluribusLootAuctions.GetAuctionHistory then
-		local ok, hist = pcall(function() return _G.PluribusLootAuctions:GetAuctionHistory(100) end)
-		if ok and type(hist) == "table" then
-			for idx, a in ipairs(hist) do
-				if type(a) == "table" then
-					AddIfNew({
-						id = "AUC-" .. tostring(a.id or idx),
-						timestamp = tonumber(a.closedAt or a.timestamp) or time(),
-						category = "LOOT",
-						action = "AUCTION_WIN",
-						player = NormalizePlayer(a.winner or "No Bids"),
-						officer = NormalizePlayer(a.createdBy or "Auctioneer"),
-						amount = tonumber(a.winningBid) or 0,
-						unit = "DKP",
-						itemName = tostring(a.itemName or "Unknown Item"),
-						itemLink = a.itemLink,
-						reason = string.format("Auction (%s)", tostring(a.biddingMode or "open")),
-						source = "LootAuction",
-					})
-				end
-			end
-		end
-	end
-
-	-- 6. Guild Tax Vault history (from PluribusHiveTax)
+	-- 2. Guild Tax Vault history (from PluribusHiveTax)
 	if _G.PluribusHive and _G.PluribusHive.GetDB then
 		local hdb = _G.PluribusHive:GetDB()
 		local taxHist = hdb and hdb.tax and hdb.tax.history
@@ -1043,16 +1079,16 @@ function Dashboard:ShowOverview(parent)
 	end)
 	openTxBtn:SetPoint("LEFT", openAwardBtn, "RIGHT", 10, 0)
 
-	local openAuctionsBtn = UI:CreateButton(parent, "Open Auction UI", 154, 26, function()
-		if _G.PluribusLootAuctionUI and _G.PluribusLootAuctionUI.CreateAuctionFrame then
-			_G.PluribusLootAuctionUI:CreateAuctionFrame()
-		end
+	local openAuctionsBtn = UI:CreateButton(parent, "Loot Audits", 154, 26, function()
+		Dashboard:SwitchTab("loot_audits")
 	end)
 	openAuctionsBtn:SetPoint("LEFT", openTxBtn, "RIGHT", 10, 0)
 
-	local openDkpBtn = UI:CreateButton(parent, "Open DKP Window", 154, 26, function()
-		if _G.PluribusDKPUI and _G.PluribusDKPUI.Show then
-			_G.PluribusDKPUI:Show()
+	local openDkpBtn = UI:CreateButton(parent, "CLM & Raid DKP", 154, 26, function()
+		if _G.PluribusRaidCommand and _G.PluribusRaidCommand.Open then
+			_G.PluribusRaidCommand:Open("clm")
+		else
+			Dashboard:SwitchTab("dkp_management")
 		end
 	end)
 	openDkpBtn:SetPoint("LEFT", openAuctionsBtn, "RIGHT", 10, 0)
@@ -1584,17 +1620,6 @@ function Dashboard:ShowTransactionHistory(parent)
 					reason = rsn ~= "" and rsn or "Manual Loot Distribution",
 					source = "OfficerDashboard",
 				})
-				if _G.PluribusLootHistory and _G.PluribusLootHistory.LogLootAward then
-					pcall(function()
-						_G.PluribusLootHistory:LogLootAward({
-							playerName = pl,
-							itemName = itemTxt,
-							value = costVal,
-							reason = rsn,
-							source = "OfficerDashboard",
-						})
-					end)
-				end
 			else
 				Dashboard:RecordTransaction({
 					category = "AUDIT",

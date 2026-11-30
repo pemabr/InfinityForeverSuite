@@ -1432,7 +1432,7 @@ function PluribusSettingsPanel:ShowCategory(shell, category)
 
 	elseif category == "Shortcuts & Guide" then
 		local tips = {
-			{ "Circular Infinity Minimap Orb", "Left-Click: Guild Hub (/pluribus) · Right-Click: Settings · Shift+Right-Click: Officer Console." },
+			{ "Circular Pluribus Minimap Orb", "Left-Click: Guild Hub (/pluribus) · Right-Click: Settings · Shift+Right-Click: Officer Console." },
 			{ "Self-Contained Error Logger & Copy-Paste (/plberrors, /errors)", "Protokolliert Lua-Fehler & Stacktraces dauerhaft in SavedVariables mit 1-Klick 'Alles markieren (Strg+C)' Fenster." },
 			{ "Guild Chat @Mentions", "Type @Player, @Mage, @Dwarf, @Alchemy, @Healer, or @guild in /g! Sound queues during combat/instances & skips if they already replied." },
 			{ "Dungeon Finder Smart LFG Tab", "Open WoW's Dungeon Finder (I) -> click the Smart Guild LFG side tab to post & join guild groups." },

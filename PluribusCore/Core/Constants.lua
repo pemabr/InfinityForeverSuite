@@ -5,16 +5,19 @@ PLURIBUS_SUITE_VERSION = "2.2.0"
 PLURIBUS_SUITE_NAME = "Pluribus Suite"
 PLURIBUS_CORE_NAME = "PluribusCore"
 
--- Feature module names
+-- Integrated PluribusCore feature module names
 PLURIBUS_FEATURES = {
-	LOOT = "PluribusLoot",
-	GUILD = "PluribusGuild",
-	RAID = "PluribusRaid",
-	GATHER = "PluribusGather",
-	GUIDE = "PluribusGuide",
-	GEAR = "PluribusGear",
-	QOL = "PluribusQoL",
-	DATA = "PluribusData",
+	HIVE = "PluribusHive",
+	NAVIGATION = "PluribusHiveNavigation",
+	PROFESSIONS = "PluribusHiveProfessions",
+	GEAR = "PluribusGearAdvisor",
+	RAID = "PluribusRaidCommand",
+	HEALBOT = "PluribusHealDecursive",
+	MARKET = "PluribusHiveAuctionator",
+	CODEX = "PluribusCodex",
+	OFFICER = "PluribusOfficerDashboard",
+	COMBAT_METER = "PluribusCombatMeter",
+	DATA = "PluribusWowheadDB",
 }
 
 -- Event namespaces to prevent conflicts

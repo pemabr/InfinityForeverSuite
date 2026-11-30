@@ -275,7 +275,6 @@ function PluribusRaidCommand:AwardRaidPoints(points, reason)
 	points = tonumber(points) or 10
 	reason = tostring(reason or "Raid Boss Kill")
 	local count = 0
-	local dkp = _G.PluribusDKP or _G.PluribusDKPManager
 	local recipients = {}
 
 	if IsInRaid and IsInRaid() then
@@ -295,9 +294,7 @@ function PluribusRaidCommand:AwardRaidPoints(points, reason)
 
 	for nm in pairs(recipients) do
 		count = count + 1
-		if dkp and dkp.AddPoints then
-			pcall(dkp.AddPoints, dkp, nm, points, reason)
-		elseif _G.PluribusOfficerDashboard and _G.PluribusOfficerDashboard.AdjustPlayerDKP then
+		if _G.PluribusOfficerDashboard and _G.PluribusOfficerDashboard.AdjustPlayerDKP then
 			pcall(_G.PluribusOfficerDashboard.AdjustPlayerDKP, _G.PluribusOfficerDashboard, nm, points, reason)
 		end
 	end
@@ -569,26 +566,30 @@ function PluribusRaidCommand:RefreshWindow()
 		end)
 		b2:SetPoint("LEFT", b1, "RIGHT", 6, 0)
 
-		local b3 = UI:CreateButton(topCard, "DKP / EPGP Fenster", 136, 26, function()
-			if _G.PluribusDKPUI and _G.PluribusDKPUI.Toggle then _G.PluribusDKPUI:Toggle()
-			elseif _G.PluribusOfficerDashboard and _G.PluribusOfficerDashboard.Toggle then _G.PluribusOfficerDashboard:Toggle() end
+		local b3 = UI:CreateButton(topCard, "DKP / EPGP Ledger", 136, 26, function()
+			if _G.PluribusOfficerDashboard then
+				_G.PluribusOfficerDashboard.current_tab = "dkp_management"
+				_G.PluribusOfficerDashboard:Show()
+			end
 		end)
 		b3:SetPoint("LEFT", b2, "RIGHT", 6, 0)
 
-		local b4 = UI:CreateButton(topCard, "Loot-Auktion", 112, 26, function()
-			if _G.PluribusLootUI and _G.PluribusLootUI.Toggle then _G.PluribusLootUI:Toggle()
-			elseif _G.PluribusLootAuctionUI and _G.PluribusLootAuctionUI.CreateAuctionFrame then _G.PluribusLootAuctionUI:CreateAuctionFrame() end
+		local b4 = UI:CreateButton(topCard, "Loot-Audit", 112, 26, function()
+			if _G.PluribusOfficerDashboard then
+				_G.PluribusOfficerDashboard.current_tab = "loot_audits"
+				_G.PluribusOfficerDashboard:Show()
+			end
 		end)
 		b4:SetPoint("LEFT", b3, "RIGHT", 6, 0)
 
-		local b5 = UI:CreateButton(topCard, "Loot-Verlauf öffnen", 142, 24, function()
-			if _G.PluribusLootHistoryUI and _G.PluribusLootHistoryUI.Toggle then _G.PluribusLootHistoryUI:Toggle()
-			elseif _G.PluribusLootUI and _G.PluribusLootUI.Toggle then _G.PluribusLootUI:Toggle() end
+		local b5 = UI:CreateButton(topCard, "Loot-Tracker öffnen", 142, 24, function()
+			local gj = _G.PluribusGearAdvisor or _G.PluribusHiveGearJudge
+			if gj and gj.ToggleLootTracker then gj:ToggleLootTracker() end
 		end)
 		b5:SetPoint("TOPLEFT", topCard, "TOPLEFT", 10, -64)
 
-		local b6 = UI:CreateButton(topCard, "Anwesenheit (Attendance)", 168, 24, function()
-			if _G.PluribusAttendanceUI and _G.PluribusAttendanceUI.Toggle then _G.PluribusAttendanceUI:Toggle() end
+		local b6 = UI:CreateButton(topCard, "Gilden-Roster (GRM)", 168, 24, function()
+			if _G.PluribusHiveGRM and _G.PluribusHiveGRM.Toggle then _G.PluribusHiveGRM:Toggle() end
 		end)
 		b6:SetPoint("LEFT", b5, "RIGHT", 6, 0)
 

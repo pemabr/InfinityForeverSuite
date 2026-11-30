@@ -112,13 +112,10 @@ function PerformanceOptimizer:ProfileFrame()
 	-- Get memory usage (approximation using GC stats)
 	local gcMem = collectgarbage("count")
 	
-	-- Profile key addons
+	-- Profile active suite addons
 	local addons = {
 		"PluribusCore",
-		"PluribusDKP",
-		"PluribusLoot",
-		"PluribusRaid",
-		"PluribusGuild",
+		"PluribusWowheadDB",
 	}
 	
 	for _, addonName in ipairs(addons) do

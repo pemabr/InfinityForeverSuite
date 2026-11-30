@@ -669,7 +669,7 @@ function PluribusUIFramework:CreateFrame(name, parent, width, height, titleText,
 		local crest = header:CreateTexture(nil, "ARTWORK")
 		crest:SetSize(24, 24)
 		crest:SetPoint("LEFT", header, "LEFT", 8, 0)
-		crest:SetTexture("Interface\\AddOns\\PluribusCore\\Media\\InfinityOrb")
+		crest:SetTexture("Interface\\AddOns\\PluribusCore\\Media\\PluribusOrb")
 		frame.headerCrest = crest
 
 		local title = header:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
@@ -1856,7 +1856,7 @@ function PluribusUIFramework:CreateMinimapButton()
 		return _G.PluribusMinimapButton
 	end
 
-	-- True circular minimap orb with custom glowing Infinity symbol (zero ugly square box!)
+	-- True circular minimap orb with custom glowing Pluribus emblem (zero ugly square box!)
 	local btn = CreateFrame("Button", "PluribusMinimapButton", Minimap)
 	btn:SetSize(32, 32)
 	btn:SetFrameStrata("MEDIUM")
@@ -1870,10 +1870,10 @@ function PluribusUIFramework:CreateMinimapButton()
 	local savedAngle = (_G.PluribusHive and _G.PluribusHive.GetConfig and tonumber(_G.PluribusHive:GetConfig().minimapAngle)) or math.rad(215)
 	PositionOnRim(savedAngle)
 
-	-- Circular Infinity Orb texture (64x64 anti-aliased RGBA TGA)
+	-- Circular Pluribus Orb texture (64x64 anti-aliased RGBA TGA)
 	local orbIcon = btn:CreateTexture(nil, "ARTWORK")
 	orbIcon:SetAllPoints(btn)
-	orbIcon:SetTexture("Interface\\AddOns\\PluribusCore\\Media\\InfinityOrb")
+	orbIcon:SetTexture("Interface\\AddOns\\PluribusCore\\Media\\PluribusOrb")
 	btn.orbIcon = orbIcon
 
 	-- Authentic circular WoW minimap hover halo

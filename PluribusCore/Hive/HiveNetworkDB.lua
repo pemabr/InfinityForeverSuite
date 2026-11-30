@@ -402,12 +402,12 @@ function PluribusHiveNetworkDB:Initialize()
 		end
 	end)
 
-	-- Late-load support if PluribusData loads after PluribusCore
+	-- Late-load support if PluribusWowheadDB loads after PluribusCore
 	local f = CreateFrame("Frame")
 	pcall(f.RegisterEvent, f, "ADDON_LOADED")
 	pcall(f.RegisterEvent, f, "PLAYER_ENTERING_WORLD")
 	f:SetScript("OnEvent", function(_, event, addonName)
-		if event == "ADDON_LOADED" and (addonName == "PluribusData" or addonName == "WoWHeadDB" or addonName == "QuestieDB") then
+		if event == "ADDON_LOADED" and (addonName == "PluribusWowheadDB" or addonName == "WoWHeadDB" or addonName == "QuestieDB") then
 			PluribusHiveNetworkDB:SeedFromWowheadCache()
 		elseif event == "PLAYER_ENTERING_WORLD" then
 			PluribusHiveNetworkDB:SeedFromWowheadCache()

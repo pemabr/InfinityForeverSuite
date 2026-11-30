@@ -139,7 +139,15 @@ local function InitializePluribusCore()
 		pcall(function() _G.PluribusHive:Initialize() end)
 	end
 
-	-- Clean Pluribus-branded global API aliases (100% backwards-compatible with legacy Hive globals)
+	-- Initialize built-in Navigation Compass & Combat Meter
+	if _G.PluribusNavigationUI and _G.PluribusNavigationUI.Initialize then
+		pcall(function() _G.PluribusNavigationUI:Initialize() end)
+	end
+	if _G.PluribusCombatMeter and _G.PluribusCombatMeter.Initialize then
+		pcall(function() _G.PluribusCombatMeter:Initialize() end)
+	end
+
+	-- Clean Pluribus-branded global API aliases
 	if _G.PluribusHiveAuctionator then _G.PluribusMarket = _G.PluribusHiveAuctionator end
 	if _G.PluribusHiveAtlasLoot then _G.PluribusLootVault = _G.PluribusHiveAtlasLoot end
 	if _G.PluribusHiveConnoisseur then _G.PluribusProvisions = _G.PluribusHiveConnoisseur end
@@ -152,14 +160,42 @@ local function InitializePluribusCore()
 	if _G.PluribusHiveTax then _G.PluribusTreasury = _G.PluribusHiveTax end
 	if _G.PluribusHiveGearJudge then _G.PluribusLootTracker = _G.PluribusHiveGearJudge end
 
-	-- Register core self
-	_G.PluribusCore:RegisterAddon("PluribusCore", {
-		version = PLURIBUS_SUITE_VERSION or "2.0.0",
-		author = "Pluribus",
-		description = "Guild Hive-Mind Hub, unified UI framework, storage, and comms",
-		category = "Core",
-		enabled = true,
-	})
+	-- Register unified PluribusCore & integrated Hive modules
+	local suiteVer = PLURIBUS_SUITE_VERSION or "2.2.0"
+	local builtinModules = {
+		{ "PluribusCore",         "Core",        "Unified Guild Hive-Mind Hub, UI framework, storage, comms & error logger" },
+		{ "HiveNavigation",       "Navigation",  "Multi-modal Azeroth pathfinder, 3D terrain mesh, compass HUD & map pins (/nav, /way)" },
+		{ "HiveGearJudge",        "Gear",        "Sharpie GearAdvisor, stat weights, bag upgrade arrows, XP bar & floating loot tracker" },
+		{ "HiveHealBot",          "Healing",     "HealBot click-casting raid frames, Decursive 1-click cleanse & LoS indicator (/healbot)" },
+		{ "HiveDBM",              "Raid",        "Deadly Boss Mods timers, pull/break bars, range radar & special alerts (/dbm)" },
+		{ "HiveRaidCommand",      "Raid",        "MRT shared raid note, buff/world-buff inspector, guild trade exchange & CLM DKP (/raidcmd)" },
+		{ "HiveCombatMeter",      "Combat",      "Real-time Damage (DPS), Healing (HPS) & Deaths tracker (/dps)" },
+		{ "OfficerDashboard",     "Guild",       "Officer DKP/EPGP ledger, forensic transaction history, loot audits & CSV export (/plbofficer)" },
+		{ "HiveGRM",              "Guild",       "Guild Roster Manager: alt linking, join/leave chronicle, inactivity tracker & calendar (/grm)" },
+		{ "HiveAtlasLoot",        "Loot",        "Classic & Forever dungeon, raid, PvP, crafting & world boss loot vault (/atlasloot)" },
+		{ "HiveRestocker",        "Consumables", "Auto vendor/bank restocker & Connoisseur smart food/drink macro bar (/restocker)" },
+		{ "HiveForever",          "Guides",      "Wayfinder: Shortest Path, SkillUp, Adventure Guide, GearQuest & Gathering Guide (/forever)" },
+		{ "HiveCodex",            "Guides",      "Attunement tracker, Dungeon Journal boss tactics & Instance Atlas (/codex)" },
+		{ "HiveAuctionator",      "Economy",     "Guild-synced AH pricing, Auctionator shopping lists & guild tax cashflow (/tax)" },
+	}
+	for _, mod in ipairs(builtinModules) do
+		_G.PluribusCore:RegisterAddon(mod[1], {
+			version = suiteVer,
+			author = "Pluribus",
+			category = mod[2],
+			description = mod[3],
+			enabled = true,
+		})
+	end
+	if _G.PluribusWowheadDB then
+		_G.PluribusCore:RegisterAddon("PluribusWowheadDB", {
+			version = suiteVer,
+			author = "Pluribus",
+			category = "Database",
+			description = "Standalone Classic Era offline item, quest, NPC, object & spell catalog",
+			enabled = true,
+		})
+	end
 
 	-- Register primary suite & Hive slash commands
 	if PluribusCommandRegistry and PluribusCommandRegistry.RegisterCommand then
@@ -648,8 +684,6 @@ local function InitializePluribusCore()
 				if eng then eng:ResetClassDefaults() end
 			elseif _G.PluribusMainFrame and _G.PluribusMainFrame.OpenToTab then
 				_G.PluribusMainFrame:OpenToTab("HealBot")
-			elseif _G.PluribusHealerUI and _G.PluribusHealerUI.Toggle then
-				_G.PluribusHealerUI:Toggle()
 			end
 		end, { "hb", "healer", "heal" })
 
@@ -785,6 +819,62 @@ local function InitializePluribusCore()
 				end
 			end
 		end)
+
+		-- Built-in Navigation Compass & /way command (migrated into PluribusCore/Hive/HiveNavigation.lua)
+		PluribusCommandRegistry:RegisterCommand("nav", function(args)
+			local nav = _G.PluribusNavigationUI
+			if not nav then return end
+			if not args or #args == 0 then
+				nav:Toggle()
+			elseif args[1] == "compass" or args[1] == "hud" then
+				nav:ToggleCompassHUD()
+			elseif args[1] == "clear" then
+				nav:ClearWaypoint()
+			elseif args[1] == "skip" then
+				if _G.PluribusHiveDynamicRoute and _G.PluribusHiveDynamicRoute.SkipActiveStop then
+					_G.PluribusHiveDynamicRoute:SkipActiveStop()
+				end
+			elseif args[1] == "route" then
+				local sub = args[2] and tostring(args[2]):lower() or ""
+				if _G.PluribusHiveDynamicRoute then
+					if sub == "quests" or sub == "quest" then
+						_G.PluribusHiveDynamicRoute:EnableSources(true, nil, true)
+					elseif sub == "todos" or sub == "todo" then
+						_G.PluribusHiveDynamicRoute:EnableSources(nil, true, true)
+					elseif sub == "all" or sub == "both" then
+						_G.PluribusHiveDynamicRoute:EnableSources(true, true, true)
+					elseif sub == "restore" then
+						_G.PluribusHiveDynamicRoute:RestoreAllSkipped()
+					end
+				end
+				nav.selectedCat = "Route"
+				nav:Toggle()
+			elseif tonumber(args[1]) and tonumber(args[2]) then
+				local label = table.concat(args, " ", 3)
+				local zone = (GetRealZoneText and GetRealZoneText()) or "Azeroth"
+				nav:SetWaypoint(label ~= "" and label or "Custom Pin", zone, tonumber(args[1]), tonumber(args[2]))
+			else
+				nav:Toggle()
+			end
+		end, { "navigate", "navigation", "way", "compass" })
+
+		-- Built-in Real-Time Combat Meter (/dps, /meter, /combatmeter)
+		PluribusCommandRegistry:RegisterCommand("dps", function(args)
+			local cm = _G.PluribusCombatMeter
+			if not cm then return end
+			local sub = args and args[1] and string.lower(args[1]) or ""
+			if sub == "reset" or sub == "clear" then
+				cm:Reset()
+			elseif sub == "report" then
+				cm:ReportToChat()
+			elseif sub == "hps" or sub == "heal" then
+				cm:Show("hps")
+			elseif sub == "deaths" or sub == "death" then
+				cm:Show("deaths")
+			else
+				cm:Toggle()
+			end
+		end, { "meter", "combatmeter", "hps" })
 
 		-- Self-Contained Error Logger & Copy-Paste Report Window
 		PluribusCommandRegistry:RegisterCommand("plberrors", function(args)

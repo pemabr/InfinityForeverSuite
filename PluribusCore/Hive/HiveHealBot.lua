@@ -324,13 +324,13 @@ end
 
 function PluribusHealDecursive:SaveConfig()
 	if PluribusStorageManager and PluribusStorageManager.SetAddonSetting then
-		PluribusStorageManager:SetAddonSetting("PluribusHealer", "unifiedConfig", self.config)
+		PluribusStorageManager:SetAddonSetting("HiveHealBot", "unifiedConfig", self.config)
 	end
 end
 
 function PluribusHealDecursive:LoadConfig()
 	if PluribusStorageManager and PluribusStorageManager.GetAddonSetting then
-		local saved = PluribusStorageManager:GetAddonSetting("PluribusHealer", "unifiedConfig")
+		local saved = PluribusStorageManager:GetAddonSetting("HiveHealBot", "unifiedConfig")
 		if type(saved) == "table" then
 			for k, v in pairs(saved) do
 				self.config[k] = v

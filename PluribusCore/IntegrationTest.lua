@@ -104,10 +104,11 @@ function IntegrationTest:Test_NamespaceIsolation()
 	local passed = true
 	local conflicts = {}
 	
-	-- Check for expected namespaces
+	-- Check for expected unified PluribusCore namespaces
 	local expectedNamespaces = {
-		"PluribusCore", "PluribusDKP", "PluribusLoot", "PluribusRaid",
-		"PluribusGuild", "PluribusGear", "PluribusGather",
+		"PluribusCore", "PluribusHive", "PluribusNavigationUI",
+		"PluribusOfficerDashboard", "PluribusGearAdvisor", "PluribusHealDecursive",
+		"PluribusCombatMeter", "PluribusRaidCommand",
 	}
 	
 	for _, namespace in ipairs(expectedNamespaces) do
@@ -149,7 +150,7 @@ function IntegrationTest:Test_EventSystem()
 	self:EndTest("Event System", passed, details)
 end
 
--- DKP System Tests
+-- Built-in Officer DKP/EPGP & Raid Tests
 
 function IntegrationTest:Test_DKPCalculations()
 	self:StartTest("DKP Calculations")
@@ -157,17 +158,12 @@ function IntegrationTest:Test_DKPCalculations()
 	local passed = true
 	local details = {}
 	
-	-- Test basic DKP operations
-	if PluribusDKP then
-		-- Test member lookup
-		local testMember = "TestPlayer"
-		local member = PluribusGuildRoster:GetMember(testMember)
-		
-		if member == nil then
-			table.insert(details, "Member lookup working (expected for test player)")
-		end
+	local dash = _G.PluribusOfficerDashboard
+	if dash and dash.dkpEngine then
+		local stats = dash.dkpEngine:GetStats()
+		table.insert(details, "Built-in Officer DKP/EPGP engine active (" .. tostring(stats.total_players or 0) .. " players)")
 	else
-		table.insert(details, "PluribusDKP not available")
+		table.insert(details, "OfficerDashboard DKP engine not available")
 		passed = false
 	end
 	
@@ -180,14 +176,9 @@ function IntegrationTest:Test_DecaySystem()
 	local passed = true
 	local details = {}
 	
-	if PluribusDecaySystem then
-		local config = PluribusDecaySystem.config
-		if config.enableDecay == nil then
-			table.insert(details, "Decay system config not found")
-			passed = false
-		end
-	else
-		table.insert(details, "Decay system not loaded")
+	local dash = _G.PluribusOfficerDashboard
+	if not (dash and dash.dkpEngine and dash.dkpEngine.ApplyEPDecay) then
+		table.insert(details, "Built-in EP decay function not loaded")
 		passed = false
 	end
 	
@@ -195,23 +186,17 @@ function IntegrationTest:Test_DecaySystem()
 end
 
 function IntegrationTest:Test_WeeklyCaps()
-	self:StartTest("Weekly Caps System")
+	self:StartTest("Pathfinder & Terrain Mesh")
 	
 	local passed = true
 	local details = {}
 	
-	if PluribusWeeklyCaps then
-		local config = PluribusWeeklyCaps.config
-		if config.enableWeeklyCaps == nil then
-			table.insert(details, "Weekly caps config not found")
-			passed = false
-		end
-	else
-		table.insert(details, "Weekly caps system not loaded")
+	if not (_G.PluribusHivePathfinder and _G.PluribusHiveTerrainMesh and _G.PluribusNavigationUI) then
+		table.insert(details, "Navigation/Pathfinder/TerrainMesh module missing")
 		passed = false
 	end
 	
-	self:EndTest("Weekly Caps System", passed, details)
+	self:EndTest("Pathfinder & Terrain Mesh", passed, details)
 end
 
 function IntegrationTest:Test_BossKillAwards()
@@ -220,20 +205,15 @@ function IntegrationTest:Test_BossKillAwards()
 	local passed = true
 	local details = {}
 	
-	if PluribusBossKillAwards then
-		if PluribusBossKillAwards.config == nil then
-			table.insert(details, "Boss kill awards config not found")
-			passed = false
-		end
-	else
-		table.insert(details, "Boss kill awards system not loaded")
+	if not (_G.PluribusRaidCommand and _G.PluribusRaidCommand.AwardRaidPoints) then
+		table.insert(details, "RaidCommand CLM AwardRaidPoints not loaded")
 		passed = false
 	end
 	
 	self:EndTest("Boss Kill Awards System", passed, details)
 end
 
--- Loot System Tests
+-- Economy & Loot Tracking Tests
 
 function IntegrationTest:Test_AuctionSystem()
 	self:StartTest("Auction System")
@@ -241,13 +221,8 @@ function IntegrationTest:Test_AuctionSystem()
 	local passed = true
 	local details = {}
 	
-	if PluribusLoot then
-		if PluribusLoot.RunAuction == nil then
-			table.insert(details, "Auction function not available")
-			passed = false
-		end
-	else
-		table.insert(details, "PluribusLoot not available")
+	if not _G.PluribusHiveAuctionator then
+		table.insert(details, "PluribusHiveAuctionator not available")
 		passed = false
 	end
 	
@@ -260,18 +235,8 @@ function IntegrationTest:Test_EconomySystem()
 	local passed = true
 	local details = {}
 	
-	-- Test item pricing
-	if PluribusLoot and PluribusLoot.SetItemPrice then
-		-- Set test price
-		PluribusLoot:SetItemPrice(1234, 100)
-		local price = PluribusLoot:GetItemPrice(1234)
-		
-		if price ~= 100 then
-			table.insert(details, "Item pricing mismatch")
-			passed = false
-		end
-	else
-		table.insert(details, "Economy system functions not available")
+	if not _G.PluribusHiveTax then
+		table.insert(details, "PluribusHiveTax not available")
 		passed = false
 	end
 	
@@ -284,13 +249,9 @@ function IntegrationTest:Test_LootTracking()
 	local passed = true
 	local details = {}
 	
-	if PluribusLoot then
-		if PluribusLoot.RecordLoot == nil then
-			table.insert(details, "Loot recording function not available")
-			passed = false
-		end
-	else
-		table.insert(details, "Loot tracking system not available")
+	local gj = _G.PluribusGearAdvisor or _G.PluribusHiveGearJudge
+	if not (gj and gj.ToggleLootTracker) then
+		table.insert(details, "GearAdvisor Loot Tracker not available")
 		passed = false
 	end
 	
