@@ -1424,6 +1424,8 @@ end
 -- ============================================================================
 -- Sharpie's Gear Judge: Quest Reward Upgrade Badges & Live Floating Loot Tracker
 -- ============================================================================
+local questUpgradeTags = setmetatable({}, { __mode = "k" })
+
 function PluribusGearAdvisor:RefreshQuestRewardBadges()
 	local numChoices = (GetNumQuestChoices and GetNumQuestChoices()) or 0
 	if numChoices <= 0 then return end
@@ -1441,16 +1443,17 @@ function PluribusGearAdvisor:RefreshQuestRewardBadges()
 	for i = 1, 6 do
 		local btn = _G["QuestInfoRewardsFrameQuestInfoItem" .. i] or _G["QuestRewardItem" .. i]
 		if btn then
-			if not btn._plbUpgradeTag then
-				local tag = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+			local tag = questUpgradeTags[btn]
+			if not tag then
+				tag = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 				tag:SetPoint("TOPLEFT", btn, "TOPLEFT", 2, -2)
-				btn._plbUpgradeTag = tag
+				questUpgradeTags[btn] = tag
 			end
 			if bestIdx and i == bestIdx then
-				btn._plbUpgradeTag:SetText(string.format("|cff4ade80+%.0f%% UP|r", bestPct))
-				btn._plbUpgradeTag:Show()
+				tag:SetText(string.format("|cff4ade80+%.0f%% UP|r", bestPct))
+				tag:Show()
 			else
-				btn._plbUpgradeTag:Hide()
+				tag:Hide()
 			end
 		end
 	end

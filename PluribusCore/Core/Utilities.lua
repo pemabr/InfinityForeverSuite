@@ -261,20 +261,103 @@ function PluribusUtils:GetItemIDFromHyperlink(link)
 	return nil
 end
 
+function PluribusUtils:IsSecret(val)
+	if val == nil then return false end
+	if issecretvalue ~= nil and issecretvalue(val) then return true end
+	if canaccessvalue ~= nil and not canaccessvalue(val) then return true end
+	return false
+end
+
+function PluribusUtils:SafeNumber(val, default)
+	if val == nil or self:IsSecret(val) or type(val) ~= "number" then
+		return default
+	end
+	return val
+end
+
+function PluribusUtils:SafeString(val, default)
+	if val == nil or self:IsSecret(val) or type(val) ~= "string" then
+		return default
+	end
+	return val
+end
+
+-- Returns: rawHp, rawMaxHp, pctFractionOrNil, isSecret
+-- rawHp/rawMaxHp can still be passed directly to C-side StatusBar:SetMinMaxValues/SetValue even when secret!
+function PluribusUtils:SafeUnitHealth(unit)
+	if not unit then return 1, 1, 1.0, false end
+	local rawHp = UnitHealth and UnitHealth(unit) or nil
+	local rawMax = UnitHealthMax and UnitHealthMax(unit) or nil
+	if self:IsSecret(rawHp) or self:IsSecret(rawMax) then
+		local pctF = nil
+		if UnitHealthPercent then
+			local ok, p = pcall(UnitHealthPercent, unit)
+			if ok and not self:IsSecret(p) and type(p) == "number" then
+				pctF = (p > 1) and (p / 100) or p
+				pctF = math.max(0, math.min(1, pctF))
+			end
+		end
+		return rawHp, rawMax, pctF, true
+	end
+	local hp = (type(rawHp) == "number") and rawHp or 1
+	local maxHp = (type(rawMax) == "number" and rawMax > 0) and rawMax or 1
+	local pctF = math.max(0, math.min(1, hp / maxHp))
+	return hp, maxHp, pctF, false
+end
+
+-- Returns: rawPower, rawMaxPower, pctFractionOrNil, isSecret
+function PluribusUtils:SafeUnitPower(unit, powerType)
+	if not unit then return 0, 1, 0, false end
+	local pType = self:SafeNumber(powerType, nil)
+	if pType == nil and UnitPowerType then
+		local pt = UnitPowerType(unit)
+		pType = self:SafeNumber(pt, 0)
+	end
+	pType = pType or 0
+	local rawCur = (UnitPower and UnitPower(unit, pType)) or (UnitMana and UnitMana(unit)) or nil
+	local rawMax = (UnitPowerMax and UnitPowerMax(unit, pType)) or (UnitManaMax and UnitManaMax(unit)) or nil
+	if self:IsSecret(rawCur) or self:IsSecret(rawMax) then
+		return rawCur, rawMax, nil, true
+	end
+	local curP = (type(rawCur) == "number") and rawCur or 0
+	local maxP = (type(rawMax) == "number" and rawMax > 0) and rawMax or 1
+	local pctF = math.max(0, math.min(1, curP / maxP))
+	return curP, maxP, pctF, false
+end
+
 function PluribusUtils:GetUnitAura(unit, index, filter)
 	if not unit or not index then return nil end
+	local function sanitize(name, icon, count, dispelName, duration, expirationTime, sourceUnit, isStealable, nameplateShowPersonal, spellId, canApplyAura, isBossAura, isFromPlayer, nameplateShowAll)
+		if name == nil then return nil end
+		local sName = self:SafeString(name, nil)
+		local sIcon = self:IsSecret(icon) and nil or icon
+		local sCount = self:SafeNumber(count, 0)
+		local sDispel = self:SafeString(dispelName, nil)
+		local sDur = self:SafeNumber(duration, 0)
+		local sExp = self:SafeNumber(expirationTime, 0)
+		local sSrc = self:SafeString(sourceUnit, nil)
+		local sSteal = (not self:IsSecret(isStealable)) and isStealable or false
+		local sSpell = self:SafeNumber(spellId, nil)
+		return sName, sIcon, sCount, sDispel, sDur, sExp, sSrc, sSteal, nameplateShowPersonal, sSpell, canApplyAura, isBossAura, isFromPlayer, nameplateShowAll
+	end
 	if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
-		local aura = C_UnitAuras.GetAuraDataByIndex(unit, index, filter)
-		if aura then
-			return aura.name, aura.icon, aura.applications, aura.dispelName, aura.duration, aura.expirationTime, aura.sourceUnit, aura.isStealable, aura.nameplateShowPersonal, aura.spellId, aura.canApplyAura, aura.isBossAura, aura.isFromPlayerOrPlayerPet, aura.nameplateShowAll
+		local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, unit, index, filter)
+		if ok and aura then
+			return sanitize(aura.name, aura.icon, aura.applications, aura.dispelName, aura.duration, aura.expirationTime, aura.sourceUnit, aura.isStealable, aura.nameplateShowPersonal, aura.spellId, aura.canApplyAura, aura.isBossAura, aura.isFromPlayerOrPlayerPet, aura.nameplateShowAll)
 		end
 		return nil
 	elseif UnitAura then
-		return UnitAura(unit, index, filter)
+		local ok, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14 = pcall(UnitAura, unit, index, filter)
+		if ok and a1 ~= nil then return sanitize(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14) end
+		return nil
 	elseif filter == "HARMFUL" and UnitDebuff then
-		return UnitDebuff(unit, index)
+		local ok, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10 = pcall(UnitDebuff, unit, index)
+		if ok and a1 ~= nil then return sanitize(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10) end
+		return nil
 	elseif UnitBuff then
-		return UnitBuff(unit, index)
+		local ok, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10 = pcall(UnitBuff, unit, index)
+		if ok and a1 ~= nil then return sanitize(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10) end
+		return nil
 	end
 	return nil
 end
@@ -282,19 +365,21 @@ end
 function PluribusUtils:GetSpellCooldown(spell)
 	if not spell then return 0, 0, 1 end
 	if C_Spell and C_Spell.GetSpellCooldown then
-		local cd = C_Spell.GetSpellCooldown(spell)
-		if cd then
-			return cd.startTime or 0, cd.duration or 0, cd.isEnabled and 1 or 0
+		local ok, cd = pcall(C_Spell.GetSpellCooldown, spell)
+		if ok and cd then
+			local st = self:SafeNumber(cd.startTime, 0)
+			local dur = self:SafeNumber(cd.duration, 0)
+			local en = (not self:IsSecret(cd.isEnabled) and cd.isEnabled) and 1 or 0
+			return st, dur, en
 		end
 		return 0, 0, 1
 	elseif GetSpellCooldown then
-		return GetSpellCooldown(spell)
+		local ok, st, dur, en = pcall(GetSpellCooldown, spell)
+		if ok then
+			return self:SafeNumber(st, 0), self:SafeNumber(dur, 0), self:SafeNumber(en, 1)
+		end
 	end
 	return 0, 0, 1
-end
-
-function PluribusUtils:IsSecret(val)
-	return issecretvalue ~= nil and issecretvalue(val) or false
 end
 
 function PluribusUtils:GetQuestLogCount()

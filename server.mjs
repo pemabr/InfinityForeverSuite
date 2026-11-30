@@ -23,22 +23,32 @@ let lastBridgeProbe = {
 };
 
 async function collectHiveHealthReport(runLiveProbe = false) {
-  const presentModules = EXPECTED_HIVE_MODULES.filter((rel) =>
-    fs.existsSync(path.join(CORE_DIR, rel))
+  const presentModules = EXPECTED_HIVE_MODULES.filter((suiteRel) =>
+    fs.existsSync(path.join(__dirname, suiteRel))
   );
 
-  const registeredModules = [];
-  if (fs.existsSync(CORE_TOC_PATH)) {
-    const tocLines = fs.readFileSync(CORE_TOC_PATH, "utf8").split(/\r?\n/);
-    const tocSet = new Set(
-      tocLines
-        .map((l) => l.trim().replace(/\\/g, "/"))
-        .filter((l) => l && !l.startsWith("#"))
-    );
-    for (const rel of EXPECTED_HIVE_MODULES) {
-      if (tocSet.has(rel)) registeredModules.push(rel);
+  const tocCache = new Map();
+  const getTocSet = (addonName) => {
+    if (tocCache.has(addonName)) return tocCache.get(addonName);
+    const tocPath = path.join(__dirname, addonName, `${addonName}.toc`);
+    let set = new Set();
+    if (fs.existsSync(tocPath)) {
+      const tocLines = fs.readFileSync(tocPath, "utf8").split(/\r?\n/);
+      set = new Set(
+        tocLines
+          .map((l) => l.trim().replace(/\\/g, "/"))
+          .filter((l) => l && !l.startsWith("#"))
+      );
     }
-  }
+    tocCache.set(addonName, set);
+    return set;
+  };
+
+  const registeredModules = EXPECTED_HIVE_MODULES.filter((suiteRel) => {
+    const [addonName, ...rest] = suiteRel.split("/");
+    const innerRel = rest.join("/");
+    return getTocSet(addonName).has(innerRel);
+  });
 
   let cacheValid = false;
   let cache = { revision: 0, updatedAt: 0, items: {}, quests: {}, npcs: {} };
@@ -513,7 +523,7 @@ function renderHtml() {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Pluribus Suite — Warcraft Forever Addon Suite</title>
-  <meta name="description" content="Warcraft Forever 1.60.1 Lua Addon Suite Explorer for the unified PluribusCore + PluribusWowheadDB suite." />
+  <meta name="description" content="Warcraft Forever 1.60.1 Modular Lua Addon Suite Explorer — PluribusCore plus independent toggleable functional modules." />
   <style>
     :root {
       --bg: #0c0e14;
@@ -965,8 +975,9 @@ function renderHtml() {
         <span id="viewerPath" class="viewer-path">Select a file to inspect</span>
         <span id="viewerInfo">Warcraft Forever 1.60.1 (Lua 5.1)</span>
       </div>
-      <pre id="codeView">-- Copy PluribusCore (and optional PluribusWowheadDB) into your Warcraft Forever Interface/AddOns/ directory.
--- Use /pluribus, /hive, /bags, /sos, or click the minimap orb in-game to open the Guild Hive Hub.</pre>
+      <pre id="codeView">-- Extract all Pluribus* folders from the ZIP into your Warcraft Forever Interface/AddOns/ directory.
+-- PluribusCore is required; every other functional addon (PluribusHealer, PluribusRaid, PluribusNavigation, etc.) can be toggled independently in WoW's AddOn menu.
+-- Use /pluribus, /hive, /plberrors, or click the minimap orb in-game to open the Guild Hive Hub.</pre>
     </section>
   </main>
   <script>

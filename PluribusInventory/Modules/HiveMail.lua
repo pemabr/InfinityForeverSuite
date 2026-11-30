@@ -393,12 +393,18 @@ function PluribusHiveMail:StartOpenAllMail()
 	end)
 end
 
+local mailHostState = setmetatable({}, { __mode = "k" })
+
 -- Attach a Guild Mail side tab + 1-click "Alle öffnen" button onto WoW's native Mailbox frame
 function PluribusHiveMail:AttachToMailFrame()
 	local host = _G.MailFrame
-	if not host or host._plbMailAttached or not _G.PluribusUIFramework then return end
+	if not host or not _G.PluribusUIFramework then return end
+	if InCombatLockdown and InCombatLockdown() then return end
+	local st = mailHostState[host]
+	if st and st.attached then return end
 	if _G.PluribusHive and _G.PluribusHive:GetConfig().attachSideTabs == false then return end
-	host._plbMailAttached = true
+	st = { attached = true }
+	mailHostState[host] = st
 
 	local UI = _G.PluribusUIFramework
 	local tab = UI:CreateSideTab(host, 1, {
@@ -417,7 +423,7 @@ function PluribusHiveMail:AttachToMailFrame()
 			end
 		end,
 	})
-	host._plbMailTab = tab
+	st.mailTab = tab
 
 	-- 1-click "Alle öffnen" button docked cleanly on InboxFrame
 	local inboxHost = _G.InboxFrame or host

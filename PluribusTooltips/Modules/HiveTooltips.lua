@@ -19,6 +19,33 @@ PluribusHiveTooltips = {
 _G.PluribusHiveTooltips = PluribusHiveTooltips
 _G.PluribusEntityTips = PluribusHiveTooltips
 
+-- Module-local weak-keyed registry so we NEVER write custom properties onto Blizzard's GameTooltip / ItemRefTooltip!
+local tooltipState = setmetatable({}, { __mode = "k" })
+local function GetTooltipState(tt)
+	local st = tooltipState[tt]
+	if not st then
+		st = {}
+		tooltipState[tt] = st
+	end
+	return st
+end
+
+local function IsSecretVal(v)
+	if v == nil then return false end
+	if _G.PluribusUtils and _G.PluribusUtils.IsSecret then
+		return _G.PluribusUtils:IsSecret(v)
+	end
+	if issecretvalue and issecretvalue(v) then return true end
+	if canaccessvalue and not canaccessvalue(v) then return true end
+	return false
+end
+
+local function SafeTooltipShow(tooltip)
+	if not tooltip or not tooltip.Show then return end
+	if InCombatLockdown and InCombatLockdown() then return end
+	pcall(tooltip.Show, tooltip)
+end
+
 local function L(key, ...)
 	if _G.PluribusL and _G.PluribusL.Get then
 		return _G.PluribusL:Get(key, ...)
@@ -507,7 +534,7 @@ function PluribusHiveTooltips:EnrichUnitTooltip(tooltip, unitToken, explicitGUID
 								for _, ln in ipairs(gLines) do
 									tooltip:AddDoubleLine(ln.left, ln.right, 1, 1, 1, 1, 1, 1)
 								end
-								tooltip:Show()
+								SafeTooltipShow(tooltip)
 							end
 						end)
 						self._enrichingUnit = false
@@ -572,8 +599,8 @@ function PluribusHiveTooltips:EnrichUnitTooltip(tooltip, unitToken, explicitGUID
 				or (o.finished and " |cff4ade80(Fertig)|r" or "")
 			tooltip:AddDoubleLine("|cff38bdf8• " .. L("TT_QUEST_OBJECTIVE") .. "|r", "|cffe2e8f0" .. o.title .. "|r" .. progStr, 1, 1, 1, 1, 1, 1)
 		end
-		tooltip._plbInjectedUnit = tostring(npcID or unitName)
-		tooltip:Show()
+		GetTooltipState(tooltip).injectedUnit = tostring(npcID or unitName)
+		SafeTooltipShow(tooltip)
 	end)
 	self._enrichingUnit = false
 	if not okErr and PluribusUtils and PluribusUtils.Debug then
@@ -722,6 +749,7 @@ function PluribusHiveTooltips:InitializeQuestNpcLearner()
 end
 
 function PluribusHiveTooltips:EnrichItemTooltip(tooltip, itemID, stackCount, itemLink)
+	if IsSecretVal(itemID) or IsSecretVal(itemLink) then return end
 	itemID = tonumber(itemID)
 	if not IsAllowedPlayerTooltip(tooltip) or not itemID or itemID <= 0 then return end
 	if self._enriching then return end
@@ -733,7 +761,7 @@ function PluribusHiveTooltips:EnrichItemTooltip(tooltip, itemID, stackCount, ite
 	if TooltipAlreadyHasPluribus(tooltip) then
 		return
 	end
-	tooltip._plbInjectedItem = itemID
+	GetTooltipState(tooltip).injectedItem = itemID
 	self._enriching = true
 	local okErr, errMsg = pcall(self._DoEnrichItemTooltip, self, tooltip, itemID, stackCount, itemLink, cfg)
 	self._enriching = false
@@ -1014,23 +1042,25 @@ function PluribusHiveTooltips:_DoEnrichItemTooltip(tooltip, itemID, stackCount, 
 	for _, ln in ipairs(lines) do
 		tooltip:AddDoubleLine(ln.left, ln.right, 1, 1, 1, 1, 1, 1)
 	end
-	tooltip:Show()
+	SafeTooltipShow(tooltip)
 end
 
 function PluribusHiveTooltips:InjectSpellIDLine(tooltip, spellID, label)
+	if IsSecretVal(spellID) then return end
 	spellID = tonumber(spellID)
 	if not IsAllowedPlayerTooltip(tooltip) or not spellID or spellID <= 0 then return end
 	local cfg = PluribusHive:GetConfig()
 	if cfg.showTooltips == false or cfg.showIdTip == false or cfg.showIdTipSpell == false then return end
-	if tooltip._plbInjectedSpell == spellID then return end
-	tooltip._plbInjectedSpell = spellID
+	local st = GetTooltipState(tooltip)
+	if st.injectedSpell == spellID then return end
+	st.injectedSpell = spellID
 	local iconPart = ""
 	if cfg.showIdTipIcon == true and GetSpellTexture then
 		local tex = GetSpellTexture(spellID)
-		if tex then iconPart = "  ·  Icon: " .. tostring(tex) end
+		if tex and not IsSecretVal(tex) then iconPart = "  ·  Icon: " .. tostring(tex) end
 	end
 	tooltip:AddDoubleLine("|cff64748b" .. tostring(label or "Spell ID") .. ":|r", "|cffcbd5e1" .. tostring(spellID) .. iconPart .. "|r", 1, 1, 1, 1, 1, 1)
-	tooltip:Show()
+	SafeTooltipShow(tooltip)
 end
 
 local function EnrichFromTooltipGetItem(tt, fallbackID, fallbackCount, fallbackLink)
@@ -1127,14 +1157,20 @@ function PluribusHiveTooltips:Initialize()
 		if not tt then return end
 		if tt.HookScript then
 			pcall(tt.HookScript, tt, "OnTooltipCleared", function(selfTT)
-				selfTT._plbInjectedItem = nil
-				selfTT._plbInjectedUnit = nil
-				selfTT._plbInjectedSpell = nil
+				local st = tooltipState[selfTT]
+				if st then
+					st.injectedItem = nil
+					st.injectedUnit = nil
+					st.injectedSpell = nil
+				end
 			end)
 			pcall(tt.HookScript, tt, "OnHide", function(selfTT)
-				selfTT._plbInjectedItem = nil
-				selfTT._plbInjectedUnit = nil
-				selfTT._plbInjectedSpell = nil
+				local st = tooltipState[selfTT]
+				if st then
+					st.injectedItem = nil
+					st.injectedUnit = nil
+					st.injectedSpell = nil
+				end
 			end)
 			pcall(tt.HookScript, tt, "OnTooltipSetItem", function(selfTT)
 				EnrichFromTooltipGetItem(selfTT)
@@ -1209,8 +1245,8 @@ function PluribusHiveTooltips:Initialize()
 			-- Classic idTip Spell & Aura hooks
 			if tt.SetSpellByID then
 				pcall(hooksecurefunc, tt, "SetSpellByID", function(selfTT, spellID)
-					if spellID then
-						InjectSpellIDLine(selfTT, spellID)
+					if spellID and not IsSecretVal(spellID) then
+						PluribusHiveTooltips:InjectSpellIDLine(selfTT, spellID, "Spell ID")
 					end
 				end)
 			end
@@ -1218,7 +1254,7 @@ function PluribusHiveTooltips:Initialize()
 				pcall(hooksecurefunc, tt, "SetSpellBookItem", function(selfTT)
 					if selfTT.GetSpell then
 						local ok, _, spellID = pcall(selfTT.GetSpell, selfTT)
-						if ok and spellID then InjectSpellIDLine(selfTT, spellID) end
+						if ok and spellID and not IsSecretVal(spellID) then PluribusHiveTooltips:InjectSpellIDLine(selfTT, spellID, "Spell ID") end
 					end
 				end)
 			end
@@ -1226,7 +1262,7 @@ function PluribusHiveTooltips:Initialize()
 				pcall(hooksecurefunc, tt, "SetAction", function(selfTT)
 					if selfTT.GetSpell then
 						local ok, _, spellID = pcall(selfTT.GetSpell, selfTT)
-						if ok and spellID then InjectSpellIDLine(selfTT, spellID) end
+						if ok and spellID and not IsSecretVal(spellID) then PluribusHiveTooltips:InjectSpellIDLine(selfTT, spellID, "Spell ID") end
 					end
 				end)
 			end
@@ -1234,7 +1270,7 @@ function PluribusHiveTooltips:Initialize()
 				pcall(hooksecurefunc, tt, "SetUnitBuff", function(selfTT, unit, index, filter)
 					if UnitBuff then
 						local ok, _, _, _, _, _, _, _, _, _, spellID = pcall(UnitBuff, unit, index, filter)
-						if ok and spellID then InjectSpellIDLine(selfTT, spellID) end
+						if ok and spellID and not IsSecretVal(spellID) then PluribusHiveTooltips:InjectSpellIDLine(selfTT, spellID, "Aura Spell ID") end
 					end
 				end)
 			end
@@ -1242,7 +1278,7 @@ function PluribusHiveTooltips:Initialize()
 				pcall(hooksecurefunc, tt, "SetUnitDebuff", function(selfTT, unit, index, filter)
 					if UnitDebuff then
 						local ok, _, _, _, _, _, _, _, _, _, spellID = pcall(UnitDebuff, unit, index, filter)
-						if ok and spellID then InjectSpellIDLine(selfTT, spellID) end
+						if ok and spellID and not IsSecretVal(spellID) then PluribusHiveTooltips:InjectSpellIDLine(selfTT, spellID, "Aura Spell ID") end
 					end
 				end)
 			end
@@ -1250,7 +1286,7 @@ function PluribusHiveTooltips:Initialize()
 				pcall(hooksecurefunc, tt, "SetUnitAura", function(selfTT, unit, index, filter)
 					if UnitAura then
 						local ok, _, _, _, _, _, _, _, _, _, spellID = pcall(UnitAura, unit, index, filter)
-						if ok and spellID then InjectSpellIDLine(selfTT, spellID) end
+						if ok and spellID and not IsSecretVal(spellID) then PluribusHiveTooltips:InjectSpellIDLine(selfTT, spellID, "Aura Spell ID") end
 					end
 				end)
 			end

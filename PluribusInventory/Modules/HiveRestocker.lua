@@ -147,6 +147,7 @@ local function GetBagItemData(bag, slot)
 end
 
 local function UseBagItemSafe(bag, slot)
+	if InCombatLockdown and InCombatLockdown() then return end
 	if C_Container and C_Container.UseContainerItem then
 		pcall(C_Container.UseContainerItem, bag, slot)
 	elseif UseContainerItem then
@@ -155,6 +156,7 @@ local function UseBagItemSafe(bag, slot)
 end
 
 local function SplitBagItemSafe(bag, slot, qty)
+	if InCombatLockdown and InCombatLockdown() then return end
 	if C_Container and C_Container.SplitContainerItem then
 		pcall(C_Container.SplitContainerItem, bag, slot, qty)
 	elseif SplitContainerItem then
@@ -163,6 +165,7 @@ local function SplitBagItemSafe(bag, slot, qty)
 end
 
 local function PickupBagItemSafe(bag, slot)
+	if InCombatLockdown and InCombatLockdown() then return end
 	if C_Container and C_Container.PickupContainerItem then
 		pcall(C_Container.PickupContainerItem, bag, slot)
 	elseif PickupContainerItem then

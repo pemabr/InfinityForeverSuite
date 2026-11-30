@@ -1411,13 +1411,16 @@ function PluribusHiveAuction:RefreshPanel()
 	end
 end
 
+local auctionHostState = setmetatable({}, { __mode = "k" })
+
 -- Attach Adventure-Guide-style right-edge side tabs + docked Pluribus Market drawer to WoW's Auction House
 -- IMPORTANT: Drawer starts CLOSED and tabs are strictly mutually exclusive so nothing overlaps on open!
 function PluribusHiveAuction:AttachToAuctionHouse()
 	local host = _G.AuctionHouseFrame or _G.AuctionFrame
 	if not host or not _G.PluribusUIFramework then return end
+	if InCombatLockdown and InCombatLockdown() then return end
 	if _G.PluribusHive and _G.PluribusHive:GetConfig().attachSideTabs == false then return end
-	if host._plbAuctionAttached and self.panel then
+	if auctionHostState[host] and self.panel then
 		if self.sideTabs then
 			_G.PluribusUIFramework:LayoutSideTabs(host, {
 				self.sideTabs.sell,
@@ -1440,7 +1443,7 @@ function PluribusHiveAuction:AttachToAuctionHouse()
 	end
 
 	local UI = _G.PluribusUIFramework
-	host._plbAuctionAttached = true
+	auctionHostState[host] = true
 	self.attachedFrame = host
 
 	-- Sleek docked side drawer (closed by default, opens only when a side tab is clicked)

@@ -238,15 +238,26 @@ function PluribusHiveForever:GetLiveTransitSchedule()
 
 	for id, r in pairs(pf.SHIP_ROUTES) do
 		if r.faction == "NEUTRAL" or r.faction == myFaction then
-			local timing = pf.GetShipTiming and pf:GetShipTiming(id, now) or nil
-			local waitSec = (timing and timing.waitSec) or ((r.cycleSec or 240) - (now % (r.cycleSec or 240)))
-			local synced = timing and timing.synced == true
+			local waitSec, sailSec, synced = nil, nil, false
+			if pf.GetShipTiming then
+				local a, b, c = pf:GetShipTiming(id, now)
+				if type(a) == "table" then
+					waitSec = tonumber(a.waitSec)
+					sailSec = tonumber(a.sailSec)
+					synced = a.synced == true
+				else
+					waitSec = tonumber(a)
+					sailSec = tonumber(b)
+					synced = c == true
+				end
+			end
+			waitSec = waitSec or ((r.cycleSec or 240) - (now % (r.cycleSec or 240)))
 			table.insert(out, {
 				id = id,
 				kind = r.kind or "boat",
 				fromLabel = r.fromLabel or id,
 				toLabel = r.toLabel or "",
-				sailSec = r.sailSec or 65,
+				sailSec = sailSec or r.sailSec or 65,
 				cycleSec = r.cycleSec or 240,
 				waitSec = math.max(0, math.floor(waitSec)),
 				synced = synced,

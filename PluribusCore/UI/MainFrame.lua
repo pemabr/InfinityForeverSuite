@@ -305,28 +305,56 @@ local TAB_ALIASES = {
 	["HealBot & Decursive"] = "HealBot",
 }
 
+local function RenderDisabledAddonNotice(parent, addonName, featureLabel)
+	local UI = _G.PluribusUIFramework
+	local holder = parent or UIParent
+	if UI and UI.CreateLabel then
+		local t = UI:CreateLabel(holder, "|cfffbbf24" .. tostring(featureLabel) .. " ist deaktiviert|r", 0.96, 0.78, 0.25)
+		t:SetPoint("CENTER", holder, "CENTER", 0, 14)
+		local s = UI:CreateLabel(holder, "Aktiviere das AddOn |cff38bdf8" .. tostring(addonName) .. "|r in der WoW-AddOn-Liste und führe /reload aus.", 0.75, 0.80, 0.88)
+		s:SetPoint("TOP", t, "BOTTOM", 0, -8)
+	elseif holder and holder.CreateFontString then
+		local fs = holder:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+		fs:SetPoint("CENTER", holder, "CENTER", 0, 0)
+		fs:SetText("|cfffbbf24" .. tostring(featureLabel) .. " ist deaktiviert.|r Aktiviere |cff38bdf8" .. tostring(addonName) .. "|r in der WoW-AddOn-Liste.")
+	end
+end
+
 function PluribusMainFrame:OpenToTab(tabName)
+	local function notifyDisabled(addonName)
+		if _G.PluribusCore and _G.PluribusCore.NotifyModuleDisabled then
+			_G.PluribusCore:NotifyModuleDisabled(addonName)
+		end
+	end
 	if tabName == "AtlasLoot" then
 		if _G.PluribusHiveAtlasLoot and _G.PluribusHiveAtlasLoot.Open then
 			_G.PluribusHiveAtlasLoot:Open()
+		else
+			notifyDisabled("PluribusLoot")
 		end
 		return
 	end
 	if tabName == "Restocker" or tabName == "Connoisseur" then
 		if _G.PluribusHiveRestocker and _G.PluribusHiveRestocker.Open then
 			_G.PluribusHiveRestocker:Open(tabName == "Connoisseur" and "connoisseur" or "restocker")
+		else
+			notifyDisabled("PluribusInventory")
 		end
 		return
 	end
 	if tabName == "DBM" or tabName == "BossMods" then
 		if _G.PluribusHiveDBM and _G.PluribusHiveDBM.Open then
 			_G.PluribusHiveDBM:Open()
+		else
+			notifyDisabled("PluribusRaid")
 		end
 		return
 	end
 	if tabName == "GRM" or tabName == "GuildRosterManager" then
 		if _G.PluribusHiveGRM and _G.PluribusHiveGRM.Open then
 			_G.PluribusHiveGRM:Open()
+		else
+			notifyDisabled("PluribusGuild")
 		end
 		return
 	end
@@ -900,7 +928,10 @@ end
 function PluribusMainFrame:ShowBagsTab(frame)
 	local UI = _G.PluribusUIFramework
 	local p = frame.contentFrame
-	if not _G.PluribusHiveInventory then return end
+	if not _G.PluribusHiveInventory then
+		RenderDisabledAddonNotice(p, "PluribusInventory", "Bags & Bank Viewer")
+		return
+	end
 
 	local chars = _G.PluribusHiveInventory:GetInspectableCharacters()
 	if not self.bagChar and #chars > 0 then self.bagChar = chars[1].name end
@@ -1156,7 +1187,10 @@ function PluribusMainFrame:ShowProfessionsTab(frame)
 	local UI = _G.PluribusUIFramework
 	local p = frame.contentFrame
 	local profs = _G.PluribusHiveProfessions
-	if not profs then return end
+	if not profs then
+		RenderDisabledAddonNotice(p, "PluribusEconomy", "Professions & To-Do Planner")
+		return
+	end
 
 	local function SwitchSub(mode)
 		PluribusMainFrame.profSubTab = mode
@@ -1275,8 +1309,7 @@ function PluribusMainFrame:ShowGearJudgeTab(frame)
 			PluribusMainFrame:ShowTab(frame, "GearAdvisor")
 		end)
 	else
-		local lbl = _G.PluribusUIFramework:CreateLabel(p, "GearAdvisor module is loading...", 0.85, 0.72, 0.35)
-		lbl:SetPoint("CENTER")
+		RenderDisabledAddonNotice(p, "PluribusGear", "GearAdvisor & Stat Lab")
 	end
 end
 
@@ -1287,7 +1320,10 @@ function PluribusMainFrame:ShowGuildMailTab(frame)
 	local UI = _G.PluribusUIFramework
 	local p = frame.contentFrame
 	local mail = _G.PluribusHiveMail
-	if not mail then return end
+	if not mail then
+		RenderDisabledAddonNotice(p, "PluribusInventory", "Guild Mail & Craft Orders")
+		return
+	end
 
 	local unread = mail:GetUnreadCount()
 	local banner = UI:CreateBannerCard(p, 728, 54, "Interface\\Icons\\INV_Letter_15",
@@ -1379,7 +1415,10 @@ function PluribusMainFrame:ShowGuildTaxTab(frame)
 	local UI = _G.PluribusUIFramework
 	local p = frame.contentFrame
 	local tax = _G.PluribusHiveTax
-	if not tax then return end
+	if not tax then
+		RenderDisabledAddonNotice(p, "PluribusEconomy", "Guild Tax & Finanzamt")
+		return
+	end
 
 	local pol = tax:GetPolicy()
 	local myRec = tax:GetMyRecord()
@@ -1647,8 +1686,7 @@ function PluribusMainFrame:ShowNavigationTab(frame)
 				PluribusMainFrame:ShowTab(frame, "Nav & Guides")
 			end)
 		else
-			local lbl = UI:CreateLabel(holder, "Hive Navigation Compass is initializing...", 0.85, 0.72, 0.35)
-			lbl:SetPoint("CENTER")
+			RenderDisabledAddonNotice(holder, "PluribusNavigation", "Navigation, Pathfinder & Wayfinder")
 		end
 	end
 end
@@ -2282,15 +2320,13 @@ function PluribusMainFrame:ShowMarketToolsTab(frame)
 end
 
 function PluribusMainFrame:ShowHealBotTab(frame)
-	local content = frame.content
+	local content = frame.content or frame.contentFrame
 	local hd = _G.PluribusHealDecursive
 	if hd and not hd.initialized and hd.Initialize then
 		hd:Initialize()
 	end
 	if not hd then
-		local err = content:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-		err:SetPoint("TOPLEFT", 18, -24)
-		err:SetText("|cfff87171HealBot-Engine nicht geladen. Bitte /reload ausführen.|r")
+		RenderDisabledAddonNotice(content, "PluribusHealer", "HealBot & Decursive")
 		return
 	end
 

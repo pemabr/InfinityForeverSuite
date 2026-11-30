@@ -1018,6 +1018,7 @@ local function GetHiddenBagParent()
 end
 
 local nativeBagOriginalParents = {}
+local nativeBagReparented = {}
 
 function PluribusHiveInventory:SyncNativeBagSuppression()
 	if InCombatLockdown and InCombatLockdown() then
@@ -1026,17 +1027,27 @@ function PluribusHiveInventory:SyncNativeBagSuppression()
 	end
 	local cfg = PluribusHive and PluribusHive:GetConfig()
 	local suppress = cfg and cfg.replaceNativeBags == true
+	-- CRITICAL: Never touch or reparent Blizzard's ContainerFrames unless the user explicitly enabled replaceNativeBags
+	-- (or we are restoring frames that we previously reparented). Touching SetParent on native bags taints them!
+	if not suppress and not next(nativeBagReparented) then
+		return
+	end
 	local hiddenHost = suppress and GetHiddenBagParent() or nil
 	local function ApplyParent(cf)
 		if not cf or not cf.SetParent then return end
-		if not nativeBagOriginalParents[cf] and cf.GetParent then
-			local orig = cf:GetParent()
-			if orig and orig ~= hiddenHost then
-				nativeBagOriginalParents[cf] = orig
+		if suppress then
+			local curParent = cf.GetParent and cf:GetParent() or nil
+			if curParent == hiddenHost then return end
+			if not nativeBagOriginalParents[cf] and curParent then
+				nativeBagOriginalParents[cf] = curParent
 			end
+			nativeBagReparented[cf] = true
+			pcall(cf.SetParent, cf, hiddenHost)
+		elseif nativeBagReparented[cf] then
+			local targetParent = nativeBagOriginalParents[cf] or UIParent
+			nativeBagReparented[cf] = nil
+			pcall(cf.SetParent, cf, targetParent)
 		end
-		local targetParent = suppress and hiddenHost or (nativeBagOriginalParents[cf] or UIParent)
-		pcall(cf.SetParent, cf, targetParent)
 	end
 	ApplyParent(_G.ContainerFrameCombinedBags)
 	local maxNative = _G.NUM_CONTAINER_FRAMES or 13

@@ -410,6 +410,23 @@ end
 -- ============================================================================
 -- Aura, Debuff, Priority Debuff, HoT & Missing Buff Scanners
 -- ============================================================================
+local function IsSecretVal(v)
+	if v == nil then return false end
+	if issecretvalue and issecretvalue(v) then return true end
+	if canaccessvalue and not canaccessvalue(v) then return true end
+	return false
+end
+
+local function SafeNum(v, fallback)
+	if v == nil or IsSecretVal(v) or type(v) ~= "number" then return fallback end
+	return v
+end
+
+local function SafeStr(v, fallback)
+	if v == nil or IsSecretVal(v) or type(v) ~= "string" then return fallback end
+	return v
+end
+
 local function ScanUnitDebuff(unit, onlyDispellable)
 	if not unit or not UnitExists or not UnitExists(unit) then return nil end
 	local cfg = PluribusHealDecursive.config
@@ -420,39 +437,51 @@ local function ScanUnitDebuff(unit, onlyDispellable)
 		if C_UnitAuras and C_UnitAuras.GetDebuffDataByIndex then
 			local ok, aura = pcall(C_UnitAuras.GetDebuffDataByIndex, unit, i)
 			if not ok or not aura then break end
-			name, icon, count, dispelType, duration, expirationTime = aura.name, aura.icon, aura.applications or 0, aura.dispelName, aura.duration or 0, aura.expirationTime or 0
+			name = SafeStr(aura.name, nil)
+			icon = IsSecretVal(aura.icon) and nil or aura.icon
+			count = SafeNum(aura.applications, 0)
+			dispelType = SafeStr(aura.dispelName, nil)
+			duration = SafeNum(aura.duration, 0)
+			expirationTime = SafeNum(aura.expirationTime, 0)
 		elseif UnitDebuff then
 			local n, ic, cnt, dType, dur, exp = UnitDebuff(unit, i)
-			if not n then break end
-			name, icon, count, dispelType, duration, expirationTime = n, ic, cnt or 0, dType, dur or 0, exp or 0
+			if n == nil then break end
+			name = SafeStr(n, nil)
+			icon = IsSecretVal(ic) and nil or ic
+			count = SafeNum(cnt, 0)
+			dispelType = SafeStr(dType, nil)
+			duration = SafeNum(dur, 0)
+			expirationTime = SafeNum(exp, 0)
 		else
 			break
 		end
 
-		local low = type(name) == "string" and name:lower() or ""
-		local isIgnored = DEFAULT_IGNORED_DEBUFFS[low] or (cfg.ignoredDebuffs and cfg.ignoredDebuffs[low])
-		if not isIgnored then
-			local isPriority = DEFAULT_PRIORITY_DEBUFFS[low] or (cfg.customDebuffs and cfg.customDebuffs[low])
-			local effType = isPriority and "Priority" or dispelType
-			if effType and DEBUFF_COLORS[effType] then
-				local canDispel = PluribusHealDecursive:CanPlayerDispel(dispelType)
-				if isPriority or canDispel or not onlyDispellable then
-					local prio = DEBUFF_PRIORITY[effType] or 9
-					if canDispel then prio = prio - 10 end
-					if isPriority then prio = prio - 20 end
-					if not best or prio < best.prio then
-						best = {
-							name = name,
-							icon = icon,
-							count = count or 0,
-							dispelType = effType,
-							duration = duration or 0,
-							expirationTime = expirationTime or 0,
-							canDispel = canDispel,
-							isPriority = isPriority,
-							prio = prio,
-							color = DEBUFF_COLORS[effType],
-						}
+		if name or dispelType then
+			local low = name and name:lower() or ""
+			local isIgnored = (low ~= "") and (DEFAULT_IGNORED_DEBUFFS[low] or (cfg.ignoredDebuffs and cfg.ignoredDebuffs[low]))
+			if not isIgnored then
+				local isPriority = (low ~= "") and (DEFAULT_PRIORITY_DEBUFFS[low] or (cfg.customDebuffs and cfg.customDebuffs[low]))
+				local effType = isPriority and "Priority" or dispelType
+				if effType and DEBUFF_COLORS[effType] then
+					local canDispel = PluribusHealDecursive:CanPlayerDispel(dispelType)
+					if isPriority or canDispel or not onlyDispellable then
+						local prio = DEBUFF_PRIORITY[effType] or 9
+						if canDispel then prio = prio - 10 end
+						if isPriority then prio = prio - 20 end
+						if not best or prio < best.prio then
+							best = {
+								name = name or effType,
+								icon = icon,
+								count = count or 0,
+								dispelType = effType,
+								duration = duration or 0,
+								expirationTime = expirationTime or 0,
+								canDispel = canDispel,
+								isPriority = isPriority,
+								prio = prio,
+								color = DEBUFF_COLORS[effType],
+							}
+						end
 					end
 				end
 			end
@@ -474,11 +503,15 @@ local function ScanUnitHoTsAndMissingBuff(unit, checkMissingBuff)
 		if C_UnitAuras and C_UnitAuras.GetBuffDataByIndex then
 			local ok, aura = pcall(C_UnitAuras.GetBuffDataByIndex, unit, i)
 			if not ok or not aura then break end
-			name, expirationTime, spellId = aura.name, aura.expirationTime or 0, aura.spellId
+			name = SafeStr(aura.name, nil)
+			expirationTime = SafeNum(aura.expirationTime, 0)
+			spellId = SafeNum(aura.spellId, nil)
 		elseif UnitBuff then
 			local n, _, _, _, _, exp, _, _, _, sid = UnitBuff(unit, i)
-			if not n then break end
-			name, expirationTime, spellId = n, exp or 0, sid
+			if n == nil then break end
+			name = SafeStr(n, nil)
+			expirationTime = SafeNum(exp, 0)
+			spellId = SafeNum(sid, nil)
 		else
 			break
 		end
@@ -496,7 +529,7 @@ local function ScanUnitHoTsAndMissingBuff(unit, checkMissingBuff)
 			if #found < 3 then
 				for _, h in ipairs(HOT_SPELLS) do
 					if (spellId and spellId == h.id) or name == h.en or name == h.de then
-						local rem = expirationTime > now and math.ceil(expirationTime - now) or 0
+						local rem = (expirationTime > now) and math.ceil(expirationTime - now) or 0
 						table.insert(found, { tag = h.tag, rem = rem, r = h.r, g = h.g, b = h.b })
 						break
 					end
@@ -510,12 +543,14 @@ end
 local function IsUnitInHealRange(unit)
 	if unit == "player" then return true end
 	if UnitInRange then
-		local inRange, checked = UnitInRange(unit)
-		if checked then return inRange == true end
+		local ok, inRange, checked = pcall(UnitInRange, unit)
+		if ok and not IsSecretVal(checked) and checked and not IsSecretVal(inRange) then
+			return inRange == true
+		end
 	end
 	if CheckInteractDistance then
-		local ok = CheckInteractDistance(unit, 4)
-		if ok ~= nil then return ok == true end
+		local ok, res = pcall(CheckInteractDistance, unit, 4)
+		if ok and not IsSecretVal(res) and res ~= nil then return res == true end
 	end
 	return true
 end
@@ -1124,15 +1159,34 @@ function PluribusHealDecursive:UpdateAllTilesVisuals()
 				end
 				tile:SetAlpha((idx % 7 == 0) and 0.44 or 1.0)
 			elseif UnitExists and UnitExists(unit) then
-				local hp = (UnitHealth and UnitHealth(unit)) or 1
-				local maxHp = math.max(1, (UnitHealthMax and UnitHealthMax(unit)) or 1)
-				local pctF = hp / maxHp
-				local pct = math.floor(pctF * 100 + 0.5)
-				local isDead = (UnitIsDeadOrGhost and UnitIsDeadOrGhost(unit)) or false
-				local isOffline = (UnitIsConnected and not UnitIsConnected(unit)) or false
-				local uName = (UnitName and UnitName(unit)) or unit
+				local rawHp, rawMaxHp, pctF, hpIsSecret
+				if _G.PluribusUtils and _G.PluribusUtils.SafeUnitHealth then
+					rawHp, rawMaxHp, pctF, hpIsSecret = _G.PluribusUtils:SafeUnitHealth(unit)
+				else
+					rawHp = (UnitHealth and UnitHealth(unit)) or 1
+					rawMaxHp = (UnitHealthMax and UnitHealthMax(unit)) or 1
+					hpIsSecret = IsSecretVal(rawHp) or IsSecretVal(rawMaxHp)
+					if not hpIsSecret then
+						local sm = math.max(1, SafeNum(rawMaxHp, 1))
+						pctF = math.max(0, math.min(1, SafeNum(rawHp, 1) / sm))
+					end
+				end
+				local hp = (not hpIsSecret) and SafeNum(rawHp, 1) or nil
+				local maxHp = (not hpIsSecret) and math.max(1, SafeNum(rawMaxHp, 1)) or nil
+				local pct = pctF and math.floor(pctF * 100 + 0.5) or nil
+
+				local rawDead = UnitIsDeadOrGhost and UnitIsDeadOrGhost(unit)
+				local isDead = (not IsSecretVal(rawDead)) and (rawDead == true) or false
+				local rawConn = UnitIsConnected and UnitIsConnected(unit)
+				local isOffline = (rawConn ~= nil and not IsSecretVal(rawConn)) and (not rawConn) or false
+				local rawName = UnitName and UnitName(unit)
+				local uName = SafeStr(rawName, unit)
 				local cls = "WARRIOR"
-				if UnitClass then local _, c = UnitClass(unit); if c then cls = c end end
+				if UnitClass then
+					local _, c = UnitClass(unit)
+					c = SafeStr(c, nil)
+					if c then cls = c end
+				end
 				local cr, cg, cb = UI:GetClassColor(cls)
 
 				-- Debuff Scan
@@ -1146,9 +1200,14 @@ function PluribusHealDecursive:UpdateAllTilesVisuals()
 					end
 				end
 
-				-- Health Bar Color Mode
-				tile.hpBar:SetMinMaxValues(0, maxHp)
-				tile.hpBar:SetValue(isDead and 0 or hp)
+				-- Health Bar Color Mode (C-side SetMinMaxValues/SetValue accepts secret numbers natively!)
+				if hpIsSecret then
+					pcall(tile.hpBar.SetMinMaxValues, tile.hpBar, 0, rawMaxHp)
+					pcall(tile.hpBar.SetValue, tile.hpBar, isDead and 0 or rawHp)
+				else
+					tile.hpBar:SetMinMaxValues(0, maxHp)
+					tile.hpBar:SetValue(isDead and 0 or hp)
+				end
 				if isOffline then
 					tile.hpBar:SetStatusBarColor(0.32, 0.36, 0.42, 0.85)
 				elseif isDead then
@@ -1156,7 +1215,7 @@ function PluribusHealDecursive:UpdateAllTilesVisuals()
 				elseif compact and debuff then
 					tile.hpBar:SetStatusBarColor(debuff.color.r, debuff.color.g, debuff.color.b, 1)
 				elseif cfg.barColorMode == "health" then
-					local gr, gg, gb = GetHealthGradientColor(pctF)
+					local gr, gg, gb = GetHealthGradientColor(pctF or 1.0)
 					tile.hpBar:SetStatusBarColor(gr, gg, gb, 0.95)
 				elseif cfg.barColorMode == "dark" then
 					tile.hpBar:SetStatusBarColor(0.16, 0.22, 0.30, 0.96)
@@ -1164,14 +1223,25 @@ function PluribusHealDecursive:UpdateAllTilesVisuals()
 					tile.hpBar:SetStatusBarColor(cr * 0.85, cg * 0.85, cb * 0.85, 0.95)
 				end
 
-				-- Power / Mana Bar
+				-- Power / Mana Bar (secret-safe)
 				if tile.pwrBar:IsShown() then
-					local pType = (UnitPowerType and UnitPowerType(unit)) or 0
-					local curP = (UnitPower and UnitPower(unit, pType)) or (UnitMana and UnitMana(unit)) or 0
-					local maxP = math.max(1, (UnitPowerMax and UnitPowerMax(unit, pType)) or (UnitManaMax and UnitManaMax(unit)) or 1)
+					local pType = SafeNum(UnitPowerType and UnitPowerType(unit), 0)
+					local rawP, rawMaxP, _, pIsSecret
+					if _G.PluribusUtils and _G.PluribusUtils.SafeUnitPower then
+						rawP, rawMaxP, _, pIsSecret = _G.PluribusUtils:SafeUnitPower(unit, pType)
+					else
+						rawP = (UnitPower and UnitPower(unit, pType)) or (UnitMana and UnitMana(unit)) or 0
+						rawMaxP = (UnitPowerMax and UnitPowerMax(unit, pType)) or (UnitManaMax and UnitManaMax(unit)) or 1
+						pIsSecret = IsSecretVal(rawP) or IsSecretVal(rawMaxP)
+					end
 					local pc = POWER_COLORS[pType] or POWER_COLORS[0]
-					tile.pwrBar:SetMinMaxValues(0, maxP)
-					tile.pwrBar:SetValue(isDead and 0 or curP)
+					if pIsSecret then
+						pcall(tile.pwrBar.SetMinMaxValues, tile.pwrBar, 0, rawMaxP)
+						pcall(tile.pwrBar.SetValue, tile.pwrBar, isDead and 0 or rawP)
+					else
+						tile.pwrBar:SetMinMaxValues(0, math.max(1, SafeNum(rawMaxP, 1)))
+						tile.pwrBar:SetValue(isDead and 0 or SafeNum(rawP, 0))
+					end
 					tile.pwrBar:SetStatusBarColor(pc[1], pc[2], pc[3], 0.92)
 				end
 
@@ -1180,8 +1250,9 @@ function PluribusHealDecursive:UpdateAllTilesVisuals()
 				local isLoS = cfg.showLoSAlerts ~= false and (self.losFlagged[shortLow] or 0) > now
 				local hasAggro = false
 				if cfg.showAggro and UnitThreatSituation then
-					local threat = UnitThreatSituation(unit)
-					hasAggro = (threat ~= nil and threat >= 2)
+					local okT, threat = pcall(UnitThreatSituation, unit)
+					local safeThreat = okT and SafeNum(threat, nil) or nil
+					hasAggro = (safeThreat ~= nil and safeThreat >= 2)
 				end
 				if tile._borderTex then
 					if isLoS then
@@ -1195,9 +1266,10 @@ function PluribusHealDecursive:UpdateAllTilesVisuals()
 					end
 				end
 
-				-- Incoming Heal Prediction Overlay
-				if cfg.showIncomingHeals and not compact and not isDead and UnitGetIncomingHeals then
-					local inc = UnitGetIncomingHeals(unit) or 0
+				-- Incoming Heal Prediction Overlay (skip Lua width math if HP or incoming heal is secret)
+				if cfg.showIncomingHeals and not compact and not isDead and not hpIsSecret and hp and maxHp and UnitGetIncomingHeals then
+					local okInc, rawInc = pcall(UnitGetIncomingHeals, unit)
+					local inc = okInc and SafeNum(rawInc, 0) or 0
 					if inc > 0 and hp < maxHp then
 						local barW = tile.hpBar:GetWidth() or 100
 						local incW = math.min(barW * ((maxHp - hp) / maxHp), barW * (inc / maxHp))
@@ -1214,7 +1286,7 @@ function PluribusHealDecursive:UpdateAllTilesVisuals()
 					tile.nameLbl:SetText(debuff and ("|cffffffff" .. debuff.color.tag .. "|r") or tostring(uName):sub(1, 3))
 				else
 					-- Raid Target Icon
-					local rIdx = cfg.showRaidIcons and GetRaidTargetIndex and GetRaidTargetIndex(unit) or nil
+					local rIdx = cfg.showRaidIcons and GetRaidTargetIndex and SafeNum(GetRaidTargetIndex(unit), nil) or nil
 					local wantOff = 4
 					if tile.raidIcon and rIdx and rIdx >= 1 and rIdx <= 8 and SetRaidTargetIconTexture then
 						SetRaidTargetIconTexture(tile.raidIcon, rIdx)
@@ -1233,7 +1305,7 @@ function PluribusHealDecursive:UpdateAllTilesVisuals()
 					elseif cfg.showRoleIcons and entry.isTank then prefix = "|cfffbbf24[T]|r "
 					elseif cfg.showRoleIcons and entry.isHealer then prefix = "|cff4ade80[H]|r " end
 					if self.readyCheckActive and cfg.showReadyCheck and GetReadyCheckStatus then
-						local rc = GetReadyCheckStatus(unit)
+						local rc = SafeStr(GetReadyCheckStatus(unit), nil)
 						if rc == "ready" then prefix = "|cff4ade80✓|r "
 						elseif rc == "notready" then prefix = "|cfff87171✗|r "
 						elseif rc == "waiting" then prefix = "|cfffbbf24?|r " end
@@ -1243,8 +1315,9 @@ function PluribusHealDecursive:UpdateAllTilesVisuals()
 					local nmColor = (cfg.barColorMode == "dark" and nameHex) or "|cffffffff"
 					tile.nameLbl:SetText(prefix .. nmColor .. tostring(uName):sub(1, 11) .. "|r")
 
-					-- HP Text Format (with Healer LoS Sightline override)
-					local hasRez = isDead and UnitHasIncomingResurrection and UnitHasIncomingResurrection(unit)
+					-- HP Text Format (with Healer LoS Sightline override & secret-value safety)
+					local rawRez = isDead and UnitHasIncomingResurrection and UnitHasIncomingResurrection(unit)
+					local hasRez = (not IsSecretVal(rawRez)) and (rawRez == true) or false
 					if isLoS then
 						tile.hpLbl:SetText("|cfff97316LoS! Sichtlinie|r")
 					elseif isOffline then
@@ -1253,8 +1326,14 @@ function PluribusHealDecursive:UpdateAllTilesVisuals()
 						tile.hpLbl:SetText(hasRez and "|cff4ade80+Rez...|r" or "|cfff87171Tot|r")
 					elseif cfg.hpTextFormat == "none" then
 						tile.hpLbl:SetText("")
+					elseif hpIsSecret then
+						if pct then
+							tile.hpLbl:SetText(pct < 100 and string.format("|cfffbbf24%d%%|r", pct) or "|cff4ade80100%|r")
+						else
+							tile.hpLbl:SetText("")
+						end
 					elseif cfg.hpTextFormat == "percent" then
-						tile.hpLbl:SetText(pct < 100 and string.format("|cfffbbf24%d%%|r", pct) or "|cff4ade80100%|r")
+						tile.hpLbl:SetText((pct or 100) < 100 and string.format("|cfffbbf24%d%%|r", pct or 100) or "|cff4ade80100%|r")
 					elseif cfg.hpTextFormat == "current" then
 						local curS = hp >= 1000 and string.format("%.1fk", hp / 1000) or tostring(hp)
 						local maxS = maxHp >= 1000 and string.format("%.1fk", maxHp / 1000) or tostring(maxHp)
@@ -1263,7 +1342,7 @@ function PluribusHealDecursive:UpdateAllTilesVisuals()
 						if hp < maxHp then
 							local def = maxHp - hp
 							local defStr = def >= 1000 and string.format("-%.1fk", def / 1000) or ("-" .. tostring(def))
-							tile.hpLbl:SetText(string.format("|cfffbbf24%s|r |cffcbd5e1(%d%%)|r", defStr, pct))
+							tile.hpLbl:SetText(string.format("|cfffbbf24%s|r |cffcbd5e1(%d%%)|r", defStr, pct or 100))
 						else
 							tile.hpLbl:SetText("|cff4ade80100%|r")
 						end

@@ -962,6 +962,9 @@ end
 -- Position a vertical list of Pluribus side tabs cleanly below any native right-edge tabs on hostFrame
 function PluribusUIFramework:LayoutSideTabs(hostFrame, tabList, opts)
 	if not hostFrame or not tabList or #tabList == 0 then return end
+	if InCombatLockdown and InCombatLockdown() and hostFrame.IsProtected and hostFrame:IsProtected() then
+		return
+	end
 	opts = opts or {}
 	local spacing = opts.spacing or 44
 	local xOff = opts.xOffset ~= nil and opts.xOffset or 0

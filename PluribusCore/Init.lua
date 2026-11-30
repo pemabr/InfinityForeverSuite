@@ -139,44 +139,11 @@ local function InitializePluribusCore()
 		pcall(function() _G.PluribusHive:Initialize() end)
 	end
 
-	-- Initialize built-in Navigation Compass & Combat Meter
-	if _G.PluribusNavigationUI and _G.PluribusNavigationUI.Initialize then
-		pcall(function() _G.PluribusNavigationUI:Initialize() end)
-	end
-	if _G.PluribusCombatMeter and _G.PluribusCombatMeter.Initialize then
-		pcall(function() _G.PluribusCombatMeter:Initialize() end)
-	end
-
-	-- Clean Pluribus-branded global API aliases
-	if _G.PluribusHiveAuctionator then _G.PluribusMarket = _G.PluribusHiveAuctionator end
-	if _G.PluribusHiveAtlasLoot then _G.PluribusLootVault = _G.PluribusHiveAtlasLoot end
-	if _G.PluribusHiveConnoisseur then _G.PluribusProvisions = _G.PluribusHiveConnoisseur end
-	if _G.PluribusHiveRestocker then _G.PluribusQuartermaster = _G.PluribusHiveRestocker end
-	if _G.PluribusHiveDBM then _G.PluribusBossAlerts = _G.PluribusHiveDBM end
-	if _G.PluribusHiveGRM then _G.PluribusRosterChronicle = _G.PluribusHiveGRM end
-	if _G.PluribusHiveForever then _G.PluribusWayfinder = _G.PluribusHiveForever end
-	if _G.PluribusHealDecursive then _G.PluribusVitalGrid = _G.PluribusHealDecursive end
-	if _G.PluribusHiveTooltips then _G.PluribusEntityTips = _G.PluribusHiveTooltips end
-	if _G.PluribusHiveTax then _G.PluribusTreasury = _G.PluribusHiveTax end
-	if _G.PluribusHiveGearJudge then _G.PluribusLootTracker = _G.PluribusHiveGearJudge end
-
-	-- Register unified PluribusCore & integrated Hive modules
+	-- Register PluribusCore & built-in Core utilities (modular Pluribus* sub-addons register themselves on load)
 	local suiteVer = PLURIBUS_SUITE_VERSION or "2.2.0"
 	local builtinModules = {
-		{ "PluribusCore",         "Core",        "Unified Guild Hive-Mind Hub, UI framework, storage, comms & error logger" },
-		{ "HiveNavigation",       "Navigation",  "Multi-modal Azeroth pathfinder, 3D terrain mesh, compass HUD & map pins (/nav, /way)" },
-		{ "HiveGearJudge",        "Gear",        "Sharpie GearAdvisor, stat weights, bag upgrade arrows, XP bar & floating loot tracker" },
-		{ "HiveHealBot",          "Healing",     "HealBot click-casting raid frames, Decursive 1-click cleanse & LoS indicator (/healbot)" },
-		{ "HiveDBM",              "Raid",        "Deadly Boss Mods timers, pull/break bars, range radar & special alerts (/dbm)" },
-		{ "HiveRaidCommand",      "Raid",        "MRT shared raid note, buff/world-buff inspector, guild trade exchange & CLM DKP (/raidcmd)" },
-		{ "HiveCombatMeter",      "Combat",      "Real-time Damage (DPS), Healing (HPS) & Deaths tracker (/dps)" },
+		{ "PluribusCore",         "Core",        "Central Hive-Mind Hub, UI framework, storage, P2P comms, @Mentions & Error Logger" },
 		{ "OfficerDashboard",     "Guild",       "Officer DKP/EPGP ledger, forensic transaction history, loot audits & CSV export (/plbofficer)" },
-		{ "HiveGRM",              "Guild",       "Guild Roster Manager: alt linking, join/leave chronicle, inactivity tracker & calendar (/grm)" },
-		{ "HiveAtlasLoot",        "Loot",        "Classic & Forever dungeon, raid, PvP, crafting & world boss loot vault (/atlasloot)" },
-		{ "HiveRestocker",        "Consumables", "Auto vendor/bank restocker & Connoisseur smart food/drink macro bar (/restocker)" },
-		{ "HiveForever",          "Guides",      "Wayfinder: Shortest Path, SkillUp, Adventure Guide, GearQuest & Gathering Guide (/forever)" },
-		{ "HiveCodex",            "Guides",      "Attunement tracker, Dungeon Journal boss tactics & Instance Atlas (/codex)" },
-		{ "HiveAuctionator",      "Economy",     "Guild-synced AH pricing, Auctionator shopping lists & guild tax cashflow (/tax)" },
 	}
 	for _, mod in ipairs(builtinModules) do
 		_G.PluribusCore:RegisterAddon(mod[1], {
@@ -196,6 +163,16 @@ local function InitializePluribusCore()
 			enabled = true,
 		})
 	end
+
+	local function NotifyModuleDisabled(addonName)
+		local msg = "|cfffbbf24Modul '" .. tostring(addonName) .. "' ist deaktiviert.|r Aktiviere es in der WoW-AddOn-Liste (/reload)."
+		if _G.PluribusUIFramework and _G.PluribusUIFramework.ShowNotification then
+			_G.PluribusUIFramework:ShowNotification(msg, 3.5)
+		elseif _G.PluribusUtils and _G.PluribusUtils.Warning then
+			_G.PluribusUtils:Warning(msg, "Core")
+		end
+	end
+	_G.PluribusCore.NotifyModuleDisabled = function(_, addonName) NotifyModuleDisabled(addonName) end
 
 	-- Register primary suite & Hive slash commands
 	if PluribusCommandRegistry and PluribusCommandRegistry.RegisterCommand then
@@ -366,7 +343,7 @@ local function InitializePluribusCore()
 		end)
 
 		PluribusCommandRegistry:RegisterCommand("restocker", function(args)
-			if not _G.PluribusHiveRestocker then return end
+			if not _G.PluribusHiveRestocker then NotifyModuleDisabled("PluribusInventory") return end
 			local first = (type(args) == "table" and args[1]) or (type(args) == "string" and args) or ""
 			local low = tostring(first):lower()
 			if low == "buy" or low == "vendor" then
@@ -387,7 +364,7 @@ local function InitializePluribusCore()
 		end, { "rs", "restock" })
 
 		PluribusCommandRegistry:RegisterCommand("connoisseur", function(args)
-			if not _G.PluribusHiveConnoisseur then return end
+			if not _G.PluribusHiveConnoisseur then NotifyModuleDisabled("PluribusInventory") return end
 			local first = (type(args) == "table" and args[1]) or (type(args) == "string" and args) or ""
 			local low = tostring(first):lower()
 			if low == "macros" or low == "update" then
@@ -410,7 +387,7 @@ local function InitializePluribusCore()
 
 		PluribusCommandRegistry:RegisterCommand("dbm", function(args)
 			local dbm = _G.PluribusHiveDBM
-			if not dbm then return end
+			if not dbm then NotifyModuleDisabled("PluribusRaid") return end
 			local a1 = (type(args) == "table" and args[1]) or (type(args) == "string" and args) or ""
 			local sub = tostring(a1):lower()
 			if sub == "pull" then
@@ -465,7 +442,7 @@ local function InitializePluribusCore()
 
 		PluribusCommandRegistry:RegisterCommand("grm", function(args)
 			local grm = _G.PluribusHiveGRM
-			if not grm then return end
+			if not grm then NotifyModuleDisabled("PluribusGuild") return end
 			local a1 = (type(args) == "table" and args[1]) or (type(args) == "string" and args) or ""
 			local sub = tostring(a1):lower()
 			if sub == "alts" or sub == "twinks" or sub == "main" then
@@ -493,7 +470,7 @@ local function InitializePluribusCore()
 		end, { "guildrostermanager", "rostermgr", "alts" })
 
 		PluribusCommandRegistry:RegisterCommand("atlasloot", function(args)
-			if not _G.PluribusHiveAtlasLoot then return end
+			if not _G.PluribusHiveAtlasLoot then NotifyModuleDisabled("PluribusLoot") return end
 			local first = (type(args) == "table" and args[1]) or (type(args) == "string" and args) or ""
 			local low = tostring(first):lower()
 			if low == "wishlist" or low == "wunschliste" or low == "fav" or low == "favs" then
@@ -705,7 +682,7 @@ local function InitializePluribusCore()
 		-- Built-in Forever Suite commands (Shortest Path, SkillUp, Adventure Guide, GearQuest, Gathering Guide)
 		PluribusCommandRegistry:RegisterCommand("forever", function(args)
 			local fe = _G.PluribusHiveForever
-			if not fe then return end
+			if not fe then NotifyModuleDisabled("PluribusNavigation") return end
 			local sub = args and args[1] and string.lower(args[1]) or ""
 			if sub == "path" or sub == "spf" or sub == "shortest" then
 				fe:Open("shortestpath")
@@ -753,7 +730,7 @@ local function InitializePluribusCore()
 		-- Pluribus Codex (Attune, Dungeon Journal, Instance Atlas)
 		PluribusCommandRegistry:RegisterCommand("codex", function(args)
 			local cx = _G.PluribusCodex
-			if not cx then return end
+			if not cx then NotifyModuleDisabled("PluribusLoot") return end
 			local sub = args and args[1] and string.lower(args[1]) or ""
 			if sub == "journal" or sub == "boss" or sub == "dj" then
 				cx:Open("journal")
@@ -771,7 +748,7 @@ local function InitializePluribusCore()
 		-- Pluribus Raid Command (MRT Note & Buff Inspector, Guild Trade Center, CoreLootManager / CLM)
 		PluribusCommandRegistry:RegisterCommand("raidcmd", function(args)
 			local rc = _G.PluribusRaidCommand
-			if not rc then return end
+			if not rc then NotifyModuleDisabled("PluribusRaid") return end
 			local sub = args and args[1] and string.lower(args[1]) or ""
 			if sub == "note" or sub == "mrt" then
 				rc:Open("note")
@@ -823,7 +800,7 @@ local function InitializePluribusCore()
 		-- Built-in Navigation Compass & /way command (migrated into PluribusCore/Hive/HiveNavigation.lua)
 		PluribusCommandRegistry:RegisterCommand("nav", function(args)
 			local nav = _G.PluribusNavigationUI
-			if not nav then return end
+			if not nav then NotifyModuleDisabled("PluribusNavigation") return end
 			if not args or #args == 0 then
 				nav:Toggle()
 			elseif args[1] == "compass" or args[1] == "hud" then
@@ -861,7 +838,7 @@ local function InitializePluribusCore()
 		-- Built-in Real-Time Combat Meter (/dps, /meter, /combatmeter)
 		PluribusCommandRegistry:RegisterCommand("dps", function(args)
 			local cm = _G.PluribusCombatMeter
-			if not cm then return end
+			if not cm then NotifyModuleDisabled("PluribusRaid") return end
 			local sub = args and args[1] and string.lower(args[1]) or ""
 			if sub == "reset" or sub == "clear" then
 				cm:Reset()

@@ -464,6 +464,10 @@ end
 -- ============================================================================
 function PluribusHiveConnoisseur:CreateQuickBar()
 	if self.quickBar then return self.quickBar end
+	if InCombatLockdown and InCombatLockdown() then
+		self.pendingCombatUpdate = true
+		return nil
+	end
 	local UI = _G.PluribusUIFramework
 	if not UI then return nil end
 
@@ -479,12 +483,14 @@ function PluribusHiveConnoisseur:CreateQuickBar()
 	UI:ApplyBackdrop(bar, 0.06, 0.08, 0.13, 0.92, 0.22, 0.56, 0.78, 0.90)
 
 	bar:SetScript("OnDragStart", function(selfBar)
+		if InCombatLockdown and InCombatLockdown() then return end
 		local db = PluribusHiveConnoisseur:GetDB()
 		if not db.quickBarLocked then
 			selfBar:StartMoving()
 		end
 	end)
 	bar:SetScript("OnDragStop", function(selfBar)
+		if InCombatLockdown and InCombatLockdown() then return end
 		selfBar:StopMovingOrSizing()
 		local db = PluribusHiveConnoisseur:GetDB()
 		local pt, _, relPt, x, y = selfBar:GetPoint(1)

@@ -216,8 +216,8 @@ PluribusHive.DEFAULT_CONFIG = {
 	fastAutoLoot = true,
 	-- Localization ("auto" | "deDE" | "enUS")
 	language = "auto",
-	-- Unified Pluribus Bag, Bank & Guild Bank UI (taint-safe, switchable back to Classic anytime via "Std")
-	replaceNativeBags = true,
+	-- Unified Pluribus Bag, Bank & Guild Bank UI (opt-in so Blizzard native bags stay 100% untainted by default)
+	replaceNativeBags = false,
 	-- Smart Pathfinder: avoid high-level zones & mobs and stay on roads
 	navAvoidHighLevel = true,
 	-- Smart Pathfinder: consider open-world guild Mages (portals) & Warlocks (summons)
@@ -1262,35 +1262,12 @@ function PluribusHive:Initialize()
 
 	self.frame = frame
 
-	-- Initialize sub-modules safely
+	-- Initialize Core Hive modules (modular Pluribus* sub-addons initialize themselves on ADDON_LOADED)
 	if _G.PluribusHiveNetworkDB and _G.PluribusHiveNetworkDB.Initialize then pcall(function() _G.PluribusHiveNetworkDB:Initialize() end) end
-	if _G.PluribusHiveInventory and _G.PluribusHiveInventory.Initialize then pcall(function() _G.PluribusHiveInventory:Initialize() end) end
-	if _G.PluribusHiveProfessions and _G.PluribusHiveProfessions.Initialize then pcall(function() _G.PluribusHiveProfessions:Initialize() end) end
-	if _G.PluribusHiveMail and _G.PluribusHiveMail.Initialize then pcall(function() _G.PluribusHiveMail:Initialize() end) end
-	if _G.PluribusHiveTax and _G.PluribusHiveTax.Initialize then pcall(function() _G.PluribusHiveTax:Initialize() end) end
-	if _G.PluribusHiveDistress and _G.PluribusHiveDistress.Initialize then pcall(function() _G.PluribusHiveDistress:Initialize() end) end
-	if _G.PluribusHiveCooldowns and _G.PluribusHiveCooldowns.Initialize then pcall(function() _G.PluribusHiveCooldowns:Initialize() end) end
-	if _G.PluribusHiveRaidTools and _G.PluribusHiveRaidTools.Initialize then pcall(function() _G.PluribusHiveRaidTools:Initialize() end) end
-	if _G.PluribusHealDecursive and _G.PluribusHealDecursive.Initialize then pcall(function() _G.PluribusHealDecursive:Initialize() end) end
-	if _G.PluribusHiveLFG and _G.PluribusHiveLFG.Initialize then pcall(function() _G.PluribusHiveLFG:Initialize() end) end
-	if _G.PluribusHiveAuction and _G.PluribusHiveAuction.Initialize then pcall(function() _G.PluribusHiveAuction:Initialize() end) end
-	if _G.PluribusHiveAtlasLoot and _G.PluribusHiveAtlasLoot.Initialize then pcall(function() _G.PluribusHiveAtlasLoot:Initialize() end) end
-	if _G.PluribusHiveConnoisseur and _G.PluribusHiveConnoisseur.Initialize then pcall(function() _G.PluribusHiveConnoisseur:Initialize() end) end
-	if _G.PluribusHiveRestocker and _G.PluribusHiveRestocker.Initialize then pcall(function() _G.PluribusHiveRestocker:Initialize() end) end
-	if _G.PluribusHiveDBM and _G.PluribusHiveDBM.Initialize then pcall(function() _G.PluribusHiveDBM:Initialize() end) end
-	if _G.PluribusHiveGRM and _G.PluribusHiveGRM.Initialize then pcall(function() _G.PluribusHiveGRM:Initialize() end) end
-	if _G.PluribusHiveTooltips and _G.PluribusHiveTooltips.Initialize then pcall(function() _G.PluribusHiveTooltips:Initialize() end) end
+	if _G.PluribusHiveCompute and _G.PluribusHiveCompute.Initialize then pcall(function() _G.PluribusHiveCompute:Initialize() end) end
+	if _G.PluribusHiveMentions and _G.PluribusHiveMentions.Initialize then pcall(function() _G.PluribusHiveMentions:Initialize() end) end
 	if _G.PluribusHiveUI and _G.PluribusHiveUI.Initialize then pcall(function() _G.PluribusHiveUI:Initialize() end) end
 	if _G.PluribusHiveNativeTabs and _G.PluribusHiveNativeTabs.Initialize then pcall(function() _G.PluribusHiveNativeTabs:Initialize() end) end
-	if _G.PluribusHiveCompute and _G.PluribusHiveCompute.Initialize then pcall(function() _G.PluribusHiveCompute:Initialize() end) end
-	if _G.PluribusHiveGuildTransit and _G.PluribusHiveGuildTransit.Initialize then pcall(function() _G.PluribusHiveGuildTransit:Initialize() end) end
-	if _G.PluribusHivePathfinder and _G.PluribusHivePathfinder.Initialize then pcall(function() _G.PluribusHivePathfinder:Initialize() end) end
-	if _G.PluribusHiveForever and _G.PluribusHiveForever.Initialize then pcall(function() _G.PluribusHiveForever:Initialize() end) end
-	if _G.PluribusCodex and _G.PluribusCodex.Initialize then pcall(function() _G.PluribusCodex:Initialize() end) end
-	if _G.PluribusRaidCommand and _G.PluribusRaidCommand.Initialize then pcall(function() _G.PluribusRaidCommand:Initialize() end) end
-	if _G.PluribusHiveDynamicRoute and _G.PluribusHiveDynamicRoute.Initialize then pcall(function() _G.PluribusHiveDynamicRoute:Initialize() end) end
-	if _G.PluribusHiveMentions and _G.PluribusHiveMentions.Initialize then pcall(function() _G.PluribusHiveMentions:Initialize() end) end
-	if _G.PluribusHiveGearJudge and _G.PluribusHiveGearJudge.Initialize then pcall(function() _G.PluribusHiveGearJudge:Initialize() end) end
 end
 
 return PluribusHive

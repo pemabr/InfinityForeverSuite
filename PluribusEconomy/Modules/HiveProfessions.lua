@@ -477,6 +477,8 @@ function PluribusHiveProfessions:GetOpenProfessionProfits()
 	return self:GetAllCraftProfits(self.profitSearchQuery)
 end
 
+local tradeSkillProfitTexts = setmetatable({}, { __mode = "k" })
+
 -- Inline profit text column inside WoW's native TradeSkillFrame list + Detail Profit bar + "+ To-Do" button
 function PluribusHiveProfessions:UpdateNativeTradeSkillProfits()
 	if not _G.TradeSkillFrame or not _G.TradeSkillFrame:IsShown() then return end
@@ -487,27 +489,28 @@ function PluribusHiveProfessions:UpdateNativeTradeSkillProfits()
 	for i = 1, maxBtns do
 		local btn = _G["TradeSkillSkill" .. i]
 		if btn then
-			if not btn._plbProfitText then
-				local fs = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+			local fs = tradeSkillProfitTexts[btn]
+			if not fs then
+				fs = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 				fs:SetPoint("RIGHT", btn, "RIGHT", -6, 0)
 				fs:SetJustifyH("RIGHT")
-				btn._plbProfitText = fs
+				tradeSkillProfitTexts[btn] = fs
 			end
 			local skillIdx = i + offset
 			if btn:IsShown() and skillIdx <= numSkills then
 				local info = self:CalculateRecipeProfit(skillIdx)
 				if info then
 					if info.profit ~= nil then
-						btn._plbProfitText:SetText(self:FormatSignedGold(info.profit))
+						fs:SetText(self:FormatSignedGold(info.profit))
 					else
-						btn._plbProfitText:SetText("|cff64748b--|r")
+						fs:SetText("|cff64748b--|r")
 					end
-					btn._plbProfitText:Show()
+					fs:Show()
 				else
-					btn._plbProfitText:Hide()
+					fs:Hide()
 				end
 			else
-				btn._plbProfitText:Hide()
+				fs:Hide()
 			end
 		end
 	end
@@ -2268,10 +2271,15 @@ function PluribusHiveProfessions:RenderDrawerContent(drawer, mode)
 	container:SetHeight(math.max(300, math.abs(y) + 14))
 end
 
+local profHostState = setmetatable({}, { __mode = "k" })
+
 function PluribusHiveProfessions:AttachToSkillWindow(hostFrame, key)
-	if not hostFrame or hostFrame._plbHiveAttached or not _G.PluribusUIFramework then return end
+	if not hostFrame or not _G.PluribusUIFramework then return end
+	if InCombatLockdown and InCombatLockdown() then return end
+	if profHostState[hostFrame] then return end
 	if _G.PluribusHive and _G.PluribusHive:GetConfig().attachSideTabs == false then return end
-	hostFrame._plbHiveAttached = true
+	local st = { attached = true }
+	profHostState[hostFrame] = st
 
 	local UI = _G.PluribusUIFramework
 	local drawer = CreateFrame("Frame", "PluribusProfDrawer_" .. tostring(key or "main"), hostFrame, BackdropTemplateMixin and "BackdropTemplate" or nil)
@@ -2288,7 +2296,7 @@ function PluribusHiveProfessions:AttachToSkillWindow(hostFrame, key)
 
 	local closeBtn = UI:CreateButton(drawer, "X", 22, 20, function()
 		drawer:Hide()
-		for _, t in pairs(hostFrame._plbProfTabs or {}) do t:SetActiveState(false) end
+		for _, t in pairs(st.profTabs or {}) do t:SetActiveState(false) end
 	end)
 	closeBtn:SetPoint("TOPRIGHT", drawer, "TOPRIGHT", -8, -8)
 
@@ -2296,10 +2304,10 @@ function PluribusHiveProfessions:AttachToSkillWindow(hostFrame, key)
 	scroll:SetPoint("TOPLEFT", drawer, "TOPLEFT", 8, -36)
 	drawer.scrollContent = scroll.content
 	drawer:Hide()
-	hostFrame._plbProfDrawer = drawer
+	st.profDrawer = drawer
 
 	local tabs = {}
-	hostFrame._plbProfTabs = tabs
+	st.profTabs = tabs
 
 	local function ToggleDrawerMode(mode)
 		if drawer:IsVisible() and drawer.activeMode == mode then
@@ -2379,14 +2387,17 @@ function PluribusHiveProfessions:AttachToSkillWindow(hostFrame, key)
 			drawerYOffset = -14,
 		})
 	end
-	hostFrame._plbRepositionProfTabs = RepositionTabs
+	st.repositionProfTabs = RepositionTabs
 	RepositionTabs()
 
 	if hostFrame.HookScript then
 		pcall(hostFrame.HookScript, hostFrame, "OnShow", function()
+			if InCombatLockdown and InCombatLockdown() then return end
 			RepositionTabs()
 			if C_Timer and C_Timer.After then
-				C_Timer.After(0.05, RepositionTabs)
+				C_Timer.After(0.05, function()
+					if not (InCombatLockdown and InCombatLockdown()) then RepositionTabs() end
+				end)
 			end
 			if tabs.surplus then
 				tabs.surplus:SetBadge(#(PluribusHiveProfessions:GetMySurplusMatches() or {}), 0.12, 0.62, 0.36)
@@ -2509,8 +2520,9 @@ function PluribusHiveProfessions:Initialize()
 			PluribusHiveProfessions:ScheduleTradeSkillScan(0.25)
 			PluribusHiveProfessions:UpdateNativeTradeSkillProfits()
 			for _, host in ipairs({ _G.TradeSkillFrame, _G.CraftFrame, _G.ProfessionsFrame }) do
-				if host and host:IsShown() and host._plbProfDrawer and host._plbProfDrawer:IsShown() and host._plbProfDrawer.activeMode == "unlearned" then
-					PluribusHiveProfessions:RenderDrawerContent(host._plbProfDrawer, "unlearned")
+				local st = host and profHostState[host]
+				if host and host:IsShown() and st and st.profDrawer and st.profDrawer:IsShown() and st.profDrawer.activeMode == "unlearned" then
+					PluribusHiveProfessions:RenderDrawerContent(st.profDrawer, "unlearned")
 				end
 			end
 		elseif event == "TRADE_SKILL_UPDATE" or event == "CRAFT_UPDATE" then

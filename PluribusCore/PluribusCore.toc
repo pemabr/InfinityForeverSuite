@@ -2,7 +2,7 @@
 ## Title: |cff00ccffPluribus|r Core
 ## Notes: Central hub for the Pluribus suite - provides shared infrastructure, data management, and unified UI framework.
 ## Author: Pluribus Suite Team
-## Version: 1.1.0
+## Version: 2.2.0
 ## SavedVariables: PluribusCoreDB
 ## OptionalDeps: PluribusWowheadDB
 ## X-Category: Utility
@@ -38,39 +38,8 @@ Data\WowheadCache.lua
 
 Hive\HiveComms.lua
 Hive\HiveNetworkDB.lua
-Hive\HiveInventory.lua
-Hive\HiveRecipeCatalog.lua
-Hive\HiveProfessions.lua
-Hive\HiveMail.lua
-Hive\HiveTax.lua
 Hive\HiveCompute.lua
-Hive\HiveGuildTransit.lua
-Hive\HivePathfinder.lua
-Hive\HiveTerrainMesh.lua
-Hive\HiveDynamicRoute.lua
-Hive\HiveNavigation.lua
 Hive\HiveMentions.lua
-Hive\HiveGearJudge.lua
-Hive\HiveDistress.lua
-Hive\HiveCooldowns.lua
-Hive\HiveRaidTools.lua
-Hive\HiveCombatMeter.lua
-Hive\HiveHealBot.lua
-Hive\HiveLFG.lua
-Hive\HiveAuction.lua
-Hive\HiveAuctionator.lua
-Hive\HiveAtlasLootData.lua
-Hive\HiveAtlasLoot.lua
-Hive\HiveConnoisseur.lua
-Hive\HiveRestocker.lua
-Hive\HiveDBMData.lua
-Hive\HiveDBM.lua
-Hive\HiveGRM.lua
-Hive\HiveForeverData.lua
-Hive\HiveForever.lua
-Hive\HiveCodex.lua
-Hive\HiveRaidCommand.lua
-Hive\HiveTooltips.lua
 Hive\HiveUI.lua
 Hive\HiveNativeTabs.lua
 

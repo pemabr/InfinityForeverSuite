@@ -1109,14 +1109,17 @@ function PluribusNavigationUI:HandleWorldMapModifierClick(clickedFrame, mouseBtn
 	return true
 end
 
+local hookedMapTargets = setmetatable({}, { __mode = "k" })
+
 -- Attach World Map side tab + Alt+Left-Click Instant Nav + Ctrl+Left-Click Pin Placement + Route Overlay!
 function PluribusNavigationUI:AttachToWorldMap()
 	local host = _G.WorldMapFrame
 	if not host or not _G.PluribusUIFramework then return end
+	if InCombatLockdown and InCombatLockdown() then return end
 
 	local function HookMapClickTarget(target)
-		if not target or target._plbPinHooked or not target.HookScript then return end
-		target._plbPinHooked = true
+		if not target or hookedMapTargets[target] or not target.HookScript then return end
+		hookedMapTargets[target] = true
 		pcall(target.HookScript, target, "OnMouseDown", function(selfCanvas, mouseBtn)
 			PluribusNavigationUI:HandleWorldMapModifierClick(selfCanvas, mouseBtn)
 		end)
@@ -1162,7 +1165,7 @@ function PluribusNavigationUI:AttachToWorldMap()
 				end
 			end,
 		})
-		host._plbNavSideTab = tab
+		self.navSideTab = tab
 	end
 
 	if host.HookScript then

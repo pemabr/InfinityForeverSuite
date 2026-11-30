@@ -415,8 +415,10 @@ function PluribusHiveDBM:UpdateInfoFrame()
 					if cls == "PRIEST" or cls == "PALADIN" or cls == "SHAMAN" or cls == "DRUID" then
 						local mp = UnitPower and UnitPower(u, 0) or (UnitMana and UnitMana(u)) or 0
 						local mpMax = UnitPowerMax and UnitPowerMax(u, 0) or (UnitManaMax and UnitManaMax(u)) or 1
-						if mpMax > 0 then
-							healManaSum = healManaSum + (mp / mpMax) * 100
+						local safeMp = (_G.PluribusUtils and _G.PluribusUtils.SafeNumber) and _G.PluribusUtils:SafeNumber(mp, nil) or (type(mp) == "number" and mp or nil)
+						local safeMpMax = (_G.PluribusUtils and _G.PluribusUtils.SafeNumber) and _G.PluribusUtils:SafeNumber(mpMax, nil) or (type(mpMax) == "number" and mpMax or nil)
+						if safeMp and safeMpMax and safeMpMax > 0 then
+							healManaSum = healManaSum + (safeMp / safeMpMax) * 100
 							healCnt = healCnt + 1
 						end
 					end
@@ -861,12 +863,19 @@ function PluribusHiveDBM:CheckPlayerSelfDebuffs()
 		local name
 		if C_UnitAuras and C_UnitAuras.GetDebuffDataByIndex then
 			local ok, d = pcall(C_UnitAuras.GetDebuffDataByIndex, "player", i)
-			if ok and d then name = d.name end
+			if not ok or not d then break end
+			name = d.name
 		elseif UnitDebuff then
 			name = UnitDebuff("player", i)
+			if not name then break end
+		else
+			break
 		end
-		if not name then break end
-		local low = tostring(name):lower()
+		if _G.PluribusUtils and _G.PluribusUtils.IsSecret and _G.PluribusUtils:IsSecret(name) then
+			name = nil
+		end
+		if name then
+			local low = tostring(name):lower()
 		for _, sd in ipairs(self.activeBoss.selfDebuffs) do
 			if low:find(sd.match, 1, true) then
 				activeNow[sd.match] = true
@@ -884,6 +893,7 @@ function PluribusHiveDBM:CheckPlayerSelfDebuffs()
 					end
 				end
 			end
+			end
 		end
 	end
 	for k in pairs(self.seenSelfDebuffs) do
@@ -893,18 +903,34 @@ end
 
 function PluribusHiveDBM:CheckBossHealthAndPhases(unit)
 	if not self.activeBoss or not UnitExists or not UnitExists(unit) then return end
-	local nm = UnitName and UnitName(unit) or ""
+	local rawNm = UnitName and UnitName(unit) or ""
+	local nm = (_G.PluribusUtils and _G.PluribusUtils.SafeString) and _G.PluribusUtils:SafeString(rawNm, "") or tostring(rawNm or "")
+	if nm == "" then return end
 	local data = _G.PluribusHiveDBMData
 	local matched = data and data:FindBossByName(nm)
 	if not matched or matched.id ~= self.activeBoss.id then return end
 
-	local hp = UnitHealth and UnitHealth(unit) or 0
-	local hpMax = UnitHealthMax and UnitHealthMax(unit) or 1
-	if hpMax <= 0 then return end
+	local isDead = UnitIsDead and UnitIsDead(unit)
+	if _G.PluribusUtils and _G.PluribusUtils.IsSecret and _G.PluribusUtils:IsSecret(isDead) then
+		isDead = false
+	end
+
+	local rawHp = UnitHealth and UnitHealth(unit) or 0
+	local rawHpMax = UnitHealthMax and UnitHealthMax(unit) or 1
+	local hp = (_G.PluribusUtils and _G.PluribusUtils.SafeNumber) and _G.PluribusUtils:SafeNumber(rawHp, nil) or (type(rawHp) == "number" and rawHp or nil)
+	local hpMax = (_G.PluribusUtils and _G.PluribusUtils.SafeNumber) and _G.PluribusUtils:SafeNumber(rawHpMax, nil) or (type(rawHpMax) == "number" and rawHpMax or nil)
+
+	if isDead then
+		self.bossLastHP = 0
+		self:EndBossEncounter(true)
+		return
+	end
+
+	if not hp or not hpMax or hpMax <= 0 then return end
 	local pct = (hp / hpMax) * 100
 	self.bossLastHP = pct
 
-	if hp <= 0 and UnitIsDead and UnitIsDead(unit) then
+	if hp <= 0 then
 		self:EndBossEncounter(true)
 		return
 	end

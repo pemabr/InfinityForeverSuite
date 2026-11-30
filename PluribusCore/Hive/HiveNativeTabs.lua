@@ -7,6 +7,17 @@ PluribusHiveNativeTabs = {
 }
 _G.PluribusHiveNativeTabs = PluribusHiveNativeTabs
 
+-- Module-local weak-keyed registry so we NEVER write custom fields onto Blizzard secure frames (prevents taint!)
+local hostState = setmetatable({}, { __mode = "k" })
+local function GetHostState(host)
+	local st = hostState[host]
+	if not st then
+		st = {}
+		hostState[host] = st
+	end
+	return st
+end
+
 local function RenderGuildDrawer(drawer, mode)
 	if not drawer or not drawer.scrollContent or not _G.PluribusUIFramework then return end
 	local UI = _G.PluribusUIFramework
@@ -121,9 +132,12 @@ local function RenderGuildDrawer(drawer, mode)
 end
 
 function PluribusHiveNativeTabs:AttachToGuildWindow(host, key)
-	if not host or host._plbGuildTabsAttached or not _G.PluribusUIFramework then return end
+	if not host or not _G.PluribusUIFramework then return end
+	if InCombatLockdown and InCombatLockdown() then return end
+	local st = GetHostState(host)
+	if st.guildTabsAttached then return end
 	if _G.PluribusHive and _G.PluribusHive:GetConfig().attachSideTabs == false then return end
-	host._plbGuildTabsAttached = true
+	st.guildTabsAttached = true
 
 	local UI = _G.PluribusUIFramework
 
@@ -141,7 +155,7 @@ function PluribusHiveNativeTabs:AttachToGuildWindow(host, key)
 
 	local closeBtn = UI:CreateButton(drawer, "X", 22, 20, function()
 		drawer:Hide()
-		for _, t in pairs(host._plbGuildTabs or {}) do t:SetActiveState(false) end
+		for _, t in pairs(st.guildTabs or {}) do t:SetActiveState(false) end
 	end)
 	closeBtn:SetPoint("TOPRIGHT", drawer, "TOPRIGHT", -8, -8)
 
@@ -151,7 +165,7 @@ function PluribusHiveNativeTabs:AttachToGuildWindow(host, key)
 	drawer:Hide()
 
 	local tabs = {}
-	host._plbGuildTabs = tabs
+	st.guildTabs = tabs
 
 	local function ToggleDrawer(mode)
 		if drawer:IsVisible() and drawer.activeMode == mode then
@@ -220,6 +234,7 @@ function PluribusHiveNativeTabs:AttachToGuildWindow(host, key)
 
 	local orderedGuildTabs = { tabs.live, tabs.bags, tabs.mail, tabs.tax, tabs.grm }
 	local function RelayoutGuild()
+		if InCombatLockdown and InCombatLockdown() then return end
 		-- Start safely below Blizzard's 4 right-edge native Guild/Communities tabs (-65 to -255)
 		UI:LayoutSideTabs(host, orderedGuildTabs, {
 			preferredY = -278,
@@ -311,9 +326,12 @@ local function RenderQuestDrawer(drawer)
 end
 
 function PluribusHiveNativeTabs:AttachToQuestWindow(host, key)
-	if not host or host._plbQuestTabAttached or not _G.PluribusUIFramework then return end
+	if not host or not _G.PluribusUIFramework then return end
+	if InCombatLockdown and InCombatLockdown() then return end
+	local st = GetHostState(host)
+	if st.questTabAttached then return end
 	if _G.PluribusHive and _G.PluribusHive:GetConfig().attachSideTabs == false then return end
-	host._plbQuestTabAttached = true
+	st.questTabAttached = true
 
 	local UI = _G.PluribusUIFramework
 	local drawer = CreateFrame("Frame", "PluribusQuestDrawer_" .. tostring(key or "quest"), host, BackdropTemplateMixin and "BackdropTemplate" or nil)
@@ -329,7 +347,7 @@ function PluribusHiveNativeTabs:AttachToQuestWindow(host, key)
 
 	local closeBtn = UI:CreateButton(drawer, "X", 22, 20, function()
 		drawer:Hide()
-		if host._plbQuestSideTab then host._plbQuestSideTab:SetActiveState(false) end
+		if st.questSideTab then st.questSideTab:SetActiveState(false) end
 	end)
 	closeBtn:SetPoint("TOPRIGHT", drawer, "TOPRIGHT", -8, -8)
 
@@ -354,8 +372,9 @@ function PluribusHiveNativeTabs:AttachToQuestWindow(host, key)
 			end
 		end,
 	})
-	host._plbQuestSideTab = tab
+	st.questSideTab = tab
 	local function RelayoutQuest()
+		if InCombatLockdown and InCombatLockdown() then return end
 		UI:LayoutSideTabs(host, { tab }, {
 			preferredY = -56,
 			minYOffset = -56,
@@ -518,9 +537,12 @@ local function RenderDungeonFinderDrawer(drawer)
 end
 
 function PluribusHiveNativeTabs:AttachToDungeonFinder(host, key)
-	if not host or host._plbLFGTabAttached or not _G.PluribusUIFramework then return end
+	if not host or not _G.PluribusUIFramework then return end
+	if InCombatLockdown and InCombatLockdown() then return end
+	local st = GetHostState(host)
+	if st.lfgTabAttached then return end
 	if _G.PluribusHive and _G.PluribusHive:GetConfig().attachSideTabs == false then return end
-	host._plbLFGTabAttached = true
+	st.lfgTabAttached = true
 
 	local UI = _G.PluribusUIFramework
 	local drawer = CreateFrame("Frame", "PluribusLFGDrawer_" .. tostring(key or "pve"), host, BackdropTemplateMixin and "BackdropTemplate" or nil)
@@ -536,7 +558,7 @@ function PluribusHiveNativeTabs:AttachToDungeonFinder(host, key)
 
 	local closeBtn = UI:CreateButton(drawer, "X", 22, 20, function()
 		drawer:Hide()
-		if host._plbLFGSideTab then host._plbLFGSideTab:SetActiveState(false) end
+		if st.lfgSideTab then st.lfgSideTab:SetActiveState(false) end
 	end)
 	closeBtn:SetPoint("TOPRIGHT", drawer, "TOPRIGHT", -8, -8)
 
@@ -561,7 +583,7 @@ function PluribusHiveNativeTabs:AttachToDungeonFinder(host, key)
 			end
 		end,
 	})
-	host._plbLFGSideTab = tab
+	st.lfgSideTab = tab
 
 	local alTab = UI:CreateSideTab(host, 2, {
 		icon = "Interface\\Icons\\INV_Box_01",
@@ -574,9 +596,10 @@ function PluribusHiveNativeTabs:AttachToDungeonFinder(host, key)
 			end
 		end,
 	})
-	host._plbAtlasLootSideTab = alTab
+	st.atlasLootSideTab = alTab
 
 	local function RelayoutLFG()
+		if InCombatLockdown and InCombatLockdown() then return end
 		local posts = (_G.PluribusHiveLFG and _G.PluribusHiveLFG:GetActivePosts()) or {}
 		tab:SetBadge(#posts, 0.12, 0.62, 0.36)
 		UI:LayoutSideTabs(host, { tab, alTab }, {
@@ -598,7 +621,11 @@ function PluribusHiveNativeTabs:AttachToDungeonFinder(host, key)
 end
 
 function PluribusHiveNativeTabs:AttachForeverQuickTab(host, key, tabDef)
-	if not host or host["_plbForeverTab_" .. key] or not _G.PluribusUIFramework then return end
+	if not host or not _G.PluribusUIFramework then return end
+	if InCombatLockdown and InCombatLockdown() then return end
+	local st = GetHostState(host)
+	st.foreverTabs = st.foreverTabs or {}
+	if st.foreverTabs[key] then return end
 	if _G.PluribusHive and _G.PluribusHive:GetConfig().attachSideTabs == false then return end
 	local UI = _G.PluribusUIFramework
 	local tab = UI:CreateSideTab(host, 1, {
@@ -612,8 +639,9 @@ function PluribusHiveNativeTabs:AttachForeverQuickTab(host, key, tabDef)
 			end
 		end,
 	})
-	host["_plbForeverTab_" .. key] = tab
+	st.foreverTabs[key] = tab
 	local function Relayout()
+		if InCombatLockdown and InCombatLockdown() then return end
 		UI:LayoutSideTabs(host, { tab }, {
 			preferredY = tabDef.yOffset or -64,
 			minYOffset = -44,
