@@ -859,7 +859,7 @@ function PluribusNavigationUI:EnsureCompassHUD()
 			_G.PluribusHiveDynamicRoute:SkipActiveStop()
 		end
 	end)
-	skipBtn:SetPoint("BOTTOMRIGHT", hud, "BOTTOMRIGHT", -5, 5)
+	skipBtn:SetPoint("BOTTOMRIGHT", hud, "BOTTOMRIGHT", -22, 5)
 	skipBtn:Hide()
 	hud.skipBtn = skipBtn
 
@@ -869,9 +869,31 @@ function PluribusNavigationUI:EnsureCompassHUD()
 			_G.PluribusHiveGuildTransit:OpenWhisperPrompt(ctx.providerName, ctx.mode, ctx.destLabel)
 		end
 	end, true)
-	whisperBtn:SetPoint("BOTTOMRIGHT", hud, "BOTTOMRIGHT", -5, 5)
+	whisperBtn:SetPoint("BOTTOMRIGHT", hud, "BOTTOMRIGHT", -22, 5)
 	whisperBtn:Hide()
 	hud.whisperBtn = whisperBtn
+
+	if UI.MakeResizable then
+		UI:MakeResizable(hud, {
+			storageKey = "PluribusCompassHUD",
+			minWidth = 240,
+			minHeight = 72,
+			maxWidth = 660,
+			maxHeight = 220,
+			defaultWidth = 276,
+			defaultHeight = 78,
+			onResize = function(nw, nh)
+				local dSize = math.max(42, math.min(72, nh - 26))
+				dial:SetSize(dSize, dSize)
+				arrow:SetSize(math.floor(dSize * 0.75), math.floor(dSize * 0.75))
+				local txtW = math.max(120, nw - dSize - 46)
+				title:SetWidth(txtW)
+				meta:SetWidth(txtW + 10)
+				dist:SetWidth(txtW + 10)
+				routeInfo:SetWidth(math.max(96, txtW - 36))
+			end,
+		})
+	end
 
 	-- Live smart turn-by-turn compass bearing loop (uses HivePathfinder active leg, NOT straight-line!)
 	local accum = 0

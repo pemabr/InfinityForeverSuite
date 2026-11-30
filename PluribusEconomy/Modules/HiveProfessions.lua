@@ -2555,12 +2555,15 @@ function PluribusHiveProfessions:EnsureTodoPopout()
 		local collapseBtn = UI:CreateButton(f.header, "-", 22, 20, function()
 			f._collapsed = not f._collapsed
 			if f._collapsed then
+				f._expandedHeight = math.max(160, math.floor((f:GetHeight() or H) + 0.5))
 				f.bodyWrap:Hide()
+				if f._plbResizeGrip then f._plbResizeGrip:Hide() end
 				f:SetHeight(42)
 				collapseBtn:SetText("+")
 			else
-				f:SetHeight(f._expandedHeight)
+				f:SetHeight(f._expandedHeight or H)
 				f.bodyWrap:Show()
+				if f._plbResizeGrip then f._plbResizeGrip:Show() end
 				collapseBtn:SetText("-")
 				PluribusHiveProfessions:RefreshTodoPopout()
 			end
@@ -2592,10 +2595,11 @@ function PluribusHiveProfessions:EnsureTodoPopout()
 	bodyWrap:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 0, 0)
 	f.bodyWrap = bodyWrap
 
-	-- Top summary & drag-drop quick-add bar
+	-- Top summary & drag-drop quick-add bar (responsive width)
 	local topBar = CreateFrame("Frame", nil, bodyWrap, BackdropTemplateMixin and "BackdropTemplate" or nil)
-	topBar:SetSize(W - 16, 30)
+	topBar:SetHeight(30)
 	topBar:SetPoint("TOPLEFT", bodyWrap, "TOPLEFT", 8, -4)
+	topBar:SetPoint("TOPRIGHT", bodyWrap, "TOPRIGHT", -8, -4)
 	UI:ApplyBackdrop(topBar, 0.07, 0.10, 0.16, 0.92, 0.20, 0.30, 0.45, 0.70)
 
 	local summaryLbl = UI:CreateLabel(topBar, "0/0 erledigt", 0.85, 0.92, 1.0, "GameFontHighlightSmall")
@@ -2628,10 +2632,34 @@ function PluribusHiveProfessions:EnsureTodoPopout()
 	summaryLbl:SetPoint("RIGHT", dropBtn, "LEFT", -6, 0)
 	if summaryLbl.SetWordWrap then summaryLbl:SetWordWrap(false) end
 
-	-- Scroll list for active To-Do items
+	-- Scroll list for active To-Do items (stretches smoothly with popout size)
 	local scroll = UI:CreateScrollFrame(bodyWrap, "PluribusTodoPopoutScroll", W - 16, H - 86)
 	scroll:SetPoint("TOPLEFT", topBar, "BOTTOMLEFT", 0, -6)
+	scroll:SetPoint("BOTTOMRIGHT", bodyWrap, "BOTTOMRIGHT", -24, 14)
 	f.scroll = scroll
+
+	if UI.MakeResizable then
+		UI:MakeResizable(f, {
+			storageKey = "PluribusTodoPopoutFrame",
+			minWidth = 280,
+			minHeight = 160,
+			maxWidth = 780,
+			maxHeight = 860,
+			defaultWidth = W,
+			defaultHeight = H,
+			onResize = function(nw, nh, isFinal)
+				if not f._collapsed then
+					f._expandedHeight = nh
+				end
+				if f.scroll and f.scroll.content then
+					f.scroll.content:SetWidth(math.max(220, nw - 40))
+				end
+				if isFinal and f:IsShown() and not f._collapsed then
+					PluribusHiveProfessions:RefreshTodoPopout()
+				end
+			end,
+		})
+	end
 
 	f:Hide()
 	self.todoPopoutFrame = f
@@ -2679,7 +2707,9 @@ function PluribusHiveProfessions:RefreshTodoPopout()
 	end
 	f.summaryLbl:SetText(sumTxt)
 
-	local rowW = 326
+	local rowW = math.max(228, math.floor((f:GetWidth() or 370) - 44))
+	c:SetWidth(rowW + 4)
+	local nameChars = math.max(14, math.floor((rowW - 150) / 6))
 	local y = -2
 
 	if #matList == 0 then
@@ -2708,7 +2738,7 @@ function PluribusHiveProfessions:RefreshTodoPopout()
 		local qCol = isDone and "|cff4ade80" or PluribusUtils:GetQualityColor(quality or 1)
 		local countCol = isDone and "|cff4ade80" or "|cfffbbf24"
 		local prefix = isDone and "[OK] " or ""
-		local titleLbl = UI:CreateLabel(row, string.format("%s%s%s|r", qCol, prefix, displayName:sub(1, 20)), 1, 1, 1, "GameFontHighlightSmall")
+		local titleLbl = UI:CreateLabel(row, string.format("%s%s%s|r", qCol, prefix, displayName:sub(1, nameChars)), 1, 1, 1, "GameFontHighlightSmall")
 		titleLbl:SetPoint("TOPLEFT", slot, "TOPRIGHT", 6, 3)
 
 		local countLbl = UI:CreateLabel(row, string.format("%s%d/%d|r", countCol, owned, qty), 1, 1, 1, "GameFontHighlightSmall")

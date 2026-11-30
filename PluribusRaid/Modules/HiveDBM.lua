@@ -111,6 +111,8 @@ function PluribusHiveDBM:GetDB()
 	if db.prefs.autoWhisperReply == nil then db.prefs.autoWhisperReply = true end
 	if db.prefs.sayOnBomb == nil then db.prefs.sayOnBomb = true end
 	if db.prefs.pvpTimers == nil then db.prefs.pvpTimers = true end
+	if db.prefs.trackNormalEnemies == nil then db.prefs.trackNormalEnemies = true end
+	if db.prefs.trackAllEnemyCasts == nil then db.prefs.trackAllEnemyCasts = true end
 	if db.prefs.skipRaidCinematics == nil then db.prefs.skipRaidCinematics = false end
 	if db.prefs.autoMarkBomb == nil then db.prefs.autoMarkBomb = true end
 
@@ -547,6 +549,37 @@ function PluribusHiveDBM:EnsureHUD()
 	self.hud.normBars = CreateTimerBarPool(normAnchor, 10, 230, 20)
 	self.hud.hugeBars = CreateTimerBarPool(hugeAnchor, 5, 286, 26)
 
+	if UI.MakeResizable then
+		UI:MakeResizable(normAnchor, {
+			storageKey = "PluribusDBMTimerAnchor",
+			minWidth = 170,
+			minHeight = 20,
+			maxWidth = 520,
+			maxHeight = 40,
+			defaultWidth = 230,
+			defaultHeight = 22,
+			onResize = function(nw)
+				for _, bar in ipairs(PluribusHiveDBM.hud.normBars or {}) do
+					bar:SetWidth(nw)
+				end
+			end,
+		})
+		UI:MakeResizable(hugeAnchor, {
+			storageKey = "PluribusDBMHugeAnchor",
+			minWidth = 200,
+			minHeight = 22,
+			maxWidth = 600,
+			maxHeight = 46,
+			defaultWidth = 286,
+			defaultHeight = 24,
+			onResize = function(nw)
+				for _, bar in ipairs(PluribusHiveDBM.hud.hugeBars or {}) do
+					bar:SetWidth(nw)
+				end
+			end,
+		})
+	end
+
 	-- 3. Center-Screen Special Warning Banner
 	local sw = CreateFrame("Frame", "PluribusDBMSpecialWarnFrame", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
 	sw:SetSize(520, 44)
@@ -556,6 +589,20 @@ function PluribusHiveDBM:EnsureHUD()
 	swTxt:SetPoint("CENTER")
 	sw.text = swTxt
 	MakeDraggableAnchor(sw, "specialWarn", "CENTER", 0, 160)
+	if UI.MakeResizable then
+		UI:MakeResizable(sw, {
+			storageKey = "PluribusDBMSpecialWarnFrame",
+			minWidth = 260,
+			minHeight = 36,
+			maxWidth = 980,
+			maxHeight = 140,
+			defaultWidth = 520,
+			defaultHeight = 44,
+			onResize = function(nw)
+				if sw.text then sw.text:SetWidth(math.max(220, nw - 20)) end
+			end,
+		})
+	end
 	sw:Hide()
 	self.hud.specialWarn = sw
 
@@ -589,6 +636,20 @@ function PluribusHiveDBM:EnsureHUD()
 	if rBody.SetJustifyH then rBody:SetJustifyH("LEFT") end
 	rf.body = rBody
 	MakeDraggableAnchor(rf, "rangeFrame", "RIGHT", -24, -40)
+	if UI.MakeResizable then
+		UI:MakeResizable(rf, {
+			storageKey = "PluribusDBMRangeFrame",
+			minWidth = 148,
+			minHeight = 82,
+			maxWidth = 480,
+			maxHeight = 480,
+			defaultWidth = 168,
+			defaultHeight = 126,
+			onResize = function(nw)
+				if rf.body then rf.body:SetWidth(math.max(128, nw - 18)) end
+			end,
+		})
+	end
 	rf:Hide()
 	self.hud.rangeFrame = rf
 
@@ -607,6 +668,20 @@ function PluribusHiveDBM:EnsureHUD()
 	if iBody.SetJustifyH then iBody:SetJustifyH("LEFT") end
 	inf.body = iBody
 	MakeDraggableAnchor(inf, "infoFrame", "RIGHT", -24, 90)
+	if UI.MakeResizable then
+		UI:MakeResizable(inf, {
+			storageKey = "PluribusDBMInfoFrame",
+			minWidth = 160,
+			minHeight = 72,
+			maxWidth = 560,
+			maxHeight = 520,
+			defaultWidth = 210,
+			defaultHeight = 96,
+			onResize = function(nw)
+				if inf.body then inf.body:SetWidth(math.max(132, nw - 28)) end
+			end,
+		})
+	end
 	inf:Hide()
 	self.hud.infoFrame = inf
 
@@ -624,9 +699,20 @@ function PluribusHiveDBM:EnsureHUD()
 	bL:SetPoint("LEFT", bhp, "LEFT", 8, 0)
 	bhp.leftFS = bL
 	local bR = bhp:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-	bR:SetPoint("RIGHT", bhp, "RIGHT", -8, 0)
+	bR:SetPoint("RIGHT", bhp, "RIGHT", -20, 0)
 	bhp.rightFS = bR
 	MakeDraggableAnchor(bhp, "bossHP", "TOP", 0, -84)
+	if UI.MakeResizable then
+		UI:MakeResizable(bhp, {
+			storageKey = "PluribusDBMBossHPFrame",
+			minWidth = 180,
+			minHeight = 20,
+			maxWidth = 680,
+			maxHeight = 56,
+			defaultWidth = 280,
+			defaultHeight = 24,
+		})
+	end
 	bhp:Hide()
 	self.hud.bossHP = bhp
 
@@ -855,7 +941,22 @@ function PluribusHiveDBM:MatchTriggerText(text)
 		end
 	end
 
-	-- 2. PvP Battleground capture timers (Arathi Basin 60s / Alterac Valley 240s / BG start)
+	-- 2. Normal / Elite / Dungeon Trash flee & help emotes
+	if db.prefs.trackNormalEnemies ~= false then
+		if low:find("attempts to run away", 1, true) or low:find("runs away in fear", 1, true)
+			or low:find("versucht zu fliehen", 1, true) or low:find("voller furcht zu fliehen", 1, true)
+			or low:find("calls for help", 1, true) or low:find("ruft um hilfe", 1, true)
+		then
+			local now = GetTime and GetTime() or 0
+			if (now - (self._lastFleeWarnAt or 0)) >= 4.0 then
+				self._lastFleeWarnAt = now
+				self:ShowSpecialWarning("GEGNER FLIEHT — VERLANGSAMEN / STUNNEN!", "special", true)
+			end
+			return
+		end
+	end
+
+	-- 3. PvP Battleground capture timers (Arathi Basin 60s / Alterac Valley 240s / BG start)
 	if db.prefs.pvpTimers ~= false then
 		local inInst, instType = IsInInstance and IsInInstance()
 		if inInst and instType == "pvp" then
@@ -868,6 +969,76 @@ function PluribusHiveDBM:MatchTriggerText(text)
 				local dur = (low:find("tower", 1, true) or low:find("turm", 1, true) or low:find("graveyard", 1, true) or low:find("friedhof", 1, true) or low:find("bunker", 1, true)) and 240 or 60
 				self:StartTimer("pvp_" .. shortLbl, shortLbl, dur, "pvp", CAT_ICONS.pvp, false)
 			end
+		end
+	end
+end
+
+function PluribusHiveDBM:CancelUnitCastTimer(unit)
+	if not unit or type(unit) ~= "string" then return end
+	local id = "mobcast_" .. unit
+	for i = #self.timers, 1, -1 do
+		if self.timers[i].id == id then
+			table.remove(self.timers, i)
+		end
+	end
+end
+
+function PluribusHiveDBM:HandleEnemyUnitCast(unit, isChannel, fallbackSpellName)
+	local db = self:GetDB()
+	if db.prefs.trackNormalEnemies == false then return end
+	if not unit or type(unit) ~= "string" then return end
+	if unit == "player" or unit == "pet" then return end
+	if not (UnitExists and UnitExists(unit)) then return end
+	-- Track hostile enemies only (target, focus, nameplates, bosses, party targets)
+	local okAtk, canAtk = pcall(UnitCanAttack, "player", unit)
+	if not okAtk or not canAtk then return end
+
+	local cName, _, cTex, cStart, cEnd, _, _, cNotInt
+	if isChannel and UnitChannelInfo then
+		local okC, n, _, tex, sMs, eMs, _, ni = pcall(UnitChannelInfo, unit)
+		if okC then cName, cTex, cStart, cEnd, cNotInt = n, tex, sMs, eMs, ni end
+	elseif UnitCastingInfo then
+		local okC, n, _, tex, sMs, eMs, _, _, ni = pcall(UnitCastingInfo, unit)
+		if okC then cName, cTex, cStart, cEnd, cNotInt = n, tex, sMs, eMs, ni end
+	end
+
+	local spellName = SafeStrDBM(cName)
+	if spellName == "" then spellName = SafeStrDBM(fallbackSpellName) end
+	if spellName == "" then return end
+
+	local dur = 2.5
+	local sNum = (not IsSecretDBM(cStart)) and tonumber(cStart) or nil
+	local eNum = (not IsSecretDBM(cEnd)) and tonumber(cEnd) or nil
+	if sNum and eNum and eNum > sNum then
+		dur = math.max(0.6, math.min(20, (eNum - sNum) / 1000))
+	end
+
+	local data = _G.PluribusHiveDBMData
+	local matched = data and data.MatchGeneralEnemySpell and data:MatchGeneralEnemySpell(spellName) or nil
+	local isPrimaryUnit = (unit == "target" or unit == "focus" or unit:sub(1, 4) == "boss")
+
+	-- For non-target nameplates/party targets, only alert on recognized dangerous casts (heals/CC/AoE/enrage)
+	if not matched and not (isPrimaryUnit and db.prefs.trackAllEnemyCasts ~= false) then
+		return
+	end
+
+	local unitLabel = SafeStrDBM(UnitName and UnitName(unit))
+	local shortMob = (unitLabel ~= "" and (unitLabel:sub(1, 14) .. ": ") or "")
+	local cat = (matched and matched.cat) or "interrupt"
+	local icon = (not IsSecretDBM(cTex) and cTex) or CAT_ICONS[cat] or CAT_ICONS.interrupt
+	local unInt = (not IsSecretDBM(cNotInt)) and (cNotInt == true) or false
+	local suffix = (cat == "interrupt" and not unInt) and " [KICK]" or ""
+
+	self:StartTimer("mobcast_" .. unit, shortMob .. spellName .. suffix, dur, cat, icon, matched ~= nil and dur <= 3.5)
+
+	if matched and matched.warn and matched.warn ~= "" then
+		local now = GetTime and GetTime() or 0
+		local wKey = unit .. "_" .. spellName
+		self._lastMobWarn = self._lastMobWarn or {}
+		if (now - (self._lastMobWarn[wKey] or 0)) >= 3.0 then
+			self._lastMobWarn[wKey] = now
+			local warnMsg = (unitLabel ~= "" and (unitLabel .. " — ") or "") .. matched.warn
+			self:ShowSpecialWarning(warnMsg, cat, isPrimaryUnit or cat == "interrupt")
 		end
 	end
 end
@@ -982,10 +1153,10 @@ function PluribusHiveDBM:CreateFrame()
 	tabBar:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -46)
 	f.tabs = {}
 	local tabDefs = {
-		{ key = "bosses",  label = "Boss-Module (Raids & PvP)", w = 200 },
-		{ key = "tools",   label = "Live-Tools (Pull/Pause/Pizza)", w = 216 },
-		{ key = "options", label = "Optionen & Warnungen", w = 176 },
-		{ key = "stats",   label = "Kampf-Statistik", w = 152 },
+		{ key = "bosses",  label = "Module (Raids, Dungeons & Mobs)", w = 224 },
+		{ key = "tools",   label = "Live-Tools (Pull/Pause/Pizza)", w = 204 },
+		{ key = "options", label = "Optionen & Warnungen", w = 168 },
+		{ key = "stats",   label = "Kampf-Statistik", w = 148 },
 	}
 	local tx = 0
 	for _, td in ipairs(tabDefs) do
@@ -1193,6 +1364,8 @@ local function RenderOptionsTab(c, w)
 	local y = -4
 	local opts = {
 		{ key = "enabled",            label = "Pluribus DBM Boss-Module aktivieren (Hauptschalter)" },
+		{ key = "trackNormalEnemies", label = "Normale Gegner & Dungeon-Trash: Live-Zauberleisten, Unterbrechen-, AoE- & Flucht-Warnungen" },
+		{ key = "trackAllEnemyCasts", label = "Alle Zauber des aktuellen Ziels/Fokus als DBM-Balken anzeigen (auch normale Mobs)" },
 		{ key = "specialWarnings",    label = "Zentrierte Spezialwarnungen (>> BEWEG DICH / UNTERBRECHEN <<) anzeigen" },
 		{ key = "screenFlash",        label = "Bildschirmrand-Blitz (Vignette Flash) bei kritischen Spezialwarnungen" },
 		{ key = "soundAlerts",        label = "Akustische Warntöne bei Boss-Warnungen abspielen" },
@@ -1348,8 +1521,11 @@ function PluribusHiveDBM:Initialize()
 		"UNIT_HEALTH",
 		"UNIT_AURA",
 		"UNIT_SPELLCAST_START",
+		"UNIT_SPELLCAST_STOP",
+		"UNIT_SPELLCAST_INTERRUPTED",
 		"UNIT_SPELLCAST_SUCCEEDED",
 		"UNIT_SPELLCAST_CHANNEL_START",
+		"UNIT_SPELLCAST_CHANNEL_STOP",
 		"CHAT_MSG_MONSTER_YELL",
 		"CHAT_MSG_MONSTER_EMOTE",
 		"CHAT_MSG_RAID_BOSS_EMOTE",
@@ -1377,6 +1553,16 @@ function PluribusHiveDBM:Initialize()
 			local suc = (not IsSecretDBM(arg5)) and (tonumber(arg5) == 1) or false
 			PluribusHiveDBM:EndBossEncounter(suc)
 		elseif event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_TARGET_CHANGED" then
+			if event == "PLAYER_TARGET_CHANGED" then
+				PluribusHiveDBM:CancelUnitCastTimer("target")
+				if UnitExists and UnitExists("target") then
+					if UnitCastingInfo and pcall(function() return UnitCastingInfo("target") end) and UnitCastingInfo("target") then
+						PluribusHiveDBM:HandleEnemyUnitCast("target", false, nil)
+					elseif UnitChannelInfo and pcall(function() return UnitChannelInfo("target") end) and UnitChannelInfo("target") then
+						PluribusHiveDBM:HandleEnemyUnitCast("target", true, nil)
+					end
+				end
+			end
 			local inCombat = (event == "PLAYER_REGEN_DISABLED") or (UnitAffectingCombat and UnitAffectingCombat("player"))
 			if inCombat and UnitExists and UnitExists("target") then
 				local tName = SafeStrDBM(UnitName and UnitName("target"))
@@ -1397,6 +1583,10 @@ function PluribusHiveDBM:Initialize()
 			end
 		elseif event == "UNIT_AURA" and not IsSecretDBM(arg1) and arg1 == "player" then
 			PluribusHiveDBM:CheckPlayerSelfDebuffs()
+		elseif event == "UNIT_SPELLCAST_STOP" or event == "UNIT_SPELLCAST_INTERRUPTED" or event == "UNIT_SPELLCAST_CHANNEL_STOP" then
+			if not IsSecretDBM(arg1) and type(arg1) == "string" then
+				PluribusHiveDBM:CancelUnitCastTimer(arg1)
+			end
 		elseif event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_SUCCEEDED" or event == "UNIT_SPELLCAST_CHANNEL_START" then
 			if not IsSecretDBM(arg1) and arg1 ~= "player" and arg1 ~= "pet" then
 				local spellId = (not IsSecretDBM(arg3)) and tonumber(arg3) or nil
@@ -1419,6 +1609,25 @@ function PluribusHiveDBM:Initialize()
 						if b then PluribusHiveDBM:StartBossEncounter(b) end
 					end
 					PluribusHiveDBM:MatchTriggerText(spellName)
+				end
+				if event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START" then
+					PluribusHiveDBM:HandleEnemyUnitCast(arg1, event == "UNIT_SPELLCAST_CHANNEL_START", spellName)
+				elseif event == "UNIT_SPELLCAST_SUCCEEDED" and spellName ~= "" and data and data.MatchGeneralEnemySpell then
+					-- Instant dangerous casts on normal/trash mobs (e.g. Enrage, Frenzy, Whirlwind, War Stomp, Psychic Scream)
+					local okAtk, canAtk = pcall(UnitCanAttack, "player", arg1)
+					if okAtk and canAtk and db.prefs.trackNormalEnemies ~= false then
+						local m = data:MatchGeneralEnemySpell(spellName)
+						if m and (m.cat == "aoe" or m.cat == "tank") then
+							local uLbl = SafeStrDBM(UnitName and UnitName(arg1))
+							local nowT = GetTime and GetTime() or 0
+							local wk = tostring(arg1) .. "_inst_" .. spellName
+							PluribusHiveDBM._lastMobWarn = PluribusHiveDBM._lastMobWarn or {}
+							if (nowT - (PluribusHiveDBM._lastMobWarn[wk] or 0)) >= 4.0 then
+								PluribusHiveDBM._lastMobWarn[wk] = nowT
+								PluribusHiveDBM:ShowSpecialWarning((uLbl ~= "" and (uLbl .. " — ") or "") .. m.warn, m.cat, arg1 == "target" or arg1 == "focus")
+							end
+						end
+					end
 				end
 			end
 		elseif event == "CHAT_MSG_MONSTER_YELL" or event == "CHAT_MSG_MONSTER_EMOTE" or event == "CHAT_MSG_RAID_BOSS_EMOTE"

@@ -171,31 +171,6 @@ local function GetDKPEngine()
 	return BuiltinDKPEngine
 end
 
-function Dashboard:AdjustPlayerDKP(playerName, delta, reason)
-	local player = NormalizePlayer(playerName or "")
-	local amt = tonumber(delta) or 0
-	if player == "" or amt == 0 then return false end
-	local engine = GetDKPEngine()
-	if not engine:GetPlayer(player) then
-		engine:AddPlayer(player, LookupClassForMember(player) or "UNKNOWN", 60)
-	end
-	local beforeEp = (engine:GetPlayer(player) and engine:GetPlayer(player).ep) or 0
-	engine:AwardEP(player, amt, reason or "Raid Award")
-	local afterEp = (engine:GetPlayer(player) and engine:GetPlayer(player).ep) or (beforeEp + amt)
-	self:RecordTransaction({
-		category = "DKP",
-		action = amt >= 0 and "EP_AWARD" or "DKP_SPEND",
-		player = player,
-		amount = amt,
-		unit = "DKP",
-		beforeVal = beforeEp,
-		afterVal = afterEp,
-		reason = tostring(reason or "Raid Award"),
-		source = "OfficerDashboard",
-	})
-	return true
-end
-
 local function TrimStr(s)
 	if not s then return "" end
 	if strtrim then return strtrim(tostring(s)) end
@@ -235,7 +210,85 @@ local function LookupClassForMember(memberName)
 			return db.guildBags[clean].class
 		end
 	end
+	if _G.PluribusHiveGRM and _G.PluribusHiveGRM.GetMember then
+		local gm = _G.PluribusHiveGRM:GetMember(clean)
+		if gm and gm.class then return gm.class end
+	end
 	return nil
+end
+
+function Dashboard:GetPlayerDKP(playerName)
+	local player = NormalizePlayer(playerName or "")
+	if player == "" then return 0, 100, 0 end
+	local engine = GetDKPEngine()
+	local st = EnsureDKPStore()
+	local minGp = st.min_gp or 100
+	local p = engine:GetPlayer(player)
+	if not p then return 0, minGp, 0 end
+	local ep = tonumber(p.ep) or 0
+	local gp = math.max(minGp, tonumber(p.gp) or minGp)
+	return ep, gp, ep / gp
+end
+
+function Dashboard:GetRankedDKP()
+	local engine = GetDKPEngine()
+	return engine:GetRankedPlayers()
+end
+
+function Dashboard:AdjustPlayerDKP(playerName, delta, reason)
+	local player = NormalizePlayer(playerName or "")
+	local amt = tonumber(delta) or 0
+	if player == "" or amt == 0 then return false end
+	local engine = GetDKPEngine()
+	if not engine:GetPlayer(player) then
+		engine:AddPlayer(player, LookupClassForMember(player) or "UNKNOWN", 60)
+	end
+	local beforeEp = (engine:GetPlayer(player) and engine:GetPlayer(player).ep) or 0
+	engine:AwardEP(player, amt, reason or "Raid Award")
+	local afterEp = (engine:GetPlayer(player) and engine:GetPlayer(player).ep) or (beforeEp + amt)
+	self:RecordTransaction({
+		category = "DKP",
+		action = amt >= 0 and "EP_AWARD" or "DKP_SPEND",
+		player = player,
+		amount = amt,
+		unit = "DKP",
+		beforeVal = beforeEp,
+		afterVal = afterEp,
+		reason = tostring(reason or "Raid Award"),
+		source = "CLM",
+	})
+	return true, afterEp
+end
+
+function Dashboard:AwardLootWithDKP(playerName, itemName, itemLink, dkpCost, reason)
+	local player = NormalizePlayer(playerName or "")
+	if player == "" then return false end
+	local cost = math.max(0, math.floor(tonumber(dkpCost) or 0))
+	local engine = GetDKPEngine()
+	if not engine:GetPlayer(player) then
+		engine:AddPlayer(player, LookupClassForMember(player) or "UNKNOWN", 60)
+	end
+	local p = engine:GetPlayer(player)
+	local beforeEp = (p and p.ep) or 0
+	local afterEp = beforeEp
+	if cost > 0 then
+		engine:AwardEP(player, -cost, "Loot: " .. tostring(itemName or "Item"))
+		afterEp = (engine:GetPlayer(player) and engine:GetPlayer(player).ep) or math.max(0, beforeEp - cost)
+	end
+	self:RecordTransaction({
+		category = "LOOT",
+		action = "AUCTION_WIN",
+		player = player,
+		amount = cost > 0 and -cost or 0,
+		unit = "DKP",
+		beforeVal = beforeEp,
+		afterVal = afterEp,
+		itemName = tostring(itemName or "Item"),
+		itemLink = itemLink,
+		reason = tostring(reason or "CLM Loot-Vergabe"),
+		source = "CLM",
+	})
+	return true, afterEp
 end
 
 local function FormatShortTime(ts)
@@ -847,6 +900,7 @@ function Dashboard:ShowExportModal(csvText, rowCount, scopeLabel)
 
 		local scroll = UI:CreateScrollFrame(ef, "PluribusOfficerExportScroll", 650, 304)
 		scroll:SetPoint("TOPLEFT", ef, "TOPLEFT", 14, -90)
+		scroll:SetPoint("BOTTOMRIGHT", ef, "BOTTOMRIGHT", -24, 48)
 
 		local eb = CreateFrame("EditBox", nil, scroll.content)
 		eb:SetMultiLine(true)
@@ -881,7 +935,25 @@ function Dashboard:ShowExportModal(csvText, rowCount, scopeLabel)
 		local closeBtn = UI:CreateButton(ef, "Close", 90, 26, function()
 			ef:Hide()
 		end)
-		closeBtn:SetPoint("BOTTOMRIGHT", ef, "BOTTOMRIGHT", -14, 12)
+		closeBtn:SetPoint("BOTTOMRIGHT", ef, "BOTTOMRIGHT", -22, 12)
+
+		if UI.MakeResizable then
+			UI:MakeResizable(ef, {
+				storageKey = "PluribusOfficerExportModal",
+				minWidth = 540,
+				minHeight = 280,
+				maxWidth = 1280,
+				maxHeight = 860,
+				defaultWidth = 680,
+				defaultHeight = 444,
+				onResize = function(nw)
+					local ew = math.max(480, nw - 62)
+					if ef.hint then ef.hint:SetWidth(math.max(480, nw - 28)) end
+					if ef.scroll and ef.scroll.content then ef.scroll.content:SetWidth(ew + 12) end
+					if ef.editBox then ef.editBox:SetWidth(ew) end
+				end,
+			})
+		end
 
 		self.exportFrame = ef
 	end
@@ -975,6 +1047,32 @@ function Dashboard:CreateFrame()
 	UI:ApplyBackdrop(content, 0.09, 0.11, 0.16, 0.95, 0.22, 0.28, 0.38, 0.85)
 
 	frame.content = content
+	if UI.MakeResizable then
+		UI:MakeResizable(frame, {
+			storageKey = "PluribusOfficerDashboard",
+			minWidth = 720,
+			minHeight = 440,
+			maxWidth = 1440,
+			maxHeight = 960,
+			defaultWidth = self.config.width,
+			defaultHeight = self.config.height,
+			onResize = function(nw, nh, isFinal)
+				local curAvailW = math.max(660, nw - 24)
+				local bw = math.floor((curAvailW - gap * (count - 1)) / count)
+				for idx, tabDef in ipairs(Dashboard.tabs) do
+					local tb = frame.tabs[tabDef.id]
+					if tb then
+						tb:SetWidth(bw)
+						tb:ClearAllPoints()
+						tb:SetPoint("LEFT", tabBar, "LEFT", (idx - 1) * (bw + gap), 0)
+					end
+				end
+				if isFinal and frame:IsVisible() then
+					Dashboard:RefreshContent()
+				end
+			end,
+		})
+	end
 	frame:Hide()
 	self.frame = frame
 end
@@ -1346,6 +1444,14 @@ function Dashboard:ShowDKPManagement(parent)
 		Dashboard:RefreshContent()
 	end)
 	awardGpBtn:SetPoint("LEFT", awardEpBtn, "RIGHT", 10, 0)
+
+	local clmAucBtn = UI:CreateButton(formCard, "CLM Auktion", 122, 26, function()
+		if _G.PluribusRaidCommand and _G.PluribusRaidCommand.Open then
+			_G.PluribusRaidCommand.clmSubTab = "auction"
+			_G.PluribusRaidCommand:Open("clm")
+		end
+	end, true)
+	clmAucBtn:SetPoint("LEFT", awardGpBtn, "RIGHT", 10, 0)
 
 	local decayBtn = UI:CreateButton(formCard, "Apply Decay %", 136, 26, function()
 		local pct = tonumber(decayBox:GetText()) or 10

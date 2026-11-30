@@ -1308,17 +1308,37 @@ function PluribusGearAdvisor:ToggleXPBar(forceShow)
 
 		local bar = UI:CreateStatusBar(f, 424, 16, 0.48, 0.32, 0.92)
 		bar:SetPoint("TOPLEFT", f, "TOPLEFT", 8, -5)
+		bar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -8, -5)
 		f.bar = bar
-
-		local sub = UI:CreateLabel(f, "", 0.78, 0.88, 0.96, "GameFontHighlightSmall")
-		sub:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 8, 4)
-		f.sub = sub
 
 		local closeX = UI:CreateButton(f, "x", 16, 14, function()
 			f:Hide()
 			gdb.showXpBar = false
 		end)
-		closeX:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -6, 3)
+		closeX:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -20, 3)
+
+		local sub = UI:CreateLabel(f, "", 0.78, 0.88, 0.96, "GameFontHighlightSmall")
+		sub:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 8, 4)
+		sub:SetPoint("RIGHT", closeX, "LEFT", -6, 0)
+		if sub.SetWordWrap then sub:SetWordWrap(false) end
+		f.sub = sub
+
+		if UI.MakeResizable then
+			UI:MakeResizable(f, {
+				storageKey = "PluribusGearXPBar",
+				minWidth = 260,
+				minHeight = 36,
+				maxWidth = 980,
+				maxHeight = 84,
+				defaultWidth = 440,
+				defaultHeight = 38,
+				onResize = function(nw, nh)
+					if f.bar then
+						f.bar:SetHeight(math.max(14, math.min(48, nh - 22)))
+					end
+				end,
+			})
+		end
 
 		f:SetScript("OnUpdate", function(selfF, el)
 			selfF._acc = (selfF._acc or 0) + (el or 0)
@@ -2035,6 +2055,26 @@ function PluribusGearAdvisor:ToggleLootTracker(forceShow)
 		feedL:SetJustifyH("LEFT")
 		f.feedL = feedL
 
+		if UI.MakeResizable then
+			UI:MakeResizable(f, {
+				storageKey = "PluribusLootTrackerWindow",
+				minWidth = 220,
+				minHeight = 130,
+				maxWidth = 720,
+				maxHeight = 760,
+				defaultWidth = 272,
+				defaultHeight = 224,
+				onResize = function(nw, nh, isFinal)
+					local cw = math.max(196, nw - 16)
+					if f.sumL then f.sumL:SetWidth(cw) end
+					if f.feedL then f.feedL:SetWidth(cw) end
+					if isFinal and f:IsVisible() then
+						PluribusGearAdvisor:RefreshLootTracker()
+					end
+				end,
+			})
+		end
+
 		f:Hide()
 		self.lootTrackerFrame = f
 	end
@@ -2053,15 +2093,20 @@ end
 function PluribusGearAdvisor:RefreshLootTracker()
 	local f = self.lootTrackerFrame
 	if not f or not f:IsVisible() then return end
+	local cw = math.max(196, math.floor((f:GetWidth() or 272) - 16))
+	if f.sumL then f.sumL:SetWidth(cw) end
+	if f.feedL then f.feedL:SetWidth(cw) end
+
 	local r = self:GetSessionRates()
 	local totVal = (self.session.copperLooted or 0) + (self.session.ahValueLooted or 0)
 	f.sumL:SetText(string.format("Loot: |cffffd700%s|r  ·  |cff4ade80%s/Std|r\nItems: |cffffffff%d|r  ·  Bargeld: %s",
 		PluribusUtils:FormatGold(totVal), PluribusUtils:FormatGold(r.goldHr), self.session.itemsLooted or 0, PluribusUtils:FormatGold(self.session.copperLooted or 0)))
 
+	local maxLines = math.max(3, math.min(40, math.floor(((f:GetHeight() or 224) - 66) / 14)))
 	local lines = {}
 	local minQ = self.lootMinQuality or 0
 	for _, entry in ipairs(self.session.lootLog or {}) do
-		if (entry.quality or 1) >= minQ and #lines < 10 then
+		if (entry.quality or 1) >= minQ and #lines < maxLines then
 			local upTag = (entry.upgradePct and entry.upgradePct > 0.5) and string.format(" |cff4ade80+%.0f%%|r", entry.upgradePct) or ""
 			local valTag = (entry.valueCopper and entry.valueCopper > 0) and (" |cffffd700" .. PluribusUtils:FormatGold(entry.valueCopper) .. "|r") or ""
 			table.insert(lines, string.format("%dx %s%s%s", entry.qty or 1, tostring(entry.link or entry.name), upTag, valTag))

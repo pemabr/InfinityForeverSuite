@@ -989,6 +989,252 @@ function PluribusHiveGRM:CreateFrame()
 	return f
 end
 
+-- ============================================================================
+-- PUBLIC INTEGRATION API & ZERO-TYPING MEMBER PICKER FOR PLURIBUS SUITE
+-- ============================================================================
+function PluribusHiveGRM:GetMember(name)
+	local gdb = self:GetGuildDB()
+	if not gdb then return nil end
+	if not next(gdb.members) and self.ScanRoster then
+		self:ScanRoster(true)
+	end
+	return gdb.members[NormKey(name)]
+end
+
+function PluribusHiveGRM:GetMemberSummary(name)
+	local m = self:GetMember(name)
+	if not m then return nil end
+	local mainN = self:GetMainName(m.name)
+	local alts = self:GetAltsOf(m.name)
+	return {
+		record = m,
+		name = m.name,
+		mainName = mainN,
+		alts = alts,
+		altsCount = #alts,
+		safe = m.safe == true,
+		customNote = m.customNote or "",
+		joinDate = m.joinDate or "",
+		birthday = m.birthday or "",
+		isBanned = self:IsBanned(m.name),
+	}
+end
+
+function PluribusHiveGRM:OpenMemberPicker(anchor, title, excludeName, allowNone, onPick)
+	local UI = _G.PluribusUIFramework
+	local gdb = self:GetGuildDB()
+	if not UI or not gdb then return end
+	if not next(gdb.members) and self.ScanRoster then self:ScanRoster(true) end
+
+	local pf = self._memberPickerFrame
+	if not pf then
+		pf = UI:CreateFrame("PluribusGRMMemberPicker", UIParent, 330, 356, title or "Gildenmitglied wählen")
+		pf:SetFrameStrata("DIALOG")
+		self._memberPickerFrame = pf
+	end
+	if pf.titleLabel then pf.titleLabel:SetText(title or "Gildenmitglied wählen") end
+	pf:ClearAllPoints()
+	if anchor then
+		pf:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -4)
+	else
+		pf:SetPoint("CENTER")
+	end
+
+	local excludeKey = NormKey(excludeName or "")
+	local filterText = ""
+	local c = pf.content
+
+	local function RenderList(scrollContent, query)
+		UI:ClearContainer(scrollContent)
+		local rowW = math.max(210, math.floor((pf:GetWidth() or 330) - 48))
+		scrollContent:SetWidth(rowW + 4)
+		local q = (query or ""):lower():match("^%s*(.-)%s*$")
+		local y = -2
+
+		if allowNone then
+			local noneRow = UI:CreateListRow(scrollContent, rowW, 26, 0, function()
+				pf:Hide()
+				if onPick then onPick("") end
+			end)
+			noneRow:SetPoint("TOPLEFT", scrollContent, "TOPLEFT", 0, y)
+			local nl = UI:CreateLabel(noneRow, "|cfffbbf24(Kein Main - Eigenständiger Main)|r", 1, 1, 1, "GameFontHighlightSmall")
+			nl:SetPoint("LEFT", noneRow, "LEFT", 8, 0)
+			y = y - 28
+		end
+
+		local list = {}
+		for _, m in pairs(gdb.members) do
+			if NormKey(m.name) ~= excludeKey then
+				local ok = (q == "") or (tostring(m.name or ""):lower():find(q, 1, true) ~= nil) or (tostring(m.rank or ""):lower():find(q, 1, true) ~= nil)
+				if ok then table.insert(list, m) end
+			end
+		end
+		table.sort(list, function(a, b)
+			local aMain = not PluribusHiveGRM:GetMainName(a.name)
+			local bMain = not PluribusHiveGRM:GetMainName(b.name)
+			if aMain ~= bMain then return aMain end
+			if (a.isOnline and 1 or 0) ~= (b.isOnline and 1 or 0) then return a.isOnline == true end
+			return tostring(a.name or "") < tostring(b.name or "")
+		end)
+
+		for idx = 1, math.min(120, #list) do
+			local m = list[idx]
+			local row = UI:CreateListRow(scrollContent, rowW, 24, idx, function()
+				pf:Hide()
+				if onPick then onPick(m.name) end
+			end)
+			row:SetPoint("TOPLEFT", scrollContent, "TOPLEFT", 0, y)
+
+			local ic = UI:CreateClassIcon(row, m.class, 16)
+			ic:SetPoint("LEFT", row, "LEFT", 5, 0)
+			local _, _, _, hex = UI:GetClassColor(m.class)
+			local mainN = PluribusHiveGRM:GetMainName(m.name)
+			local tag = mainN and (" |cff94a3b8[" .. mainN .. "]|r") or " |cff4ade80(Main)|r"
+			local lbl = UI:CreateLabel(row, string.format("%s%s|r |cff94a3b8Lv%d|r%s", hex or "|cffffffff", m.name, m.level or 0, tag), 1, 1, 1, "GameFontHighlightSmall")
+			lbl:SetPoint("LEFT", ic, "RIGHT", 6, 0)
+			y = y - 26
+		end
+		scrollContent:SetHeight(math.max(180, math.abs(y) + 10))
+	end
+
+	UI:ClearContainer(c)
+	local sLbl = UI:CreateLabel(c, "Filter:", 0.76, 0.84, 0.92, "GameFontHighlightSmall")
+	sLbl:SetPoint("TOPLEFT", c, "TOPLEFT", 10, -10)
+	local sBox = UI:CreateInputBox(c, 250, 22)
+	sBox:SetPoint("LEFT", sLbl, "RIGHT", 6, 0)
+	sBox:SetPoint("RIGHT", c, "RIGHT", -12, 0)
+
+	local scroll = UI:CreateScrollFrame(c, "PluribusGRMPickerScroll", 306, 276)
+	scroll:SetPoint("TOPLEFT", c, "TOPLEFT", 10, -38)
+	scroll:SetPoint("BOTTOMRIGHT", c, "BOTTOMRIGHT", -24, 14)
+
+	sBox:SetScript("OnTextChanged", function(eb)
+		filterText = eb:GetText() or ""
+		RenderList(scroll.content, filterText)
+	end)
+
+	if UI.MakeResizable then
+		UI:MakeResizable(pf, {
+			storageKey = "PluribusGRMMemberPicker",
+			minWidth = 260,
+			minHeight = 200,
+			maxWidth = 740,
+			maxHeight = 760,
+			defaultWidth = 330,
+			defaultHeight = 356,
+			onResize = function(_, _, isFinal)
+				if isFinal and pf:IsShown() then
+					RenderList(scroll.content, filterText)
+				end
+			end,
+		})
+	end
+
+	RenderList(scroll.content, "")
+	pf:Show()
+	if UI.BringToFront then UI:BringToFront(pf) end
+end
+
+-- Compact inline GRM editor embedded directly into Pluribus MainFrame -> Guild Hub -> Roster & GRM
+function PluribusHiveGRM:RenderInlineQuickEditor(parent, width, memberName, onChanged, onClose)
+	local UI = _G.PluribusUIFramework
+	local m = self:GetMember(memberName)
+	if not UI or not parent or not m then return nil end
+	local w = math.max(580, math.floor(width or 698))
+	local mainN = self:GetMainName(m.name)
+	local alts = self:GetAltsOf(m.name)
+
+	local card = UI:CreateCard(parent, w, 92)
+	local _, _, _, hex = UI:GetClassColor(m.class)
+	local famStr = mainN and ("|cff38bdf8Twink von " .. mainN .. "|r") or (#alts > 0 and ("|cff4ade80Main (" .. #alts .. " Twinks)|r") or "|cff94a3b8Eigenständiger Main|r")
+	local hdr = UI:CreateLabel(card, string.format("%s%s|r  %s  |cff94a3b8· Beitritt: %s (%dT)|r",
+		hex or "|cffffffff", m.name, famStr, m.joinDate or "?", DaysSinceDate(m.joinDate)), 1, 1, 1, "GameFontNormalSmall")
+	hdr:SetPoint("TOPLEFT", card, "TOPLEFT", 10, -7)
+
+	local closeBtn = UI:CreateButton(card, "X", 22, 18, function()
+		if onClose then onClose() end
+	end)
+	closeBtn:SetPoint("TOPRIGHT", card, "TOPRIGHT", -6, -5)
+
+	local fullGrmBtn = UI:CreateButton(card, "Volles GRM", 78, 18, function()
+		PluribusHiveGRM.selectedMember = m.name
+		PluribusHiveGRM:Open("members")
+	end)
+	fullGrmBtn:SetPoint("RIGHT", closeBtn, "LEFT", -4, 0)
+
+	-- Row 1: 1-Click Main Picker + Safe Toggle + Ban + Promote to Main
+	local mainBtnLbl = mainN and ("Main: " .. mainN .. " (Ändern)") or "Als Twink verknüpfen..."
+	local mainPickBtn = UI:CreateButton(card, mainBtnLbl, 174, 22, function(btnSelf)
+		PluribusHiveGRM:OpenMemberPicker(btnSelf, "Main für " .. m.name .. " wählen", m.name, true, function(picked)
+			if picked == "" then
+				if m.mainName then PluribusHiveGRM:UnlinkAlt(m.name, true) end
+			else
+				PluribusHiveGRM:LinkAlt(m.name, picked, true, false)
+			end
+			UI:ShowNotification("|cff4ade80Main/Twink-Verknüpfung aktualisiert & synchronisiert!|r", 2.2)
+			if onChanged then onChanged() end
+		end)
+	end, true)
+	mainPickBtn:SetPoint("TOPLEFT", card, "TOPLEFT", 10, -28)
+
+	local safeBtn = UI:CreateButton(card, m.safe and "|cff4ade80Safe: AN|r" or "Safe: AUS", 78, 22, function()
+		m.safe = not m.safe
+		PluribusHiveGRM:BroadcastMemberMeta(m)
+		if onChanged then onChanged() end
+	end, m.safe)
+	safeBtn:SetPoint("LEFT", mainPickBtn, "RIGHT", 6, 0)
+
+	local jLbl = UI:CreateLabel(card, "Beitritt:", 0.74, 0.82, 0.90, "GameFontHighlightSmall")
+	jLbl:SetPoint("LEFT", safeBtn, "RIGHT", 10, 0)
+	local jBox = UI:CreateInputBox(card, 84, 22)
+	jBox:SetPoint("LEFT", jLbl, "RIGHT", 4, 0)
+	jBox:SetText(m.joinDate or TodayStr())
+
+	local banBtn = UI:CreateButton(card, self:IsBanned(m.name) and "Entbannen" or "Ban-Liste", 78, 22, function()
+		if PluribusHiveGRM:IsBanned(m.name) then
+			PluribusHiveGRM:RemoveFromBanList(m.name, true)
+		else
+			PluribusHiveGRM:AddToBanList(m.name, m.customNote ~= "" and m.customNote or "Manuell gebannt", true)
+		end
+		if onChanged then onChanged() end
+	end)
+	banBtn:SetPoint("LEFT", jBox, "RIGHT", 8, 0)
+
+	if mainN then
+		local promBtn = UI:CreateButton(card, "-> Main", 62, 22, function()
+			PluribusHiveGRM:PromoteAltToMain(m.name, true)
+			if onChanged then onChanged() end
+		end)
+		promBtn:SetPoint("LEFT", banBtn, "RIGHT", 6, 0)
+	end
+
+	-- Row 2: GRM Custom Note + Save & Sync
+	local nLbl = UI:CreateLabel(card, "GRM Notiz:", 0.74, 0.82, 0.90, "GameFontHighlightSmall")
+	nLbl:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 10, 12)
+	local nBox = UI:CreateInputBox(card, w - 280, 22)
+	nBox:SetPoint("LEFT", nLbl, "RIGHT", 6, 0)
+	nBox:SetText(m.customNote or "")
+
+	local saveBtn = UI:CreateButton(card, "Speichern & Sync", 118, 22, function()
+		local jd = (jBox:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")
+		if jd:match("^%d%d%d%d%-%d%d%-%d%d$") then m.joinDate = jd end
+		m.customNote = nBox:GetText() or ""
+		PluribusHiveGRM:BroadcastMemberMeta(m)
+		UI:ShowNotification("|cff4ade80GRM-Profil für " .. m.name .. " gespeichert & synchronisiert.|r", 2.0)
+		if onChanged then onChanged() end
+	end, true)
+	saveBtn:SetPoint("LEFT", nBox, "RIGHT", 6, 0)
+
+	local syncAltsBtn = UI:CreateButton(card, "-> Twinks", 66, 22, function()
+		m.customNote = nBox:GetText() or ""
+		local cnt = PluribusHiveGRM:SyncCustomNoteToAlts(m.name)
+		UI:ShowNotification("|cff38bdf8Notiz auf " .. cnt .. " Twinks kopiert.|r", 2.0)
+	end)
+	syncAltsBtn:SetPoint("LEFT", saveBtn, "RIGHT", 4, 0)
+
+	return card
+end
+
 -- TAB 1: MEMBERS + INLINE INSPECTOR/EDITOR
 local function RenderMembersTab(c, w)
 	local UI = _G.PluribusUIFramework
@@ -1089,16 +1335,25 @@ local function RenderMembersTab(c, w)
 
 		local mLbl = UI:CreateLabel(ed, "Main:", 0.78, 0.86, 0.94, "GameFontHighlightSmall")
 		mLbl:SetPoint("LEFT", bBox, "RIGHT", 10, 0)
-		local mBox = UI:CreateInputBox(ed, 108, 20)
-		mBox:SetPoint("LEFT", mLbl, "RIGHT", 4, 0)
-		mBox:SetText(mainN or "")
+		local mainPickBtn = UI:CreateButton(ed, mainN or "Wählen (Main)...", 128, 20, function(btnSelf)
+			grm:OpenMemberPicker(btnSelf, "Main für " .. sel.name .. " wählen", sel.name, true, function(picked)
+				if picked == "" then
+					if sel.mainName then grm:UnlinkAlt(sel.name, true) end
+				else
+					grm:LinkAlt(sel.name, picked, true, false)
+				end
+				UI:ShowNotification("|cff4ade80Main-Zuordnung aktualisiert.|r", 2.0)
+				grm:RefreshUI()
+			end)
+		end, mainN ~= nil)
+		mainPickBtn:SetPoint("LEFT", mLbl, "RIGHT", 4, 0)
 
 		local safeBtn = UI:CreateButton(ed, sel.safe and "|cff4ade80Safe: AN|r" or "Safe: AUS", 78, 20, function()
 			sel.safe = not sel.safe
 			grm:BroadcastMemberMeta(sel)
 			grm:RefreshUI()
 		end, sel.safe)
-		safeBtn:SetPoint("LEFT", mBox, "RIGHT", 8, 0)
+		safeBtn:SetPoint("LEFT", mainPickBtn, "RIGHT", 8, 0)
 
 		-- Row 2: Custom GRM Note + Save button + Sync to Alts
 		local nLbl = UI:CreateLabel(ed, "GRM Notiz:", 0.78, 0.86, 0.94, "GameFontHighlightSmall")
@@ -1112,12 +1367,6 @@ local function RenderMembersTab(c, w)
 			if jd:match("^%d%d%d%d%-%d%d%-%d%d$") then sel.joinDate = jd end
 			sel.birthday = (bBox:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")
 			sel.customNote = nBox:GetText() or ""
-			local newMain = ShortName(mBox:GetText() or "")
-			if newMain == "" then
-				if sel.mainName then grm:UnlinkAlt(sel.name, true) end
-			elseif NormKey(newMain) ~= NormKey(sel.name) then
-				grm:LinkAlt(sel.name, newMain, true, false)
-			end
 			grm:BroadcastMemberMeta(sel)
 			UI:ShowNotification("|cff4ade80GRM-Profil für " .. sel.name .. " gespeichert.|r", 2.0)
 			grm:RefreshUI()
@@ -1312,23 +1561,34 @@ local function RenderAltsTab(c, w)
 
 	local aLbl = UI:CreateLabel(linkCard, "Twink:", 0.80, 0.88, 0.96, "GameFontHighlightSmall")
 	aLbl:SetPoint("TOPLEFT", t1, "BOTTOMLEFT", 0, -10)
-	local aBox = UI:CreateInputBox(linkCard, 130, 22)
-	aBox:SetPoint("LEFT", aLbl, "RIGHT", 6, 0)
+	local pickAltBtn = UI:CreateButton(linkCard, grm._draftLinkAlt and grm._draftLinkAlt ~= "" and grm._draftLinkAlt or "Twink wählen...", 142, 22, function(btnSelf)
+		grm:OpenMemberPicker(btnSelf, "Twink auswählen", grm._draftLinkMain or "", false, function(picked)
+			grm._draftLinkAlt = picked
+			grm:RefreshUI()
+		end)
+	end, grm._draftLinkAlt ~= nil and grm._draftLinkAlt ~= "")
+	pickAltBtn:SetPoint("LEFT", aLbl, "RIGHT", 6, 0)
 
 	local mLbl = UI:CreateLabel(linkCard, "Main:", 0.80, 0.88, 0.96, "GameFontHighlightSmall")
-	mLbl:SetPoint("LEFT", aBox, "RIGHT", 10, 0)
-	local mBox = UI:CreateInputBox(linkCard, 130, 22)
-	mBox:SetPoint("LEFT", mLbl, "RIGHT", 6, 0)
+	mLbl:SetPoint("LEFT", pickAltBtn, "RIGHT", 10, 0)
+	local pickMainBtn = UI:CreateButton(linkCard, grm._draftLinkMain and grm._draftLinkMain ~= "" and grm._draftLinkMain or "Main wählen...", 142, 22, function(btnSelf)
+		grm:OpenMemberPicker(btnSelf, "Main auswählen", grm._draftLinkAlt or "", false, function(picked)
+			grm._draftLinkMain = picked
+			grm:RefreshUI()
+		end)
+	end, grm._draftLinkMain ~= nil and grm._draftLinkMain ~= "")
+	pickMainBtn:SetPoint("LEFT", mLbl, "RIGHT", 6, 0)
 
 	local lnkBtn = UI:CreateButton(linkCard, "Verknüpfen", 94, 22, function()
-		if grm:LinkAlt(aBox:GetText(), mBox:GetText(), true, false) then
-			UI:ShowNotification("|cff4ade80Twink erfolgreich verknüpft!|r", 2.0)
+		if grm._draftLinkAlt and grm._draftLinkMain and grm:LinkAlt(grm._draftLinkAlt, grm._draftLinkMain, true, false) then
+			UI:ShowNotification("|cff4ade80" .. grm._draftLinkAlt .. " als Twink von " .. grm._draftLinkMain .. " verknüpft!|r", 2.2)
+			grm._draftLinkAlt = nil
 			grm:RefreshUI()
 		else
-			UI:ShowNotification("|cfff87171Beide Namen müssen gültige Gildenmitglieder sein.|r", 2.5)
+			UI:ShowNotification("|cfff87171Bitte zuerst Twink und Main über die Auswahlknöpfe wählen.|r", 2.5)
 		end
 	end, true)
-	lnkBtn:SetPoint("LEFT", mBox, "RIGHT", 8, 0)
+	lnkBtn:SetPoint("LEFT", pickMainBtn, "RIGHT", 8, 0)
 
 	local bnetBtn = UI:CreateButton(linkCard, "Blizzard-Account Sync", 168, 22, function()
 		local n, tag = grm:AutoDetectAltsFromBlizzardAccount(true)
@@ -1730,6 +1990,14 @@ local function RenderExportTab(c, w)
 end
 
 function PluribusHiveGRM:RefreshUI()
+	if not self._refreshingMainRoster and _G.PluribusMainWindow and _G.PluribusMainWindow:IsVisible()
+		and _G.PluribusMainFrame and _G.PluribusMainFrame.currentTab == "Guild Hub"
+		and _G.PluribusMainFrame.hubSubTab == "roster"
+		and type(_G.PluribusMainFrame._refreshRosterList) == "function" then
+		self._refreshingMainRoster = true
+		pcall(_G.PluribusMainFrame._refreshRosterList)
+		self._refreshingMainRoster = nil
+	end
 	local f = self.frame
 	local UI = _G.PluribusUIFramework
 	if not f or not f:IsVisible() or not UI then return end

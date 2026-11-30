@@ -276,23 +276,48 @@ function PluribusHiveUI:CreateInventoryViewer()
 	-- Left character list (You / Alts / Guildmates)
 	local charPanel = UI:CreateCard(frame, 198, 420, "Characters")
 	charPanel:SetPoint("TOPLEFT", frame, "TOPLEFT", 14, -76)
+	charPanel:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 14, 14)
 	local charScroll = UI:CreateScrollFrame(charPanel, "PluribusHiveInvCharScroll", 184, 384)
 	charScroll:SetPoint("TOPLEFT", charPanel, "TOPLEFT", 6, -28)
+	charScroll:SetPoint("BOTTOMRIGHT", charPanel, "BOTTOMRIGHT", -24, 8)
 	frame.charContent = charScroll.content
 
 	-- Right visual item panel
 	local itemPanel = UI:CreateCard(frame, 504, 420)
 	itemPanel:SetPoint("TOPLEFT", charPanel, "TOPRIGHT", 8, 0)
+	itemPanel:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -14, 14)
 
 	local summaryLabel = UI:CreateLabel(itemPanel, "", 0.85, 0.90, 0.96, "GameFontNormal")
 	summaryLabel:SetPoint("TOPLEFT", itemPanel, "TOPLEFT", 10, -9)
 	frame.summaryLabel = summaryLabel
 
-	local legendLabel = UI:CreateLabel(itemPanel, "|cff4ade80•|r Guild Surplus   |cff60a5faB|r Bank   Hover for full tooltip", 0.60, 0.70, 0.80, "GameFontHighlightSmall")
+	local legendLabel = UI:CreateLabel(itemPanel, "|cff4ade80*|r Guild Surplus   |cff60a5faB|r Bank   Hover for full tooltip", 0.60, 0.70, 0.80, "GameFontHighlightSmall")
 	legendLabel:SetPoint("TOPRIGHT", itemPanel, "TOPRIGHT", -10, -10)
 
 	local itemScroll = UI:CreateScrollFrame(itemPanel, "PluribusHiveInvItemScroll", 482, 378)
 	itemScroll:SetPoint("TOPLEFT", itemPanel, "TOPLEFT", 10, -32)
+	itemScroll:SetPoint("BOTTOMRIGHT", itemPanel, "BOTTOMRIGHT", -24, 10)
+	frame.itemScroll = itemScroll
+
+	if UI.MakeResizable then
+		UI:MakeResizable(frame, {
+			storageKey = "PluribusHiveInventoryViewer",
+			minWidth = 640,
+			minHeight = 360,
+			maxWidth = 1320,
+			maxHeight = 880,
+			defaultWidth = 738,
+			defaultHeight = 510,
+			onResize = function(nw, nh, isFinal)
+				if itemScroll and itemScroll.content then
+					itemScroll.content:SetWidth(math.max(380, nw - 266))
+				end
+				if isFinal and frame:IsVisible() then
+					PluribusHiveUI:RefreshInventoryViewer()
+				end
+			end,
+		})
+	end
 	frame.itemContent = itemScroll.content
 
 	-- Automatically refresh uncached remote item icons/names as WoW downloads them
@@ -640,8 +665,26 @@ function PluribusHiveUI:CreateCooldownOverlay()
 	for i = 1, 12 do
 		local bar = UI:CreateStatusBar(f, 214, 18, 0.18, 0.56, 0.92)
 		bar:SetPoint("TOPLEFT", f, "TOPLEFT", 8, -24 - (i - 1) * 20)
+		bar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -8, -24 - (i - 1) * 20)
 		bar:Hide()
 		f.bars[i] = bar
+	end
+
+	if UI.MakeResizable then
+		UI:MakeResizable(f, {
+			storageKey = "PluribusHiveCooldownStrip",
+			minWidth = 180,
+			minHeight = 48,
+			maxWidth = 580,
+			maxHeight = 420,
+			defaultWidth = 230,
+			defaultHeight = 108,
+			onResize = function(nw, nh, isFinal)
+				if isFinal then
+					f._userSizedH = nh
+				end
+			end,
+		})
 	end
 
 	local accum = 0
@@ -677,7 +720,12 @@ function PluribusHiveUI:RefreshCooldownOverlay()
 	local f = self:CreateCooldownOverlay()
 	local UI = _G.PluribusUIFramework
 	local count = math.min(#active, #f.bars)
-	f:SetHeight(28 + count * 20)
+	local minNeedH = 34 + count * 20
+	if f._userSizedH then
+		f:SetHeight(math.max(minNeedH, f._userSizedH))
+	else
+		f:SetHeight(minNeedH)
+	end
 	f:Show()
 
 	for i = 1, #f.bars do

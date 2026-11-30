@@ -328,6 +328,7 @@ function PluribusHiveRaidTools:OpenReadyCheckInspector()
 		-- Column headers
 		local hdr = UI:CreateCard(f, 652, 22)
 		hdr:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -72)
+		hdr:SetPoint("TOPRIGHT", f, "TOPRIGHT", -14, -72)
 		local h1 = UI:CreateLabel(hdr, "Spieler", 0.72, 0.82, 0.94, "GameFontHighlightSmall")
 		h1:SetPoint("LEFT", hdr, "LEFT", 28, 0)
 		local h2 = UI:CreateLabel(hdr, "Aktive Buffs & Consumables", 0.45, 0.90, 0.60, "GameFontHighlightSmall")
@@ -339,7 +340,28 @@ function PluribusHiveRaidTools:OpenReadyCheckInspector()
 
 		local scroll = UI:CreateScrollFrame(f, "PluribusReadyCheckScroll", 652, 294)
 		scroll:SetPoint("TOPLEFT", hdr, "BOTTOMLEFT", 0, -4)
+		scroll:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -24, 14)
 		f.scroll = scroll
+
+		if UI.MakeResizable then
+			UI:MakeResizable(f, {
+				storageKey = "PluribusReadyCheckFrame",
+				minWidth = 560,
+				minHeight = 260,
+				maxWidth = 1280,
+				maxHeight = 860,
+				defaultWidth = 680,
+				defaultHeight = 410,
+				onResize = function(nw, nh, isFinal)
+					if f.scroll and f.scroll.content then
+						f.scroll.content:SetWidth(math.max(500, nw - 56))
+					end
+					if isFinal and f:IsShown() then
+						PluribusHiveRaidTools:RefreshReadyCheckInspector()
+					end
+				end,
+			})
+		end
 
 		self.readyFrame = f
 	end
@@ -361,9 +383,11 @@ function PluribusHiveRaidTools:RefreshReadyCheckInspector()
 
 	local c = f.scroll.content
 	UI:ClearContainer(c)
+	local rowW = math.max(500, math.floor((f:GetWidth() or 680) - 56))
+	c:SetWidth(rowW + 4)
 	local y = -2
 	for idx, r in ipairs(rows) do
-		local row = UI:CreateListRow(c, 624, 28, idx)
+		local row = UI:CreateListRow(c, rowW, 28, idx)
 		row:SetPoint("TOPLEFT", c, "TOPLEFT", 0, y)
 
 		local stateStr = (r.readyState == "READY" and "|cff4ade80[OK]|r")
@@ -446,11 +470,36 @@ function PluribusHiveRaidTools:EnsurePullBar()
 	bar:SetSize(280, 38)
 	bar:SetPoint("TOP", UIParent, "TOP", 0, -140)
 	bar:SetFrameStrata("HIGH")
+	bar:SetMovable(true)
+	bar:EnableMouse(true)
+	bar:SetClampedToScreen(true)
+	bar:RegisterForDrag("LeftButton")
+	bar:SetScript("OnDragStart", function(selfF)
+		if InCombatLockdown and InCombatLockdown() then return end
+		selfF:StartMoving()
+	end)
+	bar:SetScript("OnDragStop", function(selfF)
+		if InCombatLockdown and InCombatLockdown() then return end
+		selfF:StopMovingOrSizing()
+	end)
 	UI:ApplyBackdrop(bar, 0.05, 0.08, 0.14, 0.94, 0.96, 0.56, 0.16, 0.95)
 
 	local status = UI:CreateStatusBar(bar, 266, 24, 0.96, 0.56, 0.16)
-	status:SetPoint("CENTER", bar, "CENTER", 0, 0)
+	status:SetPoint("TOPLEFT", bar, "TOPLEFT", 7, -7)
+	status:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", -7, 7)
 	bar.status = status
+
+	if UI.MakeResizable then
+		UI:MakeResizable(bar, {
+			storageKey = "PluribusPullTimerBar",
+			minWidth = 180,
+			minHeight = 28,
+			maxWidth = 680,
+			maxHeight = 72,
+			defaultWidth = 280,
+			defaultHeight = 38,
+		})
+	end
 	bar:Hide()
 
 	bar:SetScript("OnUpdate", function(selfBar)

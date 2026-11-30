@@ -730,18 +730,35 @@ function PluribusUIFramework:CreateFrame(name, parent, width, height, titleText,
 		table.insert(self.windows, frame)
 	end
 
+	-- Enable resizing out-of-the-box on every Pluribus window, modal, and popout created via UI:CreateFrame
+	local initW = math.floor((width or 680) + 0.5)
+	local initH = math.floor((height or 480) + 0.5)
+	self:MakeResizable(frame, {
+		minWidth = math.max(180, math.min(initW, 300)),
+		minHeight = math.max(110, math.min(initH, 180)),
+		maxWidth = math.max(initW + 520, 1480),
+		maxHeight = math.max(initH + 460, 980),
+		defaultWidth = initW,
+		defaultHeight = initH,
+		storageKey = name,
+	})
+
 	return frame
 end
 
--- Attach a clean bottom-right resize handle to any Pluribus window with SavedVariables persistence
+-- Attach a clean bottom-right resize handle to any Pluribus window or popout with SavedVariables persistence
 function PluribusUIFramework:MakeResizable(frame, opts)
 	if not frame then return nil end
 	opts = opts or {}
-	local minW = opts.minWidth or 420
-	local minH = opts.minHeight or 320
-	local maxW = opts.maxWidth or 1400
-	local maxH = opts.maxHeight or 960
-	local key = opts.storageKey or (frame.GetName and frame:GetName()) or nil
+
+	local initW = math.max(80, math.floor((frame.GetWidth and frame:GetWidth() or 420) + 0.5))
+	local initH = math.max(32, math.floor((frame.GetHeight and frame:GetHeight() or 320) + 0.5))
+
+	local minW = opts.minWidth or opts.minW or math.max(160, math.min(initW, 300))
+	local minH = opts.minHeight or opts.minH or math.max(64, math.min(initH, 180))
+	local maxW = opts.maxWidth or opts.maxW or math.max(initW + 480, 1480)
+	local maxH = opts.maxHeight or opts.maxH or math.max(initH + 420, 980)
+	local key = opts.storageKey or opts.key or (frame.GetName and frame:GetName()) or nil
 
 	frame:SetResizable(true)
 	if frame.SetResizeBounds then
@@ -751,44 +768,73 @@ function PluribusUIFramework:MakeResizable(frame, opts)
 		if frame.SetMaxResize then pcall(frame.SetMaxResize, frame, maxW, maxH) end
 	end
 
-	-- Restore saved dimensions if present
+	frame._plbResizeCfg = {
+		minW = minW,
+		minH = minH,
+		maxW = maxW,
+		maxH = maxH,
+		key = key,
+	}
+	if opts.defaultWidth or opts.defaultW or not frame._plbDefaultW then
+		frame._plbDefaultW = opts.defaultWidth or opts.defaultW or initW
+	end
+	if opts.defaultHeight or opts.defaultH or not frame._plbDefaultH then
+		frame._plbDefaultH = opts.defaultHeight or opts.defaultH or initH
+	end
+	if opts.onResize ~= nil then
+		frame._plbOnResize = opts.onResize
+	end
+
+	-- Restore saved dimensions if present (clamped safely to the active bounds)
+	local restoredW, restoredH = nil, nil
 	if key and _G.PluribusCoreDB and type(_G.PluribusCoreDB.windowSizes) == "table" then
 		local saved = _G.PluribusCoreDB.windowSizes[key]
 		if type(saved) == "table" and tonumber(saved.w) and tonumber(saved.h) then
-			local rw = math.max(minW, math.min(maxW, math.floor(saved.w)))
-			local rh = math.max(minH, math.min(maxH, math.floor(saved.h)))
-			frame:SetSize(rw, rh)
+			restoredW = math.max(minW, math.min(maxW, math.floor(saved.w)))
+			restoredH = math.max(minH, math.min(maxH, math.floor(saved.h)))
+			frame:SetSize(restoredW, restoredH)
+			if frame.subtitleText and frame.titleText then
+				frame.subtitleText:SetWidth(math.max(60, restoredW - 380))
+			end
 		end
 	end
 
 	if frame._plbResizeGrip then
-		frame._plbOnResize = opts.onResize
-		return frame._plbResizeGrip
+		local g = frame._plbResizeGrip
+		g._plbLevelOffset = 35
+		if not (InCombatLockdown and InCombatLockdown() and frame.IsProtected and frame:IsProtected()) then
+			pcall(g.SetFrameLevel, g, (frame:GetFrameLevel() or 10) + 35)
+		end
+		if restoredW and restoredH and frame._plbOnResize then
+			pcall(frame._plbOnResize, restoredW, restoredH, true)
+		end
+		return g
 	end
 
 	local grip = CreateFrame("Button", nil, frame)
-	grip:SetSize(16, 16)
-	grip:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -2, 2)
-	grip:SetFrameLevel((frame:GetFrameLevel() or 10) + 25)
+	grip:SetSize(18, 18)
+	grip:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -1, 1)
+	grip:SetFrameLevel((frame:GetFrameLevel() or 10) + 35)
 	grip:EnableMouse(true)
 	grip._plbPreserve = true
+	grip._plbLevelOffset = 35
 
 	-- Crisp 3-line diagonal grip texture (100% vector color textures, zero missing-font glyphs)
 	local lines = {}
 	local defs = {
-		{ w = 10, h = 1.5, x = -2, y = 2 },
-		{ w = 7,  h = 1.5, x = -2, y = 5 },
-		{ w = 4,  h = 1.5, x = -2, y = 8 },
+		{ w = 11, h = 1.5, x = -2, y = 2 },
+		{ w = 7.5, h = 1.5, x = -2, y = 5.5 },
+		{ w = 4, h = 1.5, x = -2, y = 9 },
 	}
 	for i, d in ipairs(defs) do
 		local t = grip:CreateTexture(nil, "OVERLAY")
 		t:SetSize(d.w, d.h)
 		t:SetPoint("BOTTOMRIGHT", grip, "BOTTOMRIGHT", d.x, d.y)
 		if t.SetColorTexture then
-			t:SetColorTexture(0.48, 0.58, 0.72, 0.80)
+			t:SetColorTexture(0.54, 0.66, 0.80, 0.85)
 		else
 			t:SetTexture("Interface\\Buttons\\WHITE8X8")
-			t:SetVertexColor(0.48, 0.58, 0.72, 0.80)
+			t:SetVertexColor(0.54, 0.66, 0.80, 0.85)
 		end
 		lines[i] = t
 	end
@@ -813,24 +859,26 @@ function PluribusUIFramework:MakeResizable(frame, opts)
 		end
 	end)
 	grip:SetScript("OnLeave", function()
-		PaintGrip(0.48, 0.58, 0.72, 0.80)
+		PaintGrip(0.54, 0.66, 0.80, 0.85)
 		if GameTooltip then GameTooltip:Hide() end
 	end)
 
-	frame._plbOnResize = opts.onResize
-	frame._plbDefaultW = opts.defaultWidth or math.floor(frame:GetWidth() or minW)
-	frame._plbDefaultH = opts.defaultHeight or math.floor(frame:GetHeight() or minH)
-
 	local function SaveAndNotify(isFinal)
-		local w = math.max(minW, math.min(maxW, math.floor((frame:GetWidth() or minW) + 0.5)))
-		local h = math.max(minH, math.min(maxH, math.floor((frame:GetHeight() or minH) + 0.5)))
-		if isFinal and key then
+		local cfg = frame._plbResizeCfg or {}
+		local cMinW = cfg.minW or 160
+		local cMinH = cfg.minH or 64
+		local cMaxW = cfg.maxW or 1480
+		local cMaxH = cfg.maxH or 980
+		local cKey = cfg.key
+		local w = math.max(cMinW, math.min(cMaxW, math.floor((frame:GetWidth() or cMinW) + 0.5)))
+		local h = math.max(cMinH, math.min(cMaxH, math.floor((frame:GetHeight() or cMinH) + 0.5)))
+		if isFinal and cKey then
 			_G.PluribusCoreDB = _G.PluribusCoreDB or {}
 			_G.PluribusCoreDB.windowSizes = _G.PluribusCoreDB.windowSizes or {}
-			_G.PluribusCoreDB.windowSizes[key] = { w = w, h = h }
+			_G.PluribusCoreDB.windowSizes[cKey] = { w = w, h = h }
 		end
 		if frame.subtitleText and frame.titleText then
-			frame.subtitleText:SetWidth(math.max(90, w - 440))
+			frame.subtitleText:SetWidth(math.max(60, w - 380))
 		end
 		if frame._plbOnResize then
 			pcall(frame._plbOnResize, w, h, isFinal)
@@ -841,14 +889,15 @@ function PluribusUIFramework:MakeResizable(frame, opts)
 	local throttle = 0
 	grip:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	grip:SetScript("OnMouseDown", function(_, mouseBtn)
+		if InCombatLockdown and InCombatLockdown() and frame.IsProtected and frame:IsProtected() then return end
 		if mouseBtn == "RightButton" then
-			if InCombatLockdown and InCombatLockdown() and frame.IsProtected and frame:IsProtected() then return end
-			frame:SetSize(frame._plbDefaultW, frame._plbDefaultH)
+			frame:SetSize(frame._plbDefaultW or initW, frame._plbDefaultH or initH)
 			SaveAndNotify(true)
 			return
 		end
-		if InCombatLockdown and InCombatLockdown() and frame.IsProtected and frame:IsProtected() then return end
-		PluribusUIFramework:BringToFront(frame)
+		if frame._plbManagedWindow then
+			PluribusUIFramework:BringToFront(frame)
+		end
 		sizing = true
 		throttle = 0
 		frame:StartSizing("BOTTOMRIGHT")
@@ -862,13 +911,30 @@ function PluribusUIFramework:MakeResizable(frame, opts)
 	grip:SetScript("OnUpdate", function(_, elapsed)
 		if not sizing then return end
 		throttle = throttle + (elapsed or 0)
-		if throttle >= 0.08 then
+		if throttle >= 0.06 then
 			throttle = 0
 			SaveAndNotify(false)
 		end
 	end)
 
+	if frame.HookScript then
+		pcall(frame.HookScript, frame, "OnShow", function(selfF)
+			if selfF._plbResizeGrip and not (InCombatLockdown and InCombatLockdown() and selfF.IsProtected and selfF:IsProtected()) then
+				pcall(selfF._plbResizeGrip.SetFrameLevel, selfF._plbResizeGrip, (selfF:GetFrameLevel() or 10) + 35)
+			end
+		end)
+		pcall(frame.HookScript, frame, "OnHide", function(selfF)
+			if sizing then
+				sizing = false
+				pcall(selfF.StopMovingOrSizing, selfF)
+			end
+		end)
+	end
+
 	frame._plbResizeGrip = grip
+	if restoredW and restoredH and frame._plbOnResize then
+		pcall(frame._plbOnResize, restoredW, restoredH, true)
+	end
 	return grip
 end
 

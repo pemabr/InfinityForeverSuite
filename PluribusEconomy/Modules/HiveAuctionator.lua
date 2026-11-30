@@ -2069,6 +2069,7 @@ function PluribusHiveAuctionator:ShowImportExportModal(mode)
 
 		local box = UI:CreateInputBox(m, 400, 110)
 		box:SetPoint("TOPLEFT", hint, "BOTTOMLEFT", 0, -8)
+		box:SetPoint("BOTTOMRIGHT", m, "BOTTOMRIGHT", -14, 48)
 		if box.SetMultiLine then box:SetMultiLine(true) end
 		m._box = box
 
@@ -2096,7 +2097,19 @@ function PluribusHiveAuctionator:ShowImportExportModal(mode)
 		exportBtn:SetPoint("LEFT", importBtn, "RIGHT", 8, 0)
 
 		local closeBtn = UI:CreateButton(m, "Schließen", 72, 24, function() m:Hide() end)
-		closeBtn:SetPoint("BOTTOMRIGHT", m, "BOTTOMRIGHT", -14, 14)
+		closeBtn:SetPoint("BOTTOMRIGHT", m, "BOTTOMRIGHT", -22, 14)
+
+		if UI.MakeResizable then
+			UI:MakeResizable(m, {
+				storageKey = "PluribusAuctionatorImportExportModal",
+				minWidth = 420,
+				minHeight = 200,
+				maxWidth = 960,
+				maxHeight = 700,
+				defaultWidth = 430,
+				defaultHeight = 230,
+			})
+		end
 
 		self._importExportModal = m
 	end

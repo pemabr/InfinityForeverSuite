@@ -446,23 +446,145 @@ AddGroup("worldbosses", "Weltbosse (World Bosses)", "Azuregos · Lord Kazzak · 
 	},
 })
 
-AddGroup("dungeons", "5-Spieler Dungeons (Forever)", "Wichtige Dungeon-Endbosse", {
+AddGroup("dungeons", "5-Spieler Dungeons (Forever)", "Todesminen bis Stratholme, Scholomance, Düsterbruch & UBRS", {
 	{
-		id = "dng_rivendare", name = "Baron Rivendare (Stratholme)", aliases = { "baron rivendare", "baron totenschwur" },
+		id = "dng_vancleef", name = "Edwin van Cleef (Todesminen)", aliases = { "edwin vancleef", "edwin van cleef" },
+		phases = { { hp = 50, msg = "50% — Defias-Wachen erscheinen! Fokussieren / CC!" } },
 		timers = {
-			{ key = "skels", label = "Skelette beschwören (AoE)", cd = 30, first = 20, cat = "phase", triggers = { "raise dead", "tote erwecken" }, warn = "Skelette schnell töten (sonst Boss-Heilung)!" },
+			{ key = "thrash", label = "Prügel (Tank-Spitze)", cd = 14, first = 10, cat = "tank", triggers = { "thrash", "prügel" } },
+		},
+	},
+	{
+		id = "dng_smite", name = "Mr. Smite / Herr Peiniger (Todesminen)", aliases = { "mr. smite", "herr peiniger" },
+		phases = {
+			{ hp = 66, msg = "66% — Smite stampft & wechselt Waffe!" },
+			{ hp = 33, msg = "33% — Smite holt Zweihandhammer (Hoher Tank-Schaden)!" },
+		},
+		timers = {
+			{ key = "stomp", label = "Smite-Stampfen (Gruppen-Stun)", cd = 25, first = 18, cat = "aoe", triggers = { "smite stomp", "stampfen" }, warn = "GRUPPEN-STUN — Tank hochheilen!" },
+		},
+	},
+	{
+		id = "dng_arugal", name = "Erzmagier Arugal (Burg Schattenfang)", aliases = { "archmage arugal", "erzmagier arugal" },
+		timers = {
+			{ key = "curse", label = "Arugals Fluch (Gedankenkontrolle!)", cd = 24, first = 16, cat = "curse", triggers = { "arugal's curse", "arugals fluch" }, warn = "GEDANKENKONTROLLE — Ziel sheepen/CC!" },
+			{ key = "volley", label = "Schattenblitz (UNTERBRECHEN)", cd = 12, first = 8, cat = "interrupt", triggers = { "void bolt", "leerblitz", "shadow bolt", "schattenblitz" }, warn = "LEERBLITZ — UNTERBRECHEN!" },
+		},
+	},
+	{
+		id = "dng_herod", name = "Herod (Scharlachrotes Kloster)", aliases = { "herod" },
+		timers = {
+			{ key = "ww", label = "Wirbelwind (RAUS LAUFEN!)", cd = 18, first = 12, cat = "aoe", triggers = { "blades of light", "klingen des lichts", "whirlwind", "wirbelwind" }, warn = "WIRBELWIND — NAHKÄMPFER RAUS!" },
+		},
+	},
+	{
+		id = "dng_whitemane", name = "Hochinquisitorin Weißsträhne (Kloster)", aliases = { "high inquisitor whitemane", "hochinquisitorin weißsträhne", "scarlet commander mograine", "mograine" },
+		timers = {
+			{ key = "sleep", label = "Tiefer Schlaf + Wiederbelebung!", cd = 40, first = 20, cat = "phase", triggers = { "deep sleep", "tiefer schlaf", "arise, my champion", "erhebt euch" }, warn = "MOGRAINE WIRD WIEDERBELEBT — WEISSSTRÄHNE UNTERBRECHEN!" },
+			{ key = "heal", label = "Heilung (UNTERBRECHEN!)", cd = 12, first = 8, cat = "interrupt", triggers = { "heal", "heilung", "power word: shield", "machtwort: schild" }, warn = "HEILUNG — SOFORT UNTERBRECHEN!" },
+		},
+	},
+	{
+		id = "dng_gahzrilla", name = "Gahz'rilla (Zul'Farrak)", aliases = { "gahz'rilla" },
+		timers = {
+			{ key = "slam", label = "Gahz'rilla-Schlag (Hochschleudern!)", cd = 16, first = 12, cat = "aoe", triggers = { "gahz'rilla slam", "freeze solid", "einfrieren" }, warn = "HOCHSCHLEUDERN — Fallschaden beachten!" },
+		},
+	},
+	{
+		id = "dng_theradras", name = "Prinzessin Theradras (Maraudon)", aliases = { "princess theradras", "prinzessin theradras" },
+		timers = {
+			{ key = "fart", label = "Staubfeld (Bedrohungs-Reset + Stun)", cd = 22, first = 14, cat = "aoe", triggers = { "dust field", "staubfeld", "repulsive gaze", "abstoßender blick" }, warn = "STAUBFELD — Nahkämpfer raus, Aggro-Reset!" },
+			{ key = "thrash", label = "Felsbrocken (Fernkämpfer)", cd = 14, first = 10, cat = "special", triggers = { "boulder", "felsbrocken" } },
+		},
+	},
+	{
+		id = "dng_eranikus", name = "Schemen von Eranikus (Versunkener Tempel)", aliases = { "shade of eranikus", "schemen von eranikus" },
+		timers = {
+			{ key = "slumber", label = "Tiefer Schlummer (Tank-Schlaf!)", cd = 20, first = 14, cat = "tank", triggers = { "deep slumber", "tiefer schlummer" }, warn = "TANK SCHLÄFT — Off-Tank oder Heiler aufpassen!" },
+			{ key = "breath", label = "Säureatem (Nicht vor dem Drachen!)", cd = 15, first = 10, cat = "aoe", triggers = { "acid breath", "säureatem", "war stomp", "kriegsdonner" } },
+		},
+	},
+	{
+		id = "dng_emperor", name = "Imperator Dagran Thaurissan (BRT)", aliases = { "emperor dagran thaurissan", "imperator dagran thaurissan" },
+		timers = {
+			{ key = "avatar", label = "Avatar der Flamme (Magieschaden!)", cd = 30, first = 20, cat = "special", triggers = { "avatar of flame", "avatar der flamme" }, warn = "AVATAR DER FLAMME — Hoher Feuerschaden!" },
+			{ key = "hand", label = "Hand von Thaurissan (Stun)", cd = 18, first = 12, cat = "tank", triggers = { "hand of thaurissan", "hand von thaurissan" } },
+		},
+	},
+	{
+		id = "dng_rend", name = "Kriegshäuptling Rend Schwarzfaust (UBRS)", aliases = { "warchief rend blackhand", "kriegshäuptling rend schwarzfaust", "gyth" },
+		timers = {
+			{ key = "ww", label = "Wirbelwind (Nahkämpfer raus)", cd = 16, first = 12, cat = "aoe", triggers = { "whirlwind", "wirbelwind" }, warn = "WIRBELWIND — Abstand!" },
+			{ key = "cleave", label = "Spalten (Nicht vor dem Boss)", cd = 12, first = 8, cat = "tank", triggers = { "cleave", "spalten" } },
 		},
 	},
 	{
 		id = "dng_drakkisath", name = "General Drakkisath (UBRS)", aliases = { "general drakkisath" },
 		timers = {
-			{ key = "conflag", label = "Feuersbrunst (Off-Tank!)", cd = 22, first = 15, cat = "tank", triggers = { "conflagration", "feuersbrunst" }, warn = "Feuersbrunst — Off-Tank übernimmt!" },
+			{ key = "conflag", label = "Feuersbrunst (Off-Tank!)", cd = 22, first = 15, cat = "tank", triggers = { "conflagration", "feuersbrunst" }, warn = "FEUERSBRUNST — Off-Tank übernimmt!" },
+			{ key = "flamestrike", label = "Flammenstoß (RAUS!)", cd = 18, first = 10, cat = "aoe", triggers = { "flamestrike", "flammenstoß" }, warn = "FLAMMENSTOSS — Raus aus dem Feuer!" },
 		},
 	},
 	{
-		id = "dng_emperor", name = "Emperor Dagran Thaurissan (BRD)", aliases = { "emperor dagran thaurissan", "imperator dagran thaurissan" },
+		id = "dng_gordok", name = "König Gordok (Düsterbruch Nord)", aliases = { "king gordok", "könig gordok" },
 		timers = {
-			{ key = "avatar", label = "Avatar der Flamme", cd = 30, first = 20, cat = "special", triggers = { "avatar of flame", "avatar der flamme" } },
+			{ key = "mortal", label = "Tödlicher Stoß (-50% Heilung)", cd = 14, first = 10, cat = "tank", triggers = { "mortal strike", "tödlicher stoß" }, warn = "TÖDLICHER STOSS auf Tank!" },
+			{ key = "stomp", label = "Kriegsdonner (Stun + Knockback)", cd = 20, first = 15, cat = "aoe", triggers = { "war stomp", "kriegsdonner" } },
+		},
+	},
+	{
+		id = "dng_immolthar", name = "Immol'thar (Düsterbruch West)", aliases = { "immol'thar" },
+		timers = {
+			{ key = "eye", label = "Auge von Immol'thar (SOFORT TÖTEN)", cd = 20, first = 14, cat = "phase", triggers = { "portal of immol'thar", "auge von immol'thar" }, warn = "AUGE ERSCHIENEN — Sofort fokussieren!" },
+			{ key = "frenzy", label = "Raserei (Einlullen / CD)", cd = 25, first = 18, cat = "special", triggers = { "frenzy", "raserei" }, warn = "RASEREI — Einlullender Schuss / Tank-CD!" },
+		},
+	},
+	{
+		id = "dng_gandling", name = "Dunkelmeister Gandling (Scholomance)", aliases = { "darkmaster gandling", "dunkelmeister gandling" },
+		timers = {
+			{ key = "tp", label = "Schattenportal (Raum-Teleport)", cd = 28, first = 18, cat = "phase", triggers = { "shadow portal", "schattenportal" }, warn = "TELEPORT — Raum schnell clearen!" },
+			{ key = "curse", label = "Fluch des Dunkelmeisters (Bannen!)", cd = 20, first = 12, cat = "curse", triggers = { "curse of the darkmaster", "fluch des dunkelmeisters" }, warn = "FLUCH — Sofort bannen!" },
+		},
+	},
+	{
+		id = "dng_balnazzar", name = "Balnazzar (Stratholme Live)", aliases = { "balnazzar", "grand crusader dathrohan", "oberster kreuzfahrer dathrohan" },
+		timers = {
+			{ key = "mc", label = "Beherrschung (Gedankenkontrolle!)", cd = 22, first = 16, cat = "interrupt", triggers = { "domination", "beherrschung" }, warn = "GEDANKENKONTROLLE — Sheepen / Bannen!" },
+			{ key = "sleep", label = "Schlaf (Magie bannen)", cd = 18, first = 10, cat = "curse", triggers = { "sleep", "schlaf" } },
+		},
+	},
+	{
+		id = "dng_rivendare", name = "Baron Rivendare (Stratholme Untot)", aliases = { "baron rivendare", "baron totenschwur" },
+		timers = {
+			{ key = "skels", label = "Skelette beschwören (AoE)", cd = 30, first = 20, cat = "phase", triggers = { "raise dead", "tote erwecken" }, warn = "SKELETTE — Schnell AoE töten (sonst Boss-Heilung)!" },
+			{ key = "pact", label = "Todespakt (Heilung verhindern)", cd = 24, first = 22, cat = "special", triggers = { "death pact", "todespakt" } },
+		},
+	},
+})
+
+AddGroup("normal", "Normale Gegner & Dungeon-Trash", "Automatische Live-Zauberleisten, Unterbrechen-, AoE-, Flucht- & Wutanfall-Warnungen", {
+	{
+		id = "norm_healers", name = "Gegnerische Heiler (Alle Zonen & Dungeons)", aliases = {},
+		timers = {
+			{ key = "heal", label = "Heilung / Große Heilung / Welle der Heilung (UNTERBRECHEN!)", cd = 0, first = 0, cat = "interrupt", triggers = {} },
+		},
+	},
+	{
+		id = "norm_cc", name = "CC & Kontroll-Zauber (Furcht, Verwandlung, Gedankenkontrolle)", aliases = {},
+		timers = {
+			{ key = "cc", label = "Verwandlung / Furcht / Verhexung / Schlaf (SOFORT KICKEN!)", cd = 0, first = 0, cat = "interrupt", triggers = {} },
+		},
+	},
+	{
+		id = "norm_aoe", name = "Gefährliche AoE & Großzauber (Pyroschlag, Flammenstoß, Wirbelwind)", aliases = {},
+		timers = {
+			{ key = "aoe", label = "Flammenstoß / Blizzard / Feuerregen / Wirbelwind (RAUS!)", cd = 0, first = 0, cat = "aoe", triggers = {} },
+		},
+	},
+	{
+		id = "norm_flee", name = "Wutanfall, Raserei & Fliehende Gegner", aliases = {},
+		timers = {
+			{ key = "flee", label = "Gegner flieht / ruft um Hilfe -> Verlangsamen / Stunnen!", cd = 0, first = 0, cat = "special", triggers = {} },
 		},
 	},
 })
@@ -477,6 +599,92 @@ AddGroup("pvp", "PvP & Schlachtfelder (DBM-PvP)", "Arathibecken · Alteractal ·
 	},
 })
 
+-- ============================================================================
+-- GENERAL NORMAL / ELITE / DUNGEON TRASH SPELL CLASSIFIER (EN + DE)
+-- ============================================================================
+PluribusHiveDBMData.GENERAL_ENEMY_SPELLS = {
+	-- Heals (High interrupt priority!)
+	{ match = "greater heal",        cat = "interrupt", warn = "UNTERBRECHEN: Große Heilung!" },
+	{ match = "große heilung",       cat = "interrupt", warn = "UNTERBRECHEN: Große Heilung!" },
+	{ match = "healing wave",        cat = "interrupt", warn = "UNTERBRECHEN: Welle der Heilung!" },
+	{ match = "welle der heilung",   cat = "interrupt", warn = "UNTERBRECHEN: Welle der Heilung!" },
+	{ match = "chain heal",          cat = "interrupt", warn = "UNTERBRECHEN: Kettenheilung!" },
+	{ match = "kettenheilung",       cat = "interrupt", warn = "UNTERBRECHEN: Kettenheilung!" },
+	{ match = "flash heal",          cat = "interrupt", warn = "UNTERBRECHEN: Blitzheilung!" },
+	{ match = "blitzheilung",        cat = "interrupt", warn = "UNTERBRECHEN: Blitzheilung!" },
+	{ match = "holy light",          cat = "interrupt", warn = "UNTERBRECHEN: Heiliges Licht!" },
+	{ match = "heiliges licht",      cat = "interrupt", warn = "UNTERBRECHEN: Heiliges Licht!" },
+	{ match = "regrowth",            cat = "interrupt", warn = "UNTERBRECHEN: Nachwachsen!" },
+	{ match = "nachwachsen",         cat = "interrupt", warn = "UNTERBRECHEN: Nachwachsen!" },
+	{ match = "healing touch",       cat = "interrupt", warn = "UNTERBRECHEN: Heilende Berührung!" },
+	{ match = "heilende berührung",  cat = "interrupt", warn = "UNTERBRECHEN: Heilende Berührung!" },
+	{ match = "dark mending",        cat = "interrupt", warn = "UNTERBRECHEN: Dunkle Heilung!" },
+	{ match = "dunkle heilung",      cat = "interrupt", warn = "UNTERBRECHEN: Dunkle Heilung!" },
+	{ match = "heal",                cat = "interrupt", warn = "UNTERBRECHEN: Gegner heilt!" },
+	{ match = "heilung",             cat = "interrupt", warn = "UNTERBRECHEN: Gegner heilt!" },
+	-- CC / Mind Control / Fear / Polymorph
+	{ match = "polymorph",           cat = "interrupt", warn = "UNTERBRECHEN: Verwandlung!" },
+	{ match = "verwandlung",         cat = "interrupt", warn = "UNTERBRECHEN: Verwandlung!" },
+	{ match = "mind control",        cat = "interrupt", warn = "SOFORT KICKEN: Gedankenkontrolle!" },
+	{ match = "gedankenkontrolle",   cat = "interrupt", warn = "SOFORT KICKEN: Gedankenkontrolle!" },
+	{ match = "domination",          cat = "interrupt", warn = "SOFORT KICKEN: Beherrschung!" },
+	{ match = "beherrschung",        cat = "interrupt", warn = "SOFORT KICKEN: Beherrschung!" },
+	{ match = "fear",                cat = "interrupt", warn = "UNTERBRECHEN: Furcht!" },
+	{ match = "furcht",              cat = "interrupt", warn = "UNTERBRECHEN: Furcht!" },
+	{ match = "psychic scream",      cat = "interrupt", warn = "ACHTUNG: Psychischer Schrei (Furcht)!" },
+	{ match = "psychischer schrei",  cat = "interrupt", warn = "ACHTUNG: Psychischer Schrei (Furcht)!" },
+	{ match = "bellowing roar",      cat = "interrupt", warn = "ACHTUNG: Dröhnendes Gebrüll (Furcht)!" },
+	{ match = "hex",                 cat = "interrupt", warn = "UNTERBRECHEN: Verhexung!" },
+	{ match = "verhexung",           cat = "interrupt", warn = "UNTERBRECHEN: Verhexung!" },
+	{ match = "sleep",               cat = "interrupt", warn = "UNTERBRECHEN: Schlaf!" },
+	{ match = "schlaf",              cat = "interrupt", warn = "UNTERBRECHEN: Schlaf!" },
+	{ match = "silence",             cat = "interrupt", warn = "UNTERBRECHEN: Stille!" },
+	-- Dangerous AoE / Big Nukes
+	{ match = "flamestrike",         cat = "aoe",       warn = "RAUS / KICKEN: Flammenstoß!" },
+	{ match = "flammenstoß",         cat = "aoe",       warn = "RAUS / KICKEN: Flammenstoß!" },
+	{ match = "blizzard",            cat = "aoe",       warn = "RAUS: Blizzard!" },
+	{ match = "rain of fire",        cat = "aoe",       warn = "RAUS: Feuerregen!" },
+	{ match = "feuerregen",          cat = "aoe",       warn = "RAUS: Feuerregen!" },
+	{ match = "arcane explosion",    cat = "aoe",       warn = "UNTERBRECHEN: Arkane Explosion!" },
+	{ match = "arkane explosion",    cat = "aoe",       warn = "UNTERBRECHEN: Arkane Explosion!" },
+	{ match = "shadow bolt volley",  cat = "aoe",       warn = "UNTERBRECHEN: Schattenblitzsalve!" },
+	{ match = "schattenblitzsalve",  cat = "aoe",       warn = "UNTERBRECHEN: Schattenblitzsalve!" },
+	{ match = "chain lightning",     cat = "aoe",       warn = "UNTERBRECHEN: Kettenblitzschlag!" },
+	{ match = "kettenblitzschlag",   cat = "aoe",       warn = "UNTERBRECHEN: Kettenblitzschlag!" },
+	{ match = "pyroblast",           cat = "aoe",       warn = "UNTERBRECHEN: Pyroschlag!" },
+	{ match = "pyroschlag",          cat = "aoe",       warn = "UNTERBRECHEN: Pyroschlag!" },
+	{ match = "whirlwind",           cat = "aoe",       warn = "RAUS: Wirbelwind!" },
+	{ match = "wirbelwind",          cat = "aoe",       warn = "RAUS: Wirbelwind!" },
+	{ match = "war stomp",           cat = "aoe",       warn = "ACHTUNG: Kriegsdonner (Stun)!" },
+	{ match = "kriegsdonner",        cat = "aoe",       warn = "ACHTUNG: Kriegsdonner (Stun)!" },
+	{ match = "frost nova",          cat = "aoe",       warn = "ACHTUNG: Frostnova!" },
+	{ match = "frostnova",           cat = "aoe",       warn = "ACHTUNG: Frostnova!" },
+	{ match = "explode",             cat = "aoe",       warn = "RAUS: Gegner explodiert!" },
+	{ match = "explodieren",         cat = "aoe",       warn = "RAUS: Gegner explodiert!" },
+	-- Tank / Heavy Hits / Enrages
+	{ match = "enrage",              cat = "tank",      warn = "WUTANFALL — Tank-CD / Einlullen!" },
+	{ match = "wutanfall",           cat = "tank",      warn = "WUTANFALL — Tank-CD / Einlullen!" },
+	{ match = "frenzy",              cat = "tank",      warn = "RASEREI — Tank-CD / Einlullen!" },
+	{ match = "raserei",             cat = "tank",      warn = "RASEREI — Tank-CD / Einlullen!" },
+	{ match = "mortal strike",       cat = "tank",      warn = "TÖDLICHER STOSS (-50% Heilung)!" },
+	{ match = "tödlicher stoß",      cat = "tank",      warn = "TÖDLICHER STOSS (-50% Heilung)!" },
+	{ match = "execute",             cat = "tank",      warn = "HINRICHTEN — Tank hochheilen!" },
+	{ match = "hinrichten",          cat = "tank",      warn = "HINRICHTEN — Tank hochheilen!" },
+	{ match = "summon",              cat = "phase",     warn = "BESCHWÖRUNG — Unterbrechen / Adds!" },
+	{ match = "beschwören",          cat = "phase",     warn = "BESCHWÖRUNG — Unterbrechen / Adds!" },
+}
+
+function PluribusHiveDBMData:MatchGeneralEnemySpell(spellName)
+	if type(spellName) ~= "string" or spellName == "" then return nil end
+	local low = spellName:lower()
+	for _, entry in ipairs(self.GENERAL_ENEMY_SPELLS) do
+		if low:find(entry.match, 1, true) then
+			return entry
+		end
+	end
+	return nil
+end
+
 function PluribusHiveDBMData:BuildIndex()
 	if self.indexed then return end
 	self.indexed = true
@@ -489,7 +697,9 @@ function PluribusHiveDBMData:BuildIndex()
 				boss.groupKey = gKey
 				boss.groupName = grp.name
 				self.BOSS_BY_ID[boss.id] = boss
-				self.BOSS_BY_NAME[boss.name:lower()] = boss
+				if gKey ~= "normal" and gKey ~= "pvp" then
+					self.BOSS_BY_NAME[boss.name:lower()] = boss
+				end
 				for _, al in ipairs(boss.aliases or {}) do
 					self.BOSS_BY_NAME[al:lower()] = boss
 				end

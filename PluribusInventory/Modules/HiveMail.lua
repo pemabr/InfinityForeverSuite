@@ -206,17 +206,20 @@ function PluribusHiveMail:OpenComposer(recipient, subject, body, opts)
 			"Send instantly in-addon (even if offline) or pre-fill a real WoW Mailbox letter.",
 			0.92, 0.72, 0.22)
 		banner:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -46)
+		banner:SetPoint("TOPRIGHT", f, "TOPRIGHT", -12, -46)
 
 		local toLbl = UI:CreateLabel(f, "Recipient:", 0.78, 0.86, 0.94)
 		toLbl:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -104)
 		local toBox = UI:CreateInputBox(f, 180, 24)
 		toBox:SetPoint("LEFT", toLbl, "RIGHT", 8, 0)
+		toBox:SetPoint("RIGHT", f, "RIGHT", -14, 0)
 		f.toBox = toBox
 
 		local subjLbl = UI:CreateLabel(f, "Subject:", 0.78, 0.86, 0.94)
 		subjLbl:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -136)
 		local subjBox = UI:CreateInputBox(f, 344, 24)
 		subjBox:SetPoint("LEFT", subjLbl, "RIGHT", 18, 0)
+		subjBox:SetPoint("RIGHT", f, "RIGHT", -14, 0)
 		f.subjBox = subjBox
 
 		local bodyLbl = UI:CreateLabel(f, "Message:", 0.78, 0.86, 0.94)
@@ -224,6 +227,7 @@ function PluribusHiveMail:OpenComposer(recipient, subject, body, opts)
 
 		local bodyHolder = UI:CreateCard(f, 434, 96)
 		bodyHolder:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -186)
+		bodyHolder:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 58)
 
 		local bodyBox = CreateFrame("EditBox", nil, bodyHolder)
 		bodyBox:SetMultiLine(true)
@@ -237,7 +241,7 @@ function PluribusHiveMail:OpenComposer(recipient, subject, body, opts)
 		f.bodyBox = bodyBox
 
 		local statusLbl = UI:CreateLabel(f, "", 0.65, 0.82, 0.94, "GameFontHighlightSmall")
-		statusLbl:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -288)
+		statusLbl:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 14, 42)
 		f.statusLbl = statusLbl
 
 		local sendAddonBtn = UI:CreateButton(f, "Send Addon Message", 148, 26, function()
@@ -272,6 +276,18 @@ function PluribusHiveMail:OpenComposer(recipient, subject, body, opts)
 			end
 		end)
 		whisperBtn:SetPoint("LEFT", wowLetterBtn, "RIGHT", 8, 0)
+
+		if UI.MakeResizable then
+			UI:MakeResizable(f, {
+				storageKey = "PluribusMailComposerFrame",
+				minWidth = 420,
+				minHeight = 280,
+				maxWidth = 900,
+				maxHeight = 700,
+				defaultWidth = 460,
+				defaultHeight = 344,
+			})
+		end
 
 		self.composerFrame = f
 	end

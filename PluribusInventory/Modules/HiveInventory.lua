@@ -1439,6 +1439,7 @@ function PluribusHiveInventory:EnsureTrashManagerWindow()
 		end
 	end, true)
 	dropBtn:SetPoint("TOPLEFT", tf, "TOPLEFT", 14, -46)
+	dropBtn:SetPoint("TOPRIGHT", tf, "TOPRIGHT", -14, -46)
 	dropBtn:SetScript("OnReceiveDrag", function()
 		if GetCursorInfo then
 			local kind, itemID = GetCursorInfo()
@@ -1451,7 +1452,26 @@ function PluribusHiveInventory:EnsureTrashManagerWindow()
 
 	local scroll = UI:CreateScrollFrame(tf, "PluribusTrashManagerScroll", 282, 250)
 	scroll:SetPoint("TOPLEFT", tf, "TOPLEFT", 14, -76)
+	scroll:SetPoint("BOTTOMRIGHT", tf, "BOTTOMRIGHT", -24, 14)
 	tf.scroll = scroll
+
+	if UI.MakeResizable then
+		UI:MakeResizable(tf, {
+			storageKey = "PluribusTrashManagerFrame",
+			minWidth = 250,
+			minHeight = 190,
+			maxWidth = 720,
+			maxHeight = 760,
+			defaultWidth = 310,
+			defaultHeight = 340,
+			onResize = function(_, _, isFinal)
+				if isFinal and tf:IsShown() then
+					PluribusHiveInventory:RefreshTrashManagerWindow()
+				end
+			end,
+		})
+	end
+
 	tf:Hide()
 	self.trashManagerFrame = tf
 	return tf
@@ -1464,25 +1484,28 @@ function PluribusHiveInventory:RefreshTrashManagerWindow()
 	local c = tf.scroll.content
 	UI:ClearContainer(c)
 
+	local rowW = math.max(200, math.floor((tf:GetWidth() or 310) - 50))
+	c:SetWidth(rowW + 4)
+	local nameChars = math.max(16, math.floor((rowW - 76) / 6))
 	local list = self:GetCustomTrashList()
 	local y = -2
 	if #list == 0 then
 		local em = UI:CreateLabel(c, "Noch keine Items markiert.\nAlt+Klick auf ein Item in deiner Tasche oder ziehe es oben auf den Button.", 0.72, 0.80, 0.90, "GameFontHighlightSmall")
 		em:SetPoint("TOPLEFT", c, "TOPLEFT", 4, y)
-		em:SetWidth(258)
+		em:SetWidth(rowW - 4)
 		c:SetHeight(120)
 		return
 	end
 
 	for idx, it in ipairs(list) do
-		local row = UI:CreateListRow(c, 260, 32, idx)
+		local row = UI:CreateListRow(c, rowW, 32, idx)
 		row:SetPoint("TOPLEFT", c, "TOPLEFT", 2, y)
 
 		local slot = UI:CreateItemSlot(row, 24, { itemID = it.itemID, name = it.name, link = it.link, quality = it.quality })
 		slot:SetPoint("LEFT", row, "LEFT", 4, 0)
 
 		local qCol = PluribusUtils:GetQualityColor(it.quality)
-		local lbl = UI:CreateLabel(row, qCol .. (it.name or ("Item #" .. it.itemID)):sub(1, 22) .. "|r", 1, 1, 1, "GameFontHighlightSmall")
+		local lbl = UI:CreateLabel(row, qCol .. (it.name or ("Item #" .. it.itemID)):sub(1, nameChars) .. "|r", 1, 1, 1, "GameFontHighlightSmall")
 		lbl:SetPoint("LEFT", slot, "RIGHT", 6, 0)
 
 		local rmBtn = UI:CreateButton(row, "X", 24, 20, function()
@@ -1491,7 +1514,7 @@ function PluribusHiveInventory:RefreshTrashManagerWindow()
 		rmBtn:SetPoint("RIGHT", row, "RIGHT", -4, 0)
 		y = y - 34
 	end
-	c:SetHeight(math.max(240, math.abs(y) + 8))
+	c:SetHeight(math.max(180, math.abs(y) + 8))
 end
 
 function PluribusHiveInventory:ToggleTrashManagerWindow()
@@ -2580,9 +2603,12 @@ function PluribusHiveInventory:RefreshUnifiedGuildBankTaxStrip()
 			f.payTaxBtn:SetAlpha(0.55)
 		end
 	else
-		f.taxLbl:SetText(string.format("|cfffbbf24Gildensteuer (%d%%):|r |cff4ade80Alles bezahlt (0c)|r",
-			math.floor(pol.ratePct or 0)))
-		f.payTaxBtn:SetText("Steuern bezahlt")
+		local rec = tax.GetMyRecord and tax:GetMyRecord() or nil
+		local hasPaidHistory = rec and ((rec.taxAccrued or 0) > 0)
+		f.taxLbl:SetText(string.format("|cfffbbf24Gildensteuer (%d%%):|r %s",
+			math.floor(pol.ratePct or 0),
+			hasPaidHistory and "|cff4ade80Alles bezahlt (0c)|r" or "|cff94a3b80c offen|r"))
+		f.payTaxBtn:SetText(hasPaidHistory and "Bezahlt" or "0c offen")
 		f.payTaxBtn:SetEnabled(false)
 		f.payTaxBtn:SetAlpha(0.55)
 	end

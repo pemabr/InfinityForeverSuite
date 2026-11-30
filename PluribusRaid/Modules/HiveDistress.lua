@@ -204,8 +204,25 @@ function PluribusHiveDistress:ShowRescuePopup(alert)
 			end
 			f:Hide()
 		end)
-		navBtn:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 10)
+		navBtn:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -22, 10)
 		f.navBtn = navBtn
+
+		if UI.MakeResizable then
+			UI:MakeResizable(f, {
+				storageKey = "PluribusSOSRescuePopup",
+				minWidth = 330,
+				minHeight = 118,
+				maxWidth = 680,
+				maxHeight = 260,
+				defaultWidth = 354,
+				defaultHeight = 128,
+				onResize = function(nw)
+					local lw = math.max(220, nw - 68)
+					if f.infoLbl then f.infoLbl:SetWidth(lw) end
+					if f.subLbl then f.subLbl:SetWidth(lw) end
+				end,
+			})
+		end
 
 		f:Hide()
 		self.sosPopup = f

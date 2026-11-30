@@ -1,33 +1,39 @@
 #!/usr/bin/env python3
 """
-Pluribus Wowhead Classic Database Fetcher & Addon Builder (v2.0.0)
-==================================================================
-Downloads the FULL World of Warcraft Classic Era database (Items, Quests,
-NPCs & Bosses, Gathering Objects/Nodes, and Spells — ~65,000+ entries) and
-compiles a standalone, zero-dependency WoW Classic Era database addon
-(`PluribusWowheadDB`) inside `tools/PluribusWowheadDB/`.
+Pluribus Warcraft Forever (1.60.1) Database Fetcher & Addon Builder (v2.1.0)
+============================================================================
+Builds a standalone, zero-dependency Warcraft Forever (1.60.1 / TOC 16001)
+database addon (`PluribusWowheadDB`) inside `tools/PluribusWowheadDB/`.
 
-Data Sources & Community Credits:
-  - Wowhead Classic live tooltip CDN (`nether.wowhead.com/classic/tooltip/...`)
-  - pfQuest Classic Era open datasets (`shagu/pfQuest` items, quests, units, objects, zones)
-  - WoW Classic Items open dataset (`nexus-devs/wow-classic-items` item metadata & talents)
-  - Blizzard Classic Era SpellName DB2 via `wago.tools`
-  - Community inspiration: Questie, GatherMate2, AtlasLootClassic, idTip
+STRICT WARCRAFT FOREVER PROTECTION (Default):
+  - NEVER silently downloads WoW Classic Era (1.15.x), Season of Discovery (SoD),
+    TBC (2.5.x), or WotLK datasets by accident!
+  - First checks for authentic Warcraft Forever `1.60.*` DB2 data (via local
+    `--forever-db2-dir` CSV exports or a `1.60.*` build on `wago.tools`).
+  - Strips out Season of Discovery runes/incursions/Chronoboon, Hardcore-only
+    entries, TBC/Outland/WotLK/Retail items/quests/spells/zones, and GM/DNT stubs.
+  - Legacy Classic 1-60 baseline mirrors (`pfQuest` / `wow-classic-items`) and
+    Wowhead Classic tooltips are DISABLED by default and only used if you
+    explicitly opt in via `--allow-classic-base` (still strictly filtered!).
 
 Usage:
   python tools/fetch_wowhead_db.py
-      Downloads the FULL Classic Era database (cached in tools/.wowhead_cache/)
-      and builds `tools/PluribusWowheadDB` in ~15-25 seconds.
+      Strict Warcraft Forever (1.60.1) build: checks Wago 1.60.* / Forever seed
+      without touching Classic Era or Season of Discovery data.
 
-  python tools/fetch_wowhead_db.py --wowhead-enrich --max-per-category 300
-      Builds the full Classic Era database AND enriches entries live via
-      Wowhead Classic tooltips (`nether.wowhead.com`).
+  python tools/fetch_wowhead_db.py --forever-db2-dir ./forever_db2_csv
+      Compiles 100% pure Warcraft Forever 1.60.1 data from exported DB2 CSVs
+      (ItemSparse.csv, SpellName.csv, QuestV2.csv, Creature.csv, GameObjects.csv).
 
-  python tools/fetch_wowhead_db.py --items 19019,17182,19340-19380
-      Fetches/enriches specific extra IDs live from Wowhead Classic.
+  python tools/fetch_wowhead_db.py --allow-classic-base --locale deDE
+      Opt-in: merges shared 1-60 baseline tables with strict SoD/TBC/Classic-Era
+      exclusion filtering (removes SoD runes, Chronoboon, TBC/Outland, etc.).
 
   python tools/fetch_wowhead_db.py --seed-only
-      Instant offline build (<1s) using only the built-in curated Classic seed.
+      Instant offline build (<1s) using only the curated Warcraft Forever seed.
+
+  python tools/fetch_wowhead_db.py --self-test
+      Verifies that Classic-Era / SoD / TBC / WotLK entries are strictly blocked.
 """
 
 from __future__ import annotations
@@ -49,7 +55,9 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-SCRIPT_VERSION = "2.0.0"
+SCRIPT_VERSION = "2.1.0"
+FOREVER_INTERFACE_TOC = "16001"
+FOREVER_VERSION_PREFIX = "1.60."
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
 DEFAULT_OUT_DIR = SCRIPT_DIR / "PluribusWowheadDB"
@@ -60,25 +68,230 @@ USER_AGENT = (
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
-WOWHEAD_TOOLTIP_URL = "https://nether.wowhead.com/classic/tooltip/{kind}/{entity_id}?dataEnv=4&locale=0"
+# Optional live tooltip endpoint (ONLY used when --wowhead-enrich + --allow-classic-base are set)
+WOWHEAD_TOOLTIP_URL = "https://nether.wowhead.com/classic/tooltip/{kind}/{entity_id}?dataEnv=4&locale={locale_id}"
 WOWHEAD_PAGE_URL = "https://www.wowhead.com/classic/{kind}={entity_id}"
+WOWHEAD_LOCALE_IDS = {"enUS": 0, "deDE": 3}
 
-# Open Classic Era Bulk Catalog Mirrors (zero Cloudflare blocks, complete Classic Era coverage)
+# Legacy 1-60 baseline mirrors (ONLY downloaded when user explicitly passes --allow-classic-base)
 PFQUEST_BASE = "https://raw.githubusercontent.com/shagu/pfQuest/master/db"
 BULK_URLS = {
     "zones_enUS": f"{PFQUEST_BASE}/enUS/zones.lua",
+    "zones_deDE": f"{PFQUEST_BASE}/deDE/zones.lua",
     "items_enUS": f"{PFQUEST_BASE}/enUS/items.lua",
+    "items_deDE": f"{PFQUEST_BASE}/deDE/items.lua",
     "quests_enUS": f"{PFQUEST_BASE}/enUS/quests.lua",
+    "quests_deDE": f"{PFQUEST_BASE}/deDE/quests.lua",
     "quests_data": f"{PFQUEST_BASE}/quests.lua",
     "units_enUS": f"{PFQUEST_BASE}/enUS/units.lua",
+    "units_deDE": f"{PFQUEST_BASE}/deDE/units.lua",
     "units_data": f"{PFQUEST_BASE}/units.lua",
     "objects_enUS": f"{PFQUEST_BASE}/enUS/objects.lua",
+    "objects_deDE": f"{PFQUEST_BASE}/deDE/objects.lua",
     "objects_data": f"{PFQUEST_BASE}/objects.lua",
     "classic_items_json": "https://raw.githubusercontent.com/nexus-devs/wow-classic-items/master/data/json/data.json",
     "classic_talents_json": "https://raw.githubusercontent.com/nexus-devs/wow-classic-items/master/data/json/talents.json",
     "wago_builds": "https://wago.tools/api/builds",
 }
-DEFAULT_CLASSIC_ERA_BUILD = "1.15.9.70576"
+
+# Strict non-Forever exclusion patterns (Season of Discovery, Hardcore/Era-only, TBC, WotLK, Retail, GM stubs)
+NON_FOREVER_NAME_KEYWORDS: Tuple[str, ...] = (
+    # Season of Discovery (SoD) & Classic-Era-only mechanics
+    "engrave ",
+    "rune of ",
+    "waylaid supplies",
+    "nightmare incursion",
+    "emerald warden",
+    "blood moon",
+    "stranglethorn blood",
+    "tarnished undermine real",
+    "scarlet enclave",
+    "demon fall canyon",
+    "chronoboon",
+    "supercharged chronoboon",
+    "boon of blackfathom",
+    "spark of inspiration",
+    "fervor of the temple explorer",
+    "might of stormwind",
+    "soul of iron",
+    "mak'gora",
+    "self-found",
+    "season of discovery",
+    "season of mastery",
+    "supply officer",
+    "wild offering",
+    "reals vendor",
+    "world buff displacer",
+    # TBC / Outland / WotLK / Retail leaks
+    "outland",
+    "hellfire peninsula",
+    "zangarmarsh",
+    "terokkar forest",
+    "nagrand",
+    "blade's edge",
+    "netherstorm",
+    "shadowmoon valley",
+    "shattrath",
+    "eversong woods",
+    "ghostlands",
+    "silvermoon city",
+    "azuremyst",
+    "bloodmyst",
+    "exodar",
+    "isle of quel'danas",
+    "karazhan",
+    "gruul's lair",
+    "magtheridon",
+    "serpentshrine",
+    "tempest keep",
+    "black temple",
+    "sunwell plateau",
+    "zul'aman",
+    "northrend",
+    "borean tundra",
+    "howling fjord",
+    "dragonblight",
+    "grizzly hills",
+    "zul'drak",
+    "sholazar basin",
+    "storm peaks",
+    "icecrown",
+    "ulduar",
+    "death knight",
+    "draenei",
+    "blood elf",
+    "jewelcrafting",
+    "inscription",
+    "fel iron",
+    "adamantite",
+    "khorium",
+    "cobalt ore",
+    "saronite",
+    "titanium vein",
+    "felweed",
+    "dreaming glory",
+    "terocone",
+    "mana thistle",
+    "netherbloom",
+    "ragveil",
+    "ancient lichen",
+    "nightmare vine",
+    "netherweave",
+    "frostweave",
+    # GM / Placeholder / Test stubs
+    "(only gm",
+    "[dnt]",
+    "[ph]",
+    "<unused>",
+    "deprecated",
+    "new test again",
+    "doodad_",
+    "(old)",
+    "(test)",
+    "(dnd)",
+)
+
+NON_FOREVER_ZONES: Tuple[str, ...] = (
+    "outland",
+    "hellfire",
+    "zangarmarsh",
+    "terokkar",
+    "nagrand",
+    "blade's edge",
+    "netherstorm",
+    "shadowmoon valley",
+    "shattrath",
+    "eversong",
+    "ghostlands",
+    "silvermoon",
+    "azuremyst",
+    "bloodmyst",
+    "exodar",
+    "quel'danas",
+    "karazhan",
+    "gruul",
+    "magtheridon",
+    "serpentshrine",
+    "tempest keep",
+    "black temple",
+    "sunwell",
+    "zul'aman",
+    "northrend",
+    "borean",
+    "howling fjord",
+    "dragonblight",
+    "grizzly hills",
+    "zul'drak",
+    "sholazar",
+    "storm peaks",
+    "icecrown",
+    "ulduar",
+    "scherbenwelt",
+    "höllenfeuer",
+    "zangarmarschen",
+    "wälder von terokkar",
+    "schergrat",
+    "nethersturm",
+    "schattenmondtal",
+    "immensangwald",
+    "geisterlande",
+    "silbermond",
+    "azurmythos",
+    "blutmythos",
+    "nordend",
+    "eiskrone",
+)
+
+
+def is_excluded_non_forever_entry(
+    kind: str,
+    entity_id: int,
+    name: str,
+    *,
+    zone: str = "",
+    zones: Optional[Sequence[str]] = None,
+    level: Optional[int] = None,
+    from_classic_fallback: bool = False,
+) -> bool:
+    """Return True if an entry belongs to Classic Era/SoD, TBC, WotLK, Retail, or GM/test stubs."""
+    low = (name or "").strip().lower()
+    if not low:
+        return True
+    if low.startswith("zzold") or low.startswith("ph ") or low.startswith("test "):
+        return True
+    for kw in NON_FOREVER_NAME_KEYWORDS:
+        if kw in low:
+            return True
+
+    # Zone checks (block Outland / Northrend / TBC / WotLK zones)
+    zone_checks: List[str] = []
+    if zone:
+        zone_checks.append(zone.lower())
+    if zones:
+        zone_checks.extend(str(z).lower() for z in zones if z)
+    for zlow in zone_checks:
+        for bad_z in NON_FOREVER_ZONES:
+            if bad_z in zlow:
+                return True
+
+    # Level checks (Warcraft Forever max character level is 60; raid bosses are 63)
+    if level is not None and level > 63:
+        return True
+
+    # Strict ID ceiling when reading legacy Classic-Era / SoD / TBC fallback sources
+    if from_classic_fallback:
+        if kind == "item" and entity_id > 24500:
+            return True
+        if kind == "quest" and entity_id >= 9700:
+            return True
+        if kind == "spell" and entity_id >= 35000:
+            return True
+        if kind == "npc" and entity_id >= 19000:
+            return True
+        if kind == "object" and entity_id >= 183000:
+            return True
+
+    return False
 
 QUALITY_NAME_TO_INT = {
     "poor": 0,
@@ -549,33 +762,235 @@ def download_bulk_cached(
         return None
 
 
-def resolve_classic_era_build(
+def resolve_forever_build(
     cache_dir: Path,
     reporter: ProgressReporter,
     timeout: float = 10.0,
     opener: Optional[urllib.request.OpenerDirector] = None,
     force_refresh: bool = False,
-) -> str:
+) -> Optional[str]:
+    """Query wago.tools ONLY for Warcraft Forever (1.60.*) builds — NEVER Classic Era (1.15.*)."""
     txt = download_bulk_cached(
         BULK_URLS["wago_builds"],
         cache_dir / "wago_builds.json",
-        "Classic Era build manifest (wago.tools)",
+        "Warcraft Forever 1.60.* build manifest (wago.tools)",
         reporter,
         timeout=timeout,
         opener=opener,
         force_refresh=force_refresh,
     )
-    if txt:
-        try:
-            data = json.loads(txt)
-            era_list = data.get("wow_classic_era")
-            if isinstance(era_list, list) and era_list:
-                first = era_list[0]
-                if isinstance(first, dict) and first.get("version"):
-                    return str(first["version"])
-        except Exception:
-            pass
-    return DEFAULT_CLASSIC_ERA_BUILD
+    if not txt:
+        return None
+    try:
+        data = json.loads(txt)
+        if not isinstance(data, dict):
+            return None
+        # 1) Prefer explicit Forever product keys if present
+        for product_key, builds in data.items():
+            if "forever" in str(product_key).lower() and isinstance(builds, list):
+                for entry in builds:
+                    ver = str(entry.get("version") or "") if isinstance(entry, dict) else ""
+                    if ver.startswith(FOREVER_VERSION_PREFIX):
+                        return ver
+        # 2) Otherwise accept ANY product entry whose version strictly matches 1.60.*
+        for _, builds in data.items():
+            if not isinstance(builds, list):
+                continue
+            for entry in builds:
+                ver = str(entry.get("version") or "") if isinstance(entry, dict) else ""
+                if ver.startswith(FOREVER_VERSION_PREFIX):
+                    return ver
+    except Exception:
+        return None
+    return None
+
+
+def _parse_csv_rows(csv_text: str) -> Iterable[Dict[str, str]]:
+    reader = csv.DictReader(io.StringIO(csv_text))
+    for row in reader:
+        if row:
+            yield row
+
+
+def _first_nonempty(row: Dict[str, str], keys: Sequence[str]) -> str:
+    for k in keys:
+        val = row.get(k)
+        if val is not None and str(val).strip() != "":
+            return str(val).strip()
+    return ""
+
+
+def parse_forever_db2_tables(
+    tables: Dict[str, Optional[str]],
+    reporter: ProgressReporter,
+) -> Tuple[
+    Dict[int, Dict[str, Any]],
+    Dict[int, Dict[str, Any]],
+    Dict[int, Dict[str, Any]],
+    Dict[int, Dict[str, Any]],
+    Dict[int, Dict[str, Any]],
+    int,
+]:
+    """Parse authentic Warcraft Forever 1.60.* DB2 CSV tables (ItemSparse, QuestV2, Creature, GameObjects, SpellName)."""
+    items: Dict[int, Dict[str, Any]] = {}
+    quests: Dict[int, Dict[str, Any]] = {}
+    npcs: Dict[int, Dict[str, Any]] = {}
+    objects: Dict[int, Dict[str, Any]] = {}
+    spells: Dict[int, Dict[str, Any]] = {}
+    skipped = 0
+
+    item_csv = tables.get("ItemSparse")
+    if item_csv:
+        for row in _parse_csv_rows(item_csv):
+            raw_id = _first_nonempty(row, ("ID", "Id", "id"))
+            if not raw_id.isdigit():
+                continue
+            iid = int(raw_id)
+            name = _first_nonempty(row, ("Display_lang", "Name_lang", "Name", "Display"))
+            if is_excluded_non_forever_entry("item", iid, name, from_classic_fallback=False):
+                skipped += 1
+                continue
+            rec: Dict[str, Any] = {"name": name}
+            q_raw = _first_nonempty(row, ("OverallQualityID", "Quality"))
+            if q_raw.isdigit():
+                rec["q"] = int(q_raw)
+            ilvl_raw = _first_nonempty(row, ("ItemLevel",))
+            if ilvl_raw.isdigit() and int(ilvl_raw) > 0:
+                rec["ilvl"] = int(ilvl_raw)
+            items[iid] = rec
+
+    quest_csv = tables.get("QuestV2")
+    if quest_csv:
+        for row in _parse_csv_rows(quest_csv):
+            raw_id = _first_nonempty(row, ("ID", "Id", "id"))
+            if not raw_id.isdigit():
+                continue
+            qid = int(raw_id)
+            name = _first_nonempty(row, ("LogTitle", "Name_lang", "Title"))
+            lvl_raw = _first_nonempty(row, ("QuestLevel", "Level"))
+            lvl = int(lvl_raw) if lvl_raw.isdigit() else None
+            if is_excluded_non_forever_entry("quest", qid, name, level=lvl, from_classic_fallback=False):
+                skipped += 1
+                continue
+            rec = {"name": name}
+            if lvl is not None and lvl > 0:
+                rec["lvl"] = lvl
+            quests[qid] = rec
+
+    npc_csv = tables.get("Creature")
+    if npc_csv:
+        for row in _parse_csv_rows(npc_csv):
+            raw_id = _first_nonempty(row, ("ID", "Id", "id"))
+            if not raw_id.isdigit():
+                continue
+            nid = int(raw_id)
+            name = _first_nonempty(row, ("Name_lang", "Name[0]", "Name"))
+            if is_excluded_non_forever_entry("npc", nid, name, from_classic_fallback=False):
+                skipped += 1
+                continue
+            npcs[nid] = {"name": name}
+
+    obj_csv = tables.get("GameObjects")
+    if obj_csv:
+        for row in _parse_csv_rows(obj_csv):
+            raw_id = _first_nonempty(row, ("ID", "Id", "id"))
+            if not raw_id.isdigit():
+                continue
+            oid = int(raw_id)
+            name = _first_nonempty(row, ("Name_lang", "Name"))
+            if is_excluded_non_forever_entry("object", oid, name, from_classic_fallback=False):
+                skipped += 1
+                continue
+            rec = {"name": name}
+            prof, skill = infer_object_profession(name)
+            if prof:
+                rec["prof"] = prof
+            if skill > 0:
+                rec["skill"] = skill
+            objects[oid] = rec
+
+    spell_csv = tables.get("SpellName")
+    if spell_csv:
+        for row in _parse_csv_rows(spell_csv):
+            raw_id = _first_nonempty(row, ("ID", "Id", "id"))
+            if not raw_id.isdigit():
+                continue
+            spid = int(raw_id)
+            spname = _first_nonempty(row, ("Name_lang", "Name"))
+            if is_excluded_non_forever_entry("spell", spid, spname, from_classic_fallback=False):
+                skipped += 1
+                continue
+            spells[spid] = {"name": spname}
+
+    reporter.log(
+        f"[Forever DB2] Parsed {len(items):,} items, {len(quests):,} quests, "
+        f"{len(npcs):,} NPCs, {len(objects):,} objects, {len(spells):,} spells "
+        f"({skipped:,} non-Forever/stub rows excluded)."
+    )
+    return items, quests, npcs, objects, spells, skipped
+
+
+def build_forever_database_from_local_db2(
+    db2_dir: Path,
+    reporter: ProgressReporter,
+) -> Tuple[
+    Dict[int, Dict[str, Any]],
+    Dict[int, Dict[str, Any]],
+    Dict[int, Dict[str, Any]],
+    Dict[int, Dict[str, Any]],
+    Dict[int, Dict[str, Any]],
+    bool,
+]:
+    tables: Dict[str, Optional[str]] = {}
+    found_any = False
+    for tbl in ("ItemSparse", "QuestV2", "Creature", "GameObjects", "SpellName"):
+        for cand in (db2_dir / f"{tbl}.csv", db2_dir / f"{tbl.lower()}.csv"):
+            if cand.exists() and cand.stat().st_size > 0:
+                reporter.log(f"  [local-db2] Reading {cand.name}...")
+                tables[tbl] = cand.read_text(encoding="utf-8", errors="replace")
+                found_any = True
+                break
+    if not found_any:
+        return {}, {}, {}, {}, {}, False
+    items, quests, npcs, objects, spells, _ = parse_forever_db2_tables(tables, reporter)
+    got_data = any([items, quests, npcs, objects, spells])
+    return items, quests, npcs, objects, spells, got_data
+
+
+def build_forever_database_from_wago(
+    forever_build: str,
+    cache_dir: Path,
+    reporter: ProgressReporter,
+    timeout: float = 20.0,
+    opener: Optional[urllib.request.OpenerDirector] = None,
+    force_refresh: bool = False,
+) -> Tuple[
+    Dict[int, Dict[str, Any]],
+    Dict[int, Dict[str, Any]],
+    Dict[int, Dict[str, Any]],
+    Dict[int, Dict[str, Any]],
+    Dict[int, Dict[str, Any]],
+    bool,
+]:
+    bulk_dir = cache_dir / f"forever_{forever_build}"
+    bulk_dir.mkdir(parents=True, exist_ok=True)
+    tables: Dict[str, Optional[str]] = {}
+    for tbl in ("ItemSparse", "QuestV2", "Creature", "GameObjects", "SpellName"):
+        url = f"https://wago.tools/db2/{tbl}/csv?build={forever_build}"
+        tables[tbl] = download_bulk_cached(
+            url,
+            bulk_dir / f"wago_{tbl}_{forever_build}.csv",
+            f"Warcraft Forever DB2 {tbl} ({forever_build})",
+            reporter,
+            timeout=max(timeout, 25.0),
+            opener=opener,
+            force_refresh=force_refresh,
+        )
+    if not any(tables.values()):
+        return {}, {}, {}, {}, {}, False
+    items, quests, npcs, objects, spells, _ = parse_forever_db2_tables(tables, reporter)
+    got_data = any([items, quests, npcs, objects, spells])
+    return items, quests, npcs, objects, spells, got_data
 
 
 # ---------------------------------------------------------------------------
@@ -738,13 +1153,13 @@ def infer_object_profession(name: str) -> Tuple[str, int]:
     return "", 0
 
 
-def build_full_classic_database(
+def build_filtered_vanilla_baseline(
     cache_dir: Path,
     reporter: ProgressReporter,
     timeout: float = 20.0,
     opener: Optional[urllib.request.OpenerDirector] = None,
     force_refresh: bool = False,
-    include_tbc: bool = False,
+    locale: str = "deDE",
 ) -> Tuple[
     Dict[int, Dict[str, Any]],
     Dict[int, Dict[str, Any]],
@@ -753,38 +1168,53 @@ def build_full_classic_database(
     Dict[int, Dict[str, Any]],
     bool,
 ]:
-    """Download & compile the complete WoW Classic Era database (~65,000+ entries)."""
-    bulk_dir = cache_dir / "bulk"
+    """Opt-in ONLY (`--allow-classic-base`): builds a strictly Forever-filtered 1-60 baseline.
+
+    Every single item, quest, NPC, object, zone, and talent/spell passes through
+    `is_excluded_non_forever_entry(..., from_classic_fallback=True)` so Season of
+    Discovery (SoD), Hardcore/Era-only, TBC/Outland, WotLK, and Retail entries
+    can NEVER enter PluribusWowheadDB. Also NEVER downloads Classic Era SpellName DB2.
+    """
+    bulk_dir = cache_dir / "bulk_filtered"
     bulk_dir.mkdir(parents=True, exist_ok=True)
+    loc = "deDE" if locale.lower() == "dede" else "enUS"
 
     items: Dict[int, Dict[str, Any]] = {}
     quests: Dict[int, Dict[str, Any]] = {}
     npcs: Dict[int, Dict[str, Any]] = {}
     objects: Dict[int, Dict[str, Any]] = {}
     spells: Dict[int, Dict[str, Any]] = {}
+    excluded_count = 0
 
-    reporter.log("[1/6 Zones] Downloading Classic Era zone index...")
+    reporter.log(f"[1/5 Zones] Downloading 1-60 zone index ({loc}) with Forever filter...")
     zones_txt = download_bulk_cached(
-        BULK_URLS["zones_enUS"], bulk_dir / "pf_zones_enUS.lua", "Zones (enUS)",
+        BULK_URLS[f"zones_{loc}"], bulk_dir / f"pf_zones_{loc}.lua", f"Zones ({loc})",
         reporter, timeout=timeout, opener=opener, force_refresh=force_refresh,
     )
-    zones = parse_pf_flat_string_table(zones_txt) if zones_txt else {}
-    reporter.log(f"[1/6 Zones] Parsed {len(zones):,} Classic zones.")
+    raw_zones = parse_pf_flat_string_table(zones_txt) if zones_txt else {}
+    zones = {
+        zid: zname
+        for zid, zname in raw_zones.items()
+        if not is_excluded_non_forever_entry("zone", zid, zname, zone=zname, from_classic_fallback=True)
+    }
+    reporter.log(f"[1/5 Zones] Kept {len(zones):,} Forever-compatible zones.")
 
     # --- 2. Items ---
-    reporter.log("[2/6 Items] Downloading complete Classic Era item database...")
+    reporter.log(f"[2/5 Items] Downloading 1-60 item baseline ({loc}) with strict SoD/TBC filter...")
     pf_items_txt = download_bulk_cached(
-        BULK_URLS["items_enUS"], bulk_dir / "pf_items_enUS.lua", "pfQuest Classic Items",
+        BULK_URLS[f"items_{loc}"], bulk_dir / f"pf_items_{loc}.lua", f"Baseline Items ({loc})",
         reporter, timeout=timeout, opener=opener, force_refresh=force_refresh,
     )
     classic_items_txt = download_bulk_cached(
-        BULK_URLS["classic_items_json"], bulk_dir / "classic_items.json", "WoW Classic Items Metadata",
+        BULK_URLS["classic_items_json"], bulk_dir / "classic_items.json", "1-60 Item Metadata",
         reporter, timeout=max(timeout, 30.0), opener=opener, force_refresh=force_refresh,
     )
     pf_item_names = parse_pf_flat_string_table(pf_items_txt) if pf_items_txt else {}
     for iid, iname in pf_item_names.items():
-        if iname:
-            items[iid] = {"name": iname}
+        if is_excluded_non_forever_entry("item", iid, iname, from_classic_fallback=True):
+            excluded_count += 1
+            continue
+        items[iid] = {"name": iname}
 
     if classic_items_txt:
         try:
@@ -796,11 +1226,13 @@ def build_full_classic_database(
                     iid = entry.get("itemId")
                     if not isinstance(iid, int):
                         continue
-                    # Keep Classic Era items (either present in pfQuest 1.12 or ID <= 24500) unless --include-tbc
-                    if not include_tbc and (iid not in pf_item_names and iid > 24500):
+                    if iid not in pf_item_names and iid > 24500:
+                        excluded_count += 1
                         continue
-                    name = str(entry.get("name") or pf_item_names.get(iid) or "").strip()
-                    if not name:
+                    name = str(pf_item_names.get(iid) or entry.get("name") or "").strip()
+                    src_txt = format_classic_item_source(entry.get("source"))
+                    if is_excluded_non_forever_entry("item", iid, name, zone=src_txt, from_classic_fallback=True):
+                        excluded_count += 1
                         continue
                     rec: Dict[str, Any] = {"name": name}
                     q_raw = entry.get("quality")
@@ -820,122 +1252,106 @@ def build_full_classic_database(
                     icon = str(entry.get("icon") or "").strip()
                     if icon:
                         rec["icon"] = icon
-                    src = format_classic_item_source(entry.get("source"))
-                    if src:
-                        rec["src"] = src
+                    if src_txt:
+                        rec["src"] = src_txt
                     items[iid] = rec
         except Exception as exc:
-            reporter.warn(f"  [warn] Could not parse classic_items.json ({exc})")
-
-    # Overlay hand-curated Classic seed items while preserving icon if discovered
-    for sid, sdata in SEED_ITEMS.items():
-        merged_item = dict(items.get(sid, {}))
-        merged_item.update(sdata)
-        items[sid] = merged_item
-    reporter.log(f"[2/6 Items] Compiled {len(items):,} Classic Era items.")
+            reporter.warn(f"  [warn] Could not parse item metadata JSON ({exc})")
+    reporter.log(f"[2/5 Items] Compiled {len(items):,} Forever-safe items.")
 
     # --- 3. NPCs ---
-    reporter.log("[3/6 NPCs] Downloading complete Classic Era NPC & boss database...")
+    reporter.log(f"[3/5 NPCs] Downloading 1-60 NPC baseline ({loc})...")
     units_en_txt = download_bulk_cached(
-        BULK_URLS["units_enUS"], bulk_dir / "pf_units_enUS.lua", "pfQuest Classic NPC Names",
+        BULK_URLS[f"units_{loc}"], bulk_dir / f"pf_units_{loc}.lua", f"Baseline NPC Names ({loc})",
         reporter, timeout=timeout, opener=opener, force_refresh=force_refresh,
     )
     units_data_txt = download_bulk_cached(
-        BULK_URLS["units_data"], bulk_dir / "pf_units_data.lua", "pfQuest Classic NPC Spawns",
+        BULK_URLS["units_data"], bulk_dir / "pf_units_data.lua", "Baseline NPC Spawns",
         reporter, timeout=timeout, opener=opener, force_refresh=force_refresh,
     )
     unit_names = parse_pf_flat_string_table(units_en_txt) if units_en_txt else {}
     unit_meta = parse_pf_coords_blocks(units_data_txt, zones, collect_all_zones=False) if units_data_txt else {}
 
     for uid, uname in unit_names.items():
-        if not uname:
+        meta = unit_meta.get(uid) or {}
+        if is_excluded_non_forever_entry(
+            "npc", uid, uname,
+            zone=str(meta.get("zone") or ""),
+            level=meta.get("lvl") if isinstance(meta.get("lvl"), int) else None,
+            from_classic_fallback=True,
+        ):
+            excluded_count += 1
             continue
-        low = uname.lower()
-        if "(only gm" in low or "[dnt]" in low or "[ph]" in low:
-            continue
-        rec: Dict[str, Any] = {"name": uname}
-        meta = unit_meta.get(uid)
-        if meta:
-            if "lvl" in meta:
-                rec["lvl"] = meta["lvl"]
-            if meta.get("zone"):
-                rec["zone"] = meta["zone"]
-            if meta.get("boss"):
-                rec["boss"] = True
+        rec = {"name": uname}
+        if "lvl" in meta:
+            rec["lvl"] = meta["lvl"]
+        if meta.get("zone"):
+            rec["zone"] = meta["zone"]
+        if meta.get("boss"):
+            rec["boss"] = True
         npcs[uid] = rec
-
-    for nid, ndata in SEED_NPCS.items():
-        merged_npc = dict(npcs.get(nid, {}))
-        merged_npc.update(ndata)
-        npcs[nid] = merged_npc
-    reporter.log(f"[3/6 NPCs] Compiled {len(npcs):,} Classic Era NPCs & bosses.")
+    reporter.log(f"[3/5 NPCs] Compiled {len(npcs):,} Forever-safe NPCs & bosses.")
 
     # --- 4. Quests ---
-    reporter.log("[4/6 Quests] Downloading complete Classic Era quest database...")
+    reporter.log(f"[4/5 Quests] Downloading 1-60 quest baseline ({loc})...")
     quests_en_txt = download_bulk_cached(
-        BULK_URLS["quests_enUS"], bulk_dir / "pf_quests_enUS.lua", "pfQuest Classic Quest Titles",
+        BULK_URLS[f"quests_{loc}"], bulk_dir / f"pf_quests_{loc}.lua", f"Baseline Quest Titles ({loc})",
         reporter, timeout=timeout, opener=opener, force_refresh=force_refresh,
     )
     quests_data_txt = download_bulk_cached(
-        BULK_URLS["quests_data"], bulk_dir / "pf_quests_data.lua", "pfQuest Classic Quest Metadata",
+        BULK_URLS["quests_data"], bulk_dir / "pf_quests_data.lua", "Baseline Quest Metadata",
         reporter, timeout=timeout, opener=opener, force_refresh=force_refresh,
     )
     quest_titles = parse_pf_quests_enUS(quests_en_txt) if quests_en_txt else {}
     quest_meta = parse_pf_quests_data(quests_data_txt) if quests_data_txt else {}
 
     for qid, qtitle in quest_titles.items():
-        if not qtitle:
-            continue
-        low = qtitle.lower()
-        if "<unused>" in low or "deprecated" in low or "new test again" in low:
+        qm = quest_meta.get(qid) or {}
+        giver_id = qm.get("start_npc")
+        gm = unit_meta.get(giver_id) if isinstance(giver_id, int) else None
+        qzone = str((gm or {}).get("zone") or "")
+        qlvl = qm.get("lvl") if isinstance(qm.get("lvl"), int) else None
+        if is_excluded_non_forever_entry("quest", qid, qtitle, zone=qzone, level=qlvl, from_classic_fallback=True):
+            excluded_count += 1
             continue
         rec = {"name": qtitle}
-        qm = quest_meta.get(qid)
-        if qm:
-            if "lvl" in qm:
-                rec["lvl"] = qm["lvl"]
-            if "min" in qm:
-                rec["min"] = qm["min"]
-            if "side" in qm:
-                rec["side"] = qm["side"]
-            giver_id = qm.get("start_npc")
-            if isinstance(giver_id, int):
-                gname = unit_names.get(giver_id)
-                if gname:
-                    rec["giver"] = gname
-                gm = unit_meta.get(giver_id)
-                if gm:
-                    if gm.get("zone"):
-                        rec["zone"] = gm["zone"]
-                    if "x" in gm and "y" in gm:
-                        rec["x"] = gm["x"]
-                        rec["y"] = gm["y"]
+        if qlvl is not None:
+            rec["lvl"] = qlvl
+        if "min" in qm:
+            rec["min"] = qm["min"]
+        if "side" in qm:
+            rec["side"] = qm["side"]
+        if isinstance(giver_id, int):
+            gname = unit_names.get(giver_id)
+            if gname:
+                rec["giver"] = gname
+            if gm:
+                if gm.get("zone"):
+                    rec["zone"] = gm["zone"]
+                if "x" in gm and "y" in gm:
+                    rec["x"] = gm["x"]
+                    rec["y"] = gm["y"]
         quests[qid] = rec
-
-    for qid, qdata in SEED_QUESTS.items():
-        merged_q = dict(quests.get(qid, {}))
-        merged_q.update(qdata)
-        quests[qid] = merged_q
-    reporter.log(f"[4/6 Quests] Compiled {len(quests):,} Classic Era quests.")
+    reporter.log(f"[4/5 Quests] Compiled {len(quests):,} Forever-safe quests.")
 
     # --- 5. Objects & Gathering Nodes ---
-    reporter.log("[5/6 Objects] Downloading complete Classic Era objects & gathering nodes...")
+    reporter.log(f"[5/5 Objects] Downloading 1-60 gathering nodes & objects ({loc})...")
     objs_en_txt = download_bulk_cached(
-        BULK_URLS["objects_enUS"], bulk_dir / "pf_objects_enUS.lua", "pfQuest Classic Object Names",
+        BULK_URLS[f"objects_{loc}"], bulk_dir / f"pf_objects_{loc}.lua", f"Baseline Object Names ({loc})",
         reporter, timeout=timeout, opener=opener, force_refresh=force_refresh,
     )
     objs_data_txt = download_bulk_cached(
-        BULK_URLS["objects_data"], bulk_dir / "pf_objects_data.lua", "pfQuest Classic Object Spawns",
+        BULK_URLS["objects_data"], bulk_dir / "pf_objects_data.lua", "Baseline Object Spawns",
         reporter, timeout=timeout, opener=opener, force_refresh=force_refresh,
     )
     obj_names = parse_pf_flat_string_table(objs_en_txt) if objs_en_txt else {}
     obj_meta = parse_pf_coords_blocks(objs_data_txt, zones, collect_all_zones=True) if objs_data_txt else {}
 
     for oid, oname in obj_names.items():
-        if not oname:
-            continue
-        low = oname.lower()
-        if "doodad_" in low or "[dnt]" in low or "[ph]" in low:
+        om = obj_meta.get(oid) or {}
+        ozones = om.get("zones") or []
+        if is_excluded_non_forever_entry("object", oid, oname, zones=ozones, from_classic_fallback=True):
+            excluded_count += 1
             continue
         rec = {"name": oname}
         prof, skill = infer_object_profession(oname)
@@ -943,84 +1359,18 @@ def build_full_classic_database(
             rec["prof"] = prof
         if skill > 0:
             rec["skill"] = skill
-        om = obj_meta.get(oid)
-        if om and om.get("zones"):
-            rec["zones"] = om["zones"]
+        if ozones:
+            rec["zones"] = ozones
         objects[oid] = rec
-
-    for oid, odata in SEED_OBJECTS.items():
-        merged_o = dict(objects.get(oid, {}))
-        merged_o.update(odata)
-        objects[oid] = merged_o
-    reporter.log(f"[5/6 Objects] Compiled {len(objects):,} Classic Era objects & gathering nodes.")
-
-    # --- 6. Spells ---
-    reporter.log("[6/6 Spells] Downloading complete Classic Era spell database...")
-    era_build = resolve_classic_era_build(
-        bulk_dir, reporter, timeout=timeout, opener=opener, force_refresh=force_refresh,
-    )
-    spell_csv_url = f"https://wago.tools/db2/SpellName/csv?build={era_build}"
-    spell_csv_txt = download_bulk_cached(
-        spell_csv_url, bulk_dir / f"wago_SpellName_{era_build}.csv",
-        f"Blizzard Classic Era SpellName ({era_build})",
-        reporter, timeout=timeout, opener=opener, force_refresh=force_refresh,
-    )
-    talents_txt = download_bulk_cached(
-        BULK_URLS["classic_talents_json"], bulk_dir / "classic_talents.json", "Classic Talents & Spell Metadata",
-        reporter, timeout=timeout, opener=opener, force_refresh=force_refresh,
+    reporter.log(
+        f"[5/5 Objects] Compiled {len(objects):,} Forever-safe objects "
+        f"(total Classic-Era/SoD/TBC/stub entries filtered out: {excluded_count:,})."
     )
 
-    if spell_csv_txt:
-        reader = csv.reader(io.StringIO(spell_csv_txt))
-        next(reader, None)  # skip header
-        for row in reader:
-            if len(row) < 2 or not row[0].isdigit():
-                continue
-            spid = int(row[0])
-            spname = row[1].strip()
-            if not spname:
-                continue
-            low = spname.lower()
-            if "(old)" in low or "(test)" in low or "(dnd)" in low or low.startswith("zzold") or low.startswith("ph "):
-                continue
-            spells[spid] = {"name": spname}
-
-    if talents_txt:
-        try:
-            talents = json.loads(talents_txt)
-            if isinstance(talents, list):
-                for t in talents:
-                    if not isinstance(t, dict) or not isinstance(t.get("id"), int):
-                        continue
-                    spid = t["id"]
-                    name = str(t.get("name") or "").strip()
-                    if not name:
-                        continue
-                    rec = dict(spells.get(spid, {"name": name}))
-                    rec["name"] = name
-                    if t.get("icon"):
-                        rec["icon"] = str(t["icon"])
-                    tt = t.get("tooltip")
-                    if isinstance(tt, list):
-                        desc_parts = [
-                            str(x.get("label") or "").strip()
-                            for x in tt[1:]
-                            if isinstance(x, dict) and x.get("label")
-                        ]
-                        if desc_parts:
-                            rec["desc"] = " · ".join(desc_parts)[:160]
-                    rec.setdefault("school", "Talent")
-                    spells[spid] = rec
-        except Exception as exc:
-            reporter.warn(f"  [warn] Could not parse classic_talents.json ({exc})")
-
-    for spid, spdata in SEED_SPELLS.items():
-        merged_sp = dict(spells.get(spid, {}))
-        merged_sp.update(spdata)
-        spells[spid] = merged_sp
-    reporter.log(f"[6/6 Spells] Compiled {len(spells):,} Classic Era spells.")
-
-    got_bulk = (len(items) > len(SEED_ITEMS)) or (len(quests) > len(SEED_QUESTS)) or (len(spells) > len(SEED_SPELLS))
+    # Note: We intentionally DO NOT pull `wow_classic_era` SpellName DB2 here because it contains
+    # Season of Discovery (SoD) runes/abilities and Classic-Era-only spells. Use `--forever-db2-dir`
+    # or a Wago `1.60.*` build for full Warcraft Forever spells.
+    got_bulk = (len(items) > 0) or (len(quests) > 0) or (len(npcs) > 0)
     return items, quests, npcs, objects, spells, got_bulk
 
 
@@ -1032,10 +1382,12 @@ def preflight_check(
     cache_dir: Path,
     timeout: float = 6.0,
     opener: Optional[urllib.request.OpenerDirector] = None,
+    locale: str = "deDE",
 ) -> Tuple[bool, str, float]:
-    """Quick single-request connectivity check against Wowhead Classic tooltips."""
+    """Quick single-request connectivity check against Wowhead tooltips (opt-in only)."""
     t0 = time.monotonic()
-    url = WOWHEAD_TOOLTIP_URL.format(kind="item", entity_id=19019)
+    locale_id = WOWHEAD_LOCALE_IDS.get(locale, 0)
+    url = WOWHEAD_TOOLTIP_URL.format(kind="item", entity_id=19019, locale_id=locale_id)
     req = _make_request(url, referer="https://www.wowhead.com/classic/")
     open_fn = opener.open if opener is not None else urllib.request.urlopen
     try:
@@ -1045,7 +1397,7 @@ def preflight_check(
             elapsed = time.monotonic() - t0
             if isinstance(data, dict) and data.get("name"):
                 cache_dir.mkdir(parents=True, exist_ok=True)
-                (cache_dir / "item_19019.json").write_text(
+                (cache_dir / f"item_19019_{locale_id}.json").write_text(
                     json.dumps(data, ensure_ascii=False), encoding="utf-8"
                 )
                 return True, f"HTTP 200 ({data['name']})", elapsed
@@ -1065,9 +1417,11 @@ def fetch_json_cached_with_status(
     retries: int = 1,
     warn_fn: Optional[Callable[[str], None]] = None,
     opener: Optional[urllib.request.OpenerDirector] = None,
+    locale: str = "deDE",
 ) -> Tuple[Optional[Dict[str, Any]], str]:
+    locale_id = WOWHEAD_LOCALE_IDS.get(locale, 0)
     cache_dir.mkdir(parents=True, exist_ok=True)
-    cache_file = cache_dir / f"{kind}_{entity_id}.json"
+    cache_file = cache_dir / f"{kind}_{entity_id}_{locale_id}.json"
     if cache_file.exists():
         try:
             cached = json.loads(cache_file.read_text(encoding="utf-8"))
@@ -1076,7 +1430,7 @@ def fetch_json_cached_with_status(
         except Exception:
             pass
 
-    url = WOWHEAD_TOOLTIP_URL.format(kind=kind, entity_id=entity_id)
+    url = WOWHEAD_TOOLTIP_URL.format(kind=kind, entity_id=entity_id, locale_id=locale_id)
     req = _make_request(url, referer="https://www.wowhead.com/classic/")
     open_fn = opener.open if opener is not None else urllib.request.urlopen
 
@@ -1159,7 +1513,7 @@ def parse_item_tooltip(data: Dict[str, Any], fallback: Optional[Dict[str, Any]] 
     if data.get("icon"):
         out["icon"] = str(data["icon"])
     out.setdefault("q", 1)
-    out.setdefault("src", "Wowhead Classic")
+    out.setdefault("src", "Warcraft Forever DB")
     return out
 
 
@@ -1299,10 +1653,10 @@ def write_addon_files(
     generated_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     toc_content = "\n".join([
-        "## Interface: 11508, 11507, 11506, 11505, 20505",
+        f"## Interface: {FOREVER_INTERFACE_TOC}",
         "## Title: |cff00ccffPluribus|r |cffffd100WowheadDB|r",
-        "## Notes: Complete Standalone Classic Era Database for the Pluribus Suite (Items, Quests, NPCs, Gathering Nodes, Spells). Generated by tools/fetch_wowhead_db.py.",
-        "## Author: Pluribus Community (Data: Wowhead Classic, pfQuest, Classic DB2)",
+        "## Notes: Standalone Warcraft Forever (1.60.1) Database for the Pluribus Suite (Items, Quests, NPCs, Gathering Nodes, Spells). Strictly filtered against Classic Era/SoD/TBC leaks.",
+        "## Author: Pluribus Community (Warcraft Forever 1.60.1)",
         f"## Version: {SCRIPT_VERSION}",
         "## LoadOnDemand: 0",
         "",
@@ -1318,12 +1672,12 @@ def write_addon_files(
 
     init_content = "\n".join([
         "-- ============================================================================",
-        "-- PluribusWowheadDB :: Standalone Database Addon for Pluribus Suite",
-        "-- Generated by tools/fetch_wowhead_db.py",
-        "-- Credits: Wowhead Classic, pfQuest, wow-classic-items, wago.tools Classic DB2",
+        "-- PluribusWowheadDB :: Standalone Warcraft Forever (1.60.1) Database Addon",
+        "-- Generated by tools/fetch_wowhead_db.py (strict Forever-only filter)",
         "-- ============================================================================",
         "local DB = {",
         f'    version = "{SCRIPT_VERSION}",',
+        f'    targetClient = "1.60.1",',
         f'    generatedAt = "{generated_iso}",',
         f'    sourceMode = "{lua_escape(source_mode)}",',
         "    Items = {},",
@@ -1384,11 +1738,11 @@ def write_addon_files(
     (out_dir / "Init.lua").write_text(init_content, encoding="utf-8")
 
     files_spec = [
-        ("Items.lua", "Items", items, f"Classic Items ({len(items)})"),
-        ("Quests.lua", "Quests", quests, f"Classic Quests ({len(quests)})"),
-        ("NPCs.lua", "NPCs", npcs, f"Classic NPCs & Bosses ({len(npcs)})"),
-        ("Objects.lua", "Objects", objects, f"Gathering Nodes & Objects ({len(objects)})"),
-        ("Spells.lua", "Spells", spells, f"Classic Spells, Buffs & Mechanics ({len(spells)})"),
+        ("Items.lua", "Items", items, f"Warcraft Forever Items ({len(items)})"),
+        ("Quests.lua", "Quests", quests, f"Warcraft Forever Quests ({len(quests)})"),
+        ("NPCs.lua", "NPCs", npcs, f"Warcraft Forever NPCs & Bosses ({len(npcs)})"),
+        ("Objects.lua", "Objects", objects, f"Warcraft Forever Gathering Nodes & Objects ({len(objects)})"),
+        ("Spells.lua", "Spells", spells, f"Warcraft Forever Spells, Buffs & Mechanics ({len(spells)})"),
     ]
     for fname, tname, data_map, note in files_spec:
         nbytes = write_lua_table_file(data_dir / fname, tname, data_map, note)
@@ -1445,14 +1799,16 @@ def enrich_category(
     retries: int = 1,
     max_consecutive_errors: int = 5,
     opener: Optional[urllib.request.OpenerDirector] = None,
+    locale: str = "deDE",
 ) -> Dict[int, Dict[str, Any]]:
     reporter = progress or ProgressReporter()
     merged: Dict[int, Dict[str, Any]] = {k: dict(v) for k, v in base_map.items()}
     target_ids = list(dict.fromkeys(ids))[:max_items] if ids else build_target_ids(seed_map, [], max_items)
     total = len(target_ids)
     step_label = f"[WH {step_index}/{total_steps} {kind}]"
+    locale_id = WOWHEAD_LOCALE_IDS.get(locale, 0)
 
-    cached_flags = [(cache_dir / f"{kind}_{eid}.json").exists() for eid in target_ids]
+    cached_flags = [(cache_dir / f"{kind}_{eid}_{locale_id}.json").exists() for eid in target_ids]
     remaining_uncached = sum(1 for is_cached in cached_flags if not is_cached)
     pre_cached = total - remaining_uncached
 
@@ -1500,6 +1856,7 @@ def enrich_category(
             retries=retries,
             warn_fn=reporter.warn,
             opener=opener,
+            locale=locale,
         )
         req_elapsed = time.monotonic() - req_start
 
@@ -1528,8 +1885,20 @@ def enrich_category(
 
         resolved_name = seed_name
         if data:
-            merged[eid] = parser(data, merged.get(eid))
-            resolved_name = str(merged[eid].get("name") or seed_name)
+            parsed = parser(data, merged.get(eid))
+            if not is_excluded_non_forever_entry(
+                kind,
+                eid,
+                str(parsed.get("name") or ""),
+                zone=str(parsed.get("zone") or ""),
+                level=parsed.get("lvl") if isinstance(parsed.get("lvl"), int) else None,
+                from_classic_fallback=True,
+            ):
+                merged[eid] = parsed
+                resolved_name = str(merged[eid].get("name") or seed_name)
+            else:
+                status = "filtered"
+                resolved_name = f"excluded non-Forever ({parsed.get('name', eid)})"
 
         avg_live_sec = (live_elapsed / live_attempts) if live_attempts > 0 else (max(delay, 0.1) + 0.20)
         eta_after = remaining_uncached * avg_live_sec
@@ -1563,39 +1932,111 @@ def enrich_category(
     return merged
 
 
+def merge_seed_overlay(
+    items: Dict[int, Dict[str, Any]],
+    quests: Dict[int, Dict[str, Any]],
+    npcs: Dict[int, Dict[str, Any]],
+    objects: Dict[int, Dict[str, Any]],
+    spells: Dict[int, Dict[str, Any]],
+) -> None:
+    for target, seed in (
+        (items, SEED_ITEMS),
+        (quests, SEED_QUESTS),
+        (npcs, SEED_NPCS),
+        (objects, SEED_OBJECTS),
+        (spells, SEED_SPELLS),
+    ):
+        for eid, sdata in seed.items():
+            merged = dict(target.get(eid, {}))
+            merged.update(sdata)
+            target[eid] = merged
+
+
+def run_self_test() -> int:
+    """Verify strict Warcraft Forever filtering rejects SoD, Classic-Era-only, TBC, WotLK & GM stubs."""
+    must_reject = [
+        ("spell", 402137, "Engrave Chest - Living Flame", "", None, True),
+        ("spell", 430023, "Boon of Blackfathom", "", None, False),
+        ("item", 184937, "Chronoboon Displacer", "", None, True),
+        ("item", 211449, "Waylaid Supplies: Bronze Bars", "", None, True),
+        ("item", 28288, "Abacus of Violent Odds", "Tempest Keep", None, True),
+        ("quest", 81721, "Nightmare Incursion: Duskwood", "Duskwood", 50, True),
+        ("quest", 10050, "Unrelenting Assault", "Hellfire Peninsula", 60, True),
+        ("npc", 215000, "Emerald Warden Quartermaster", "Ashenvale", 60, True),
+        ("npc", 19001, "Fel Reaver", "Hellfire Peninsula", 70, True),
+        ("object", 181555, "Fel Iron Deposit", "Hellfire Peninsula", None, True),
+        ("spell", 349863, "Supercharged Chronoboon Displacer", "", None, True),
+    ]
+    must_allow = [
+        ("item", 19019, "Thunderfury, Blessed Blade of the Windseeker", "Molten Core", None, True),
+        ("item", 11815, "Hand of Justice", "Blackrock Depths", None, True),
+        ("quest", 7848, "Attunement to the Core", "Blackrock Mountain", 60, True),
+        ("npc", 11502, "Ragnaros", "Molten Core", 63, True),
+        ("object", 176589, "Black Lotus", "Eastern Plaguelands", None, True),
+        ("spell", 21564, "Prayer of Fortitude", "", None, True),
+    ]
+    failures: List[str] = []
+    for kind, eid, name, zone, lvl, fb in must_reject:
+        if not is_excluded_non_forever_entry(kind, eid, name, zone=zone, level=lvl, from_classic_fallback=fb):
+            failures.append(f"FAILED TO REJECT {kind}:{eid} ({name})")
+    for kind, eid, name, zone, lvl, fb in must_allow:
+        if is_excluded_non_forever_entry(kind, eid, name, zone=zone, level=lvl, from_classic_fallback=fb):
+            failures.append(f"FALSELY REJECTED {kind}:{eid} ({name})")
+
+    if failures:
+        for line in failures:
+            sys.stderr.write("[SELF-TEST FAIL] " + line + "\n")
+        return 1
+    print(
+        f"[PluribusWowheadDB] Self-test PASSED: {len(must_reject)} Classic-Era/SoD/TBC leaks blocked, "
+        f"{len(must_allow)} Warcraft Forever entries accepted (TOC {FOREVER_INTERFACE_TOC}).",
+        flush=True,
+    )
+    return 0
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     configure_console()
 
     parser = argparse.ArgumentParser(
-        description="Download the complete WoW Classic Era database and build the PluribusWowheadDB addon."
+        description=(
+            "Build the PluribusWowheadDB addon for Warcraft Forever (1.60.1 / TOC 16001) "
+            "with strict protection against accidental Classic Era / SoD / TBC data leaks."
+        )
     )
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT_DIR, help="Output addon directory (default: tools/PluribusWowheadDB)")
-    parser.add_argument("--cache", type=Path, default=DEFAULT_CACHE_DIR, help="Cache directory for downloaded datasets & Wowhead JSON")
-    parser.add_argument("--seed-only", action="store_true", help="Offline mode: build immediately from the built-in curated Classic seed only")
-    parser.add_argument("--refresh", action="store_true", help="Force re-download of cached bulk Classic Era datasets")
-    parser.add_argument("--include-tbc", action="store_true", help="Also include TBC/expansion items beyond Classic Era IDs")
-    parser.add_argument("--wowhead-enrich", action="store_true", help="Also live-enrich curated/custom IDs via Wowhead Classic tooltips")
-    parser.add_argument("--all", action="store_true", help="Download full Classic Era database (default behavior)")
-    parser.add_argument("--items", type=str, default="", help="Extra item IDs or ranges to fetch live from Wowhead (e.g. 19019,17182,19340-19380)")
-    parser.add_argument("--quests", type=str, default="", help="Extra quest IDs or ranges to fetch live from Wowhead")
-    parser.add_argument("--npcs", type=str, default="", help="Extra NPC IDs or ranges to fetch live from Wowhead")
-    parser.add_argument("--objects", type=str, default="", help="Extra gathering object IDs or ranges to fetch live from Wowhead")
-    parser.add_argument("--spells", type=str, default="", help="Extra spell IDs or ranges to fetch live from Wowhead")
-    parser.add_argument("--delay", type=float, default=0.35, help="Polite delay in seconds between live Wowhead tooltip requests (default: 0.35)")
+    parser.add_argument("--cache", type=Path, default=DEFAULT_CACHE_DIR, help="Cache directory for downloaded datasets")
+    parser.add_argument("--forever-db2-dir", type=Path, default=None, help="Directory with exported Warcraft Forever 1.60.1 DB2 CSVs (ItemSparse.csv, SpellName.csv, QuestV2.csv, Creature.csv, GameObjects.csv)")
+    parser.add_argument("--forever-build", type=str, default="", help="Explicit Warcraft Forever 1.60.* build version for wago.tools (e.g. 1.60.1.71139)")
+    parser.add_argument("--locale", type=str, default="deDE", choices=["deDE", "enUS"], help="Preferred language for baseline datasets (default: deDE)")
+    parser.add_argument("--seed-only", action="store_true", help="Offline mode: build immediately from the curated Warcraft Forever seed only")
+    parser.add_argument("--allow-classic-base", action="store_true", help="Opt-in: allow downloading shared 1-60 baseline tables if no 1.60.* DB2 is available (still strictly filters out SoD, Chronoboon, Hardcore & TBC/WotLK)")
+    parser.add_argument("--refresh", action="store_true", help="Force re-download of cached datasets")
+    parser.add_argument("--wowhead-enrich", action="store_true", help="Opt-in live Wowhead tooltip enrichment (requires --allow-classic-base; filters out SoD/TBC IDs)")
+    parser.add_argument("--items", type=str, default="", help="Extra item IDs or ranges to fetch live (requires --allow-classic-base)")
+    parser.add_argument("--quests", type=str, default="", help="Extra quest IDs or ranges to fetch live (requires --allow-classic-base)")
+    parser.add_argument("--npcs", type=str, default="", help="Extra NPC IDs or ranges to fetch live (requires --allow-classic-base)")
+    parser.add_argument("--objects", type=str, default="", help="Extra gathering object IDs or ranges to fetch live (requires --allow-classic-base)")
+    parser.add_argument("--spells", type=str, default="", help="Extra spell IDs or ranges to fetch live (requires --allow-classic-base)")
+    parser.add_argument("--delay", type=float, default=0.35, help="Polite delay in seconds between live tooltip requests (default: 0.35)")
     parser.add_argument("--timeout", type=float, default=15.0, help="HTTP timeout in seconds (default: 15.0)")
-    parser.add_argument("--retries", type=int, default=1, help="Retries per failed Wowhead tooltip request (default: 1)")
-    parser.add_argument("--max-errors", type=int, default=5, help="Abort live Wowhead enrichment after N consecutive errors (default: 5)")
+    parser.add_argument("--retries", type=int, default=1, help="Retries per failed tooltip request (default: 1)")
+    parser.add_argument("--max-errors", type=int, default=5, help="Abort live enrichment after N consecutive errors (default: 5)")
     parser.add_argument("--max-per-category", type=int, default=200, help="Max IDs per category for --wowhead-enrich")
-    parser.add_argument("--ipv4", action="store_true", help="Force IPv4 DNS resolution (fixes broken IPv6 stalls on some ISPs)")
+    parser.add_argument("--ipv4", action="store_true", help="Force IPv4 DNS resolution")
     parser.add_argument("--no-proxy", action="store_true", help="Bypass system/Windows auto-proxy settings")
-    parser.add_argument("--skip-preflight", action="store_true", help="Skip Wowhead preflight check during live tooltip enrichment")
+    parser.add_argument("--skip-preflight", action="store_true", help="Skip preflight check during live tooltip enrichment")
+    parser.add_argument("--self-test", action="store_true", help="Run built-in Classic-Era/SoD/TBC exclusion self-test and exit")
     parser.add_argument("--verbose", action="store_true", help="Print a separate progress line for every entity")
     parser.add_argument("--quiet", action="store_true", help="Suppress progress updates and print only the final summary")
     args = parser.parse_args(argv)
 
+    if args.self_test:
+        return run_self_test()
+
     run_start = time.monotonic()
     reporter = ProgressReporter(verbose=args.verbose, quiet=args.quiet)
-    reporter.log(f"[PluribusWowheadDB] Builder v{SCRIPT_VERSION} starting...")
+    reporter.log(f"[PluribusWowheadDB] Builder v{SCRIPT_VERSION} (Warcraft Forever 1.60.1 / TOC {FOREVER_INTERFACE_TOC}) starting...")
 
     if args.ipv4:
         enable_ipv4_only()
@@ -1604,38 +2045,86 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     socket.setdefaulttimeout(args.timeout)
     opener = build_url_opener(no_proxy=args.no_proxy)
 
-    items = {k: dict(v) for k, v in SEED_ITEMS.items()}
-    quests = {k: dict(v) for k, v in SEED_QUESTS.items()}
-    npcs = {k: dict(v) for k, v in SEED_NPCS.items()}
-    objects = {k: dict(v) for k, v in SEED_OBJECTS.items()}
-    spells = {k: dict(v) for k, v in SEED_SPELLS.items()}
+    items: Dict[int, Dict[str, Any]] = {}
+    quests: Dict[int, Dict[str, Any]] = {}
+    npcs: Dict[int, Dict[str, Any]] = {}
+    objects: Dict[int, Dict[str, Any]] = {}
+    spells: Dict[int, Dict[str, Any]] = {}
 
-    source_mode = "seed-classic"
+    source_mode = "forever-seed"
     interrupted = False
     aborted_reason: Optional[str] = None
+    got_bulk = False
 
     if args.seed_only:
         reporter.log(f"[PluribusWowheadDB] Mode: {source_mode} (offline seed only) | Output: {args.out}")
     else:
-        reporter.log(f"[PluribusWowheadDB] Cache: {args.cache} | Output: {args.out}")
+        reporter.log(f"[PluribusWowheadDB] Cache: {args.cache} | Output: {args.out} | Locale: {args.locale}")
         try:
-            items, quests, npcs, objects, spells, got_bulk = build_full_classic_database(
-                cache_dir=args.cache,
-                reporter=reporter,
-                timeout=args.timeout,
-                opener=opener,
-                force_refresh=args.refresh,
-                include_tbc=args.include_tbc,
-            )
-            if got_bulk:
-                source_mode = "classic-full+seed"
-            else:
-                aborted_reason = "Bulk Classic datasets unreachable"
-                reporter.warn(
-                    "[PluribusWowheadDB] Could not download bulk Classic datasets. "
-                    "Hint: try --ipv4 --no-proxy or check your internet connection."
+            # 1) Local Warcraft Forever 1.60.1 DB2 CSV directory (highest priority, 100% pure Forever)
+            if args.forever_db2_dir is not None:
+                reporter.log(f"[Forever DB2] Loading local Forever DB2 exports from {args.forever_db2_dir}...")
+                items, quests, npcs, objects, spells, got_bulk = build_forever_database_from_local_db2(
+                    args.forever_db2_dir, reporter,
                 )
+                if got_bulk:
+                    source_mode = "forever-local-db2"
+                else:
+                    reporter.warn(f"[Forever DB2] No valid DB2 CSV files found in {args.forever_db2_dir}.")
 
+            # 2) Wago.tools Warcraft Forever 1.60.* live DB2 (NEVER Classic Era 1.15.*)
+            if not got_bulk:
+                forever_ver = args.forever_build.strip()
+                if forever_ver and not forever_ver.startswith(FOREVER_VERSION_PREFIX):
+                    reporter.warn(
+                        f"[PluribusWowheadDB] Rejected --forever-build '{forever_ver}': "
+                        f"only '{FOREVER_VERSION_PREFIX}*' builds are allowed to prevent Classic Era leaks!"
+                    )
+                    forever_ver = ""
+                if not forever_ver:
+                    forever_ver = resolve_forever_build(
+                        args.cache / "bulk_forever", reporter,
+                        timeout=args.timeout, opener=opener, force_refresh=args.refresh,
+                    ) or ""
+                if forever_ver:
+                    reporter.log(f"[Forever Wago] Found Warcraft Forever build {forever_ver}!")
+                    items, quests, npcs, objects, spells, got_bulk = build_forever_database_from_wago(
+                        forever_ver, args.cache, reporter,
+                        timeout=args.timeout, opener=opener, force_refresh=args.refresh,
+                    )
+                    if got_bulk:
+                        source_mode = f"forever-wago-{forever_ver}"
+
+            # 3) Explicit opt-in ONLY for strictly filtered 1-60 baseline (blocks accidental Classic Era pulls!)
+            if not got_bulk:
+                if args.allow_classic_base:
+                    reporter.log(
+                        "[PluribusWowheadDB] --allow-classic-base enabled: loading 1-60 baseline with STRICT "
+                        "SoD / Chronoboon / Hardcore / TBC / WotLK exclusion filter (no Classic Era SpellName DB2)..."
+                    )
+                    items, quests, npcs, objects, spells, got_bulk = build_filtered_vanilla_baseline(
+                        cache_dir=args.cache,
+                        reporter=reporter,
+                        timeout=args.timeout,
+                        opener=opener,
+                        force_refresh=args.refresh,
+                        locale=args.locale,
+                    )
+                    if got_bulk:
+                        source_mode = f"forever-filtered-base-{args.locale}"
+                    else:
+                        aborted_reason = "Filtered baseline mirrors unreachable"
+                else:
+                    reporter.log(
+                        "[PluribusWowheadDB] Strict Forever Guard: No public 1.60.* DB2 mirror found on wago.tools. "
+                        "Skipping Classic Era / SoD sources to prevent Classic data leaks!"
+                    )
+                    reporter.log(
+                        "[PluribusWowheadDB] Tipp: Nutze --forever-db2-dir <ordner> für echte 1.60.1 DB2-CSVs "
+                        "oder explizit --allow-classic-base für gefilterte 1-60 Basisdaten (ohne SoD/TBC/Chronoboon)."
+                    )
+
+            # 4) Optional Wowhead live enrichment (strictly gated behind --allow-classic-base)
             extra_items = parse_id_list(args.items)
             extra_quests = parse_id_list(args.quests)
             extra_npcs = parse_id_list(args.npcs)
@@ -1643,24 +2132,29 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             extra_spells = parse_id_list(args.spells)
             want_wh = args.wowhead_enrich or any([extra_items, extra_quests, extra_npcs, extra_objects, extra_spells])
 
-            if want_wh:
+            if want_wh and not args.allow_classic_base:
+                reporter.warn(
+                    "[PluribusWowheadDB] Blocked live Wowhead Classic enrichment because --allow-classic-base was not set "
+                    "(prevents Classic Era / SoD tooltips from entering Warcraft Forever DB)."
+                )
+            elif want_wh:
                 plan: List[Tuple[str, List[int], Dict[int, Dict[str, Any]], Dict[int, Dict[str, Any]], Any]] = []
                 if args.wowhead_enrich or extra_items:
-                    plan.append(("item", extra_items, items, SEED_ITEMS, parse_item_tooltip))
+                    plan.append(("item", [i for i in extra_items if not is_excluded_non_forever_entry("item", i, f"id{i}", from_classic_fallback=True)], items, SEED_ITEMS, parse_item_tooltip))
                 if args.wowhead_enrich or extra_quests:
-                    plan.append(("quest", extra_quests, quests, SEED_QUESTS, parse_quest_tooltip))
+                    plan.append(("quest", [i for i in extra_quests if not is_excluded_non_forever_entry("quest", i, f"id{i}", from_classic_fallback=True)], quests, SEED_QUESTS, parse_quest_tooltip))
                 if args.wowhead_enrich or extra_npcs:
-                    plan.append(("npc", extra_npcs, npcs, SEED_NPCS, parse_npc_tooltip))
+                    plan.append(("npc", [i for i in extra_npcs if not is_excluded_non_forever_entry("npc", i, f"id{i}", from_classic_fallback=True)], npcs, SEED_NPCS, parse_npc_tooltip))
                 if args.wowhead_enrich or extra_objects:
-                    plan.append(("object", extra_objects, objects, SEED_OBJECTS, parse_object_tooltip))
+                    plan.append(("object", [i for i in extra_objects if not is_excluded_non_forever_entry("object", i, f"id{i}", from_classic_fallback=True)], objects, SEED_OBJECTS, parse_object_tooltip))
                 if args.wowhead_enrich or extra_spells:
-                    plan.append(("spell", extra_spells, spells, SEED_SPELLS, parse_spell_tooltip))
+                    plan.append(("spell", [i for i in extra_spells if not is_excluded_non_forever_entry("spell", i, f"id{i}", from_classic_fallback=True)], spells, SEED_SPELLS, parse_spell_tooltip))
 
                 can_fetch_wh = True
                 if not args.skip_preflight:
                     reporter.log("[PluribusWowheadDB] Testing Wowhead tooltip connection (nether.wowhead.com)...")
                     ok, detail, probe_sec = preflight_check(
-                        cache_dir=args.cache, timeout=min(args.timeout, 8.0), opener=opener,
+                        cache_dir=args.cache, timeout=min(args.timeout, 8.0), opener=opener, locale=args.locale,
                     )
                     if ok:
                         reporter.log(f"[PluribusWowheadDB] Wowhead OK in {format_duration(probe_sec)}: {detail}")
@@ -1669,7 +2163,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         reporter.warn(f"[PluribusWowheadDB] Wowhead tooltip preflight failed ({detail}); skipping live enrichment.")
 
                 if can_fetch_wh:
-                    source_mode = "classic-full+wowhead" if got_bulk else "wowhead-live+seed"
+                    source_mode = f"{source_mode}+wowhead"
                     total_steps = len(plan)
                     for step_idx, (kind, extra_ids, base_map, seed_map, entity_parser) in enumerate(plan, start=1):
                         enriched = enrich_category(
@@ -1688,6 +2182,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                             retries=args.retries,
                             max_consecutive_errors=args.max_errors,
                             opener=opener,
+                            locale=args.locale,
                         )
                         if kind == "item":
                             items = enriched
@@ -1709,6 +2204,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "Downloaded files are cached; writing partial addon files..."
             )
 
+    # Overlay curated Warcraft Forever seed entries so iconic 1-60 raid/attunement entries are always present
+    merge_seed_overlay(items, quests, npcs, objects, spells)
+
     reporter.log(f"[PluribusWowheadDB] Writing Lua addon files to {args.out}...")
     write_addon_files(
         out_dir=args.out,
@@ -1725,8 +2223,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     elapsed_all = time.monotonic() - run_start
     if interrupted:
         status_tag = "Partial build saved"
-    elif aborted_reason and not (len(items) > len(SEED_ITEMS)):
-        status_tag = "Fallback build saved"
+    elif aborted_reason and not got_bulk:
+        status_tag = "Fallback seed build saved"
     else:
         status_tag = "Generated"
     print(
@@ -1736,7 +2234,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         flush=True,
     )
     print(
-        f"[PluribusWowheadDB] Next step: copy the folder '{args.out}' into your WoW 'Interface\\AddOns\\' directory.",
+        f"[PluribusWowheadDB] Next step: copy '{args.out}' into your WoW '_forever_\\Interface\\AddOns\\' directory.",
         flush=True,
     )
     return 130 if interrupted else 0

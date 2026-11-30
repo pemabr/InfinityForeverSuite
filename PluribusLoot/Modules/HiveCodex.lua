@@ -352,6 +352,23 @@ function PluribusCodex:CreateWindow()
 	body:SetPoint("BOTTOMRIGHT", f.content, "BOTTOMRIGHT", -12, 10)
 	f.body = body
 
+	if UI.MakeResizable then
+		UI:MakeResizable(f, {
+			storageKey = "PluribusCodexWindow",
+			minWidth = 660,
+			minHeight = 400,
+			maxWidth = 1360,
+			maxHeight = 900,
+			defaultWidth = 760,
+			defaultHeight = 520,
+			onResize = function(_, _, isFinal)
+				if isFinal and f:IsVisible() then
+					PluribusCodex:RefreshWindow()
+				end
+			end,
+		})
+	end
+
 	f:Hide()
 	self.window = f
 	return f
@@ -387,7 +404,7 @@ function PluribusCodex:RefreshWindow()
 
 	local p = f.body
 	UI:ClearContainer(p)
-	local w = 720
+	local w = math.max(600, math.floor((f:GetWidth() or 760) - 40))
 	local tab = self.activeTab
 
 	if tab == "attune" then

@@ -280,12 +280,14 @@ function PluribusErrorLogger:CreateWindow()
 	statusLbl:SetJustifyH("LEFT")
 	f.statusLbl = statusLbl
 
-	-- Scrollable Copy-Paste EditBox
+	-- Scrollable Copy-Paste EditBox (stretches cleanly on resize)
 	local boxCard = UI:CreateCard(body, 692, 362)
 	boxCard:SetPoint("TOPLEFT", statusLbl, "BOTTOMLEFT", -2, -6)
+	boxCard:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -14, 14)
 
 	local scroll = UI:CreateScrollFrame(boxCard, "PluribusErrorLogScroll", 676, 346)
 	scroll:SetPoint("TOPLEFT", boxCard, "TOPLEFT", 8, -8)
+	scroll:SetPoint("BOTTOMRIGHT", boxCard, "BOTTOMRIGHT", -24, 8)
 
 	local eb = CreateFrame("EditBox", "PluribusErrorLogEditBox", scroll.content)
 	eb:SetMultiLine(true)
@@ -304,6 +306,24 @@ function PluribusErrorLogger:CreateWindow()
 	end)
 	f.editBox = eb
 	f.scroll = scroll
+
+	if UI.MakeResizable then
+		UI:MakeResizable(f, {
+			storageKey = "PluribusErrorLogWindow",
+			minWidth = 560,
+			minHeight = 280,
+			maxWidth = 1360,
+			maxHeight = 900,
+			defaultWidth = 720,
+			defaultHeight = 480,
+			onResize = function(nw)
+				local ew = math.max(480, nw - 76)
+				if f.statusLbl then f.statusLbl:SetWidth(math.max(500, nw - 32)) end
+				if f.scroll and f.scroll.content then f.scroll.content:SetWidth(ew + 12) end
+				if f.editBox then f.editBox:SetWidth(ew) end
+			end,
+		})
+	end
 
 	f:Hide()
 	self.frame = f

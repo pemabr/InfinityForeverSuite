@@ -27,6 +27,7 @@ PluribusHiveTax = {
 	guildBankOpen = false,
 	guildBankBar = nil,
 	_depositingViaButton = false,
+	_pendingGuildBankDeposit = nil,
 	sessionLedger = {
 		startedAt = 0,
 		income = 0,
@@ -150,6 +151,10 @@ end
 function PluribusHiveTax:GetBalanceDue(rec)
 	rec = rec or self:GetMyRecord()
 	return math.max(0, math.floor((rec.taxAccrued or 0) - (rec.taxPaid or 0)))
+end
+
+function PluribusHiveTax:GetOwedCopper(rec)
+	return self:GetBalanceDue(rec)
 end
 
 function PluribusHiveTax:ComputeTaxCopper(copperEarned, ratePct)
@@ -293,7 +298,7 @@ function PluribusHiveTax:GetGuildLedger()
 			local accrued = math.floor(rec.taxAccrued or 0)
 			local paid = math.floor(rec.taxPaid or 0)
 			local due = math.max(0, accrued - paid)
-			local pct = accrued > 0 and math.min(100, math.floor((paid / accrued) * 100 + 0.5)) or 100
+			local pct = accrued > 0 and math.min(100, math.floor((paid / accrued) * 100 + 0.5)) or 0
 			totalAccrued = totalAccrued + accrued
 			totalPaid = totalPaid + paid
 			totalDue = totalDue + due
@@ -325,30 +330,9 @@ function PluribusHiveTax:GetGuildLedger()
 	}
 end
 
--- 1-click Pay Tax via WoW Mailbox (or save draft if not standing at a mailbox yet)
+-- Legacy alias redirected to direct Guild Bank deposit (no collector character needed)
 function PluribusHiveTax:MailTaxToBanker()
-	local pol = self:GetPolicy()
-	local due = self:GetBalanceDue()
-	if due <= 0 then
-		if _G.PluribusUIFramework then
-			_G.PluribusUIFramework:ShowNotification("|cff4ade80You have 0g guild tax owed — all caught up!|r", 3)
-		end
-		return false
-	end
-	local banker = PluribusHive:NormalizeName(pol.bankerName)
-	if banker == "" then
-		if _G.PluribusUIFramework then
-			_G.PluribusUIFramework:ShowNotification("|cfffbbf24Set a Guild Banker name in Guild Tax settings first.|r", 3.5)
-		end
-		return false
-	end
-	if _G.PluribusHiveMail then
-		local subj = "Guild Tax Payment (" .. PluribusUtils:FormatGold(due) .. ")"
-		local body = string.format("Guild tax deposit from %s via Pluribus Suite (%d%% rate).", PluribusHive:GetPlayerShortName(), pol.ratePct or 10)
-		_G.PluribusHiveMail:PrefillWoWLetter(banker, subj, body, due)
-		return true
-	end
-	return false
+	return self:DepositTaxToGuildBank()
 end
 
 -- Check whether Blizzard's Guild Bank window is currently open
@@ -363,12 +347,53 @@ function PluribusHiveTax:IsGuildBankOpen()
 	return false
 end
 
--- 1-Click Pay Tax directly into the open Guild Bank
+-- Arm a pending Guild Bank deposit that is ONLY marked paid once PLAYER_MONEY confirms copper actually left the player's bags
+function PluribusHiveTax:ArmPendingGuildBankDeposit(expectedCopper, methodLabel)
+	local cashNow = (GetMoney and GetMoney()) or 0
+	local pending = {
+		expected = math.max(0, math.floor(tonumber(expectedCopper) or 0)),
+		moneyBefore = cashNow,
+		startedAt = (GetTime and GetTime()) or 0,
+		method = methodLabel or "Gildenbank-Einzahlung",
+		confirmed = false,
+	}
+	self._pendingGuildBankDeposit = pending
+	if C_Timer and C_Timer.After then
+		C_Timer.After(1.6, function()
+			if PluribusHiveTax._pendingGuildBankDeposit == pending and not pending.confirmed then
+				local curCash = (GetMoney and GetMoney()) or cashNow
+				if curCash < pending.moneyBefore and PluribusHiveTax:IsGuildBankOpen() then
+					local spent = pending.moneyBefore - curCash
+					local dueNow = PluribusHiveTax:GetBalanceDue()
+					local credited = math.min(spent, dueNow, pending.expected > 0 and pending.expected or spent)
+					pending.confirmed = true
+					PluribusHiveTax._pendingGuildBankDeposit = nil
+					if credited > 0 then
+						PluribusHiveTax:RecordPayment(credited, pending.method)
+					end
+				else
+					PluribusHiveTax._pendingGuildBankDeposit = nil
+					if _G.PluribusUIFramework then
+						_G.PluribusUIFramework:ShowNotification("|cfff87171Gildenbank-Einzahlung nicht bestätigt (kein Gold abgezogen) — Steuer bleibt offen.|r", 4.0)
+					end
+					PluribusHiveTax:RefreshGuildBankTaxBar()
+				end
+			end
+		end)
+	end
+	return pending
+end
+
+-- 1-Click Pay Tax directly into the open Guild Bank (strictly verified against actual GetMoney() deduction)
 function PluribusHiveTax:DepositTaxToGuildBank()
 	local due = self:GetBalanceDue()
 	if due <= 0 then
+		local rec = self:GetMyRecord()
+		local msg = ((rec.taxAccrued or 0) > 0)
+			and "|cff4ade80Keine offenen Gildensteuern — alles bezahlt!|r"
+			or "|cff94a3b8Aktuell 0c offene Gildensteuern.|r"
 		if _G.PluribusUIFramework then
-			_G.PluribusUIFramework:ShowNotification("|cff4ade80Keine offenen Gildensteuern — alles bezahlt!|r", 3)
+			_G.PluribusUIFramework:ShowNotification(msg, 3)
 		end
 		self:RefreshGuildBankTaxBar()
 		return false
@@ -397,26 +422,22 @@ function PluribusHiveTax:DepositTaxToGuildBank()
 		return false
 	end
 
+	local pending = self:ArmPendingGuildBankDeposit(payable, "Gildenbank-Einzahlung")
 	self._depositingViaButton = true
 	local ok = pcall(DepositGuildBankMoney, payable)
 	self._depositingViaButton = false
 
 	if not ok then
+		if self._pendingGuildBankDeposit == pending then
+			self._pendingGuildBankDeposit = nil
+		end
 		if _G.PluribusUIFramework then
-			_G.PluribusUIFramework:ShowNotification("|cfff87171Einzahlung in die Gildenbank fehlgeschlagen.|r", 3.5)
+			_G.PluribusUIFramework:ShowNotification("|cfff87171Einzahlung in die Gildenbank fehlgeschlagen — Steuer bleibt offen.|r", 3.5)
 		end
 		return false
 	end
 
-	self:RecordPayment(payable, "Gildenbank-Einzahlung")
-	local remaining = self:GetBalanceDue()
-	if remaining > 0 and _G.PluribusUIFramework then
-		_G.PluribusUIFramework:ShowNotification(
-			"|cfffbbf24Teilzahlung eingezahlt (" .. PluribusUtils:FormatGold(payable) .. ") — Rest: " .. PluribusUtils:FormatGold(remaining) .. "|r",
-			4
-		)
-	end
-	self:RefreshGuildBankTaxBar()
+	-- Note: Payment is NOT marked paid here! It is strictly booked once PLAYER_MONEY confirms gold left bags.
 	return true
 end
 
@@ -433,6 +454,7 @@ function PluribusHiveTax:RefreshGuildBankTaxBar()
 	end
 
 	local due = self:GetBalanceDue()
+	local rec = self:GetMyRecord()
 	local cash = (GetMoney and GetMoney()) or 0
 	local pol = self:GetPolicy()
 
@@ -456,11 +478,13 @@ function PluribusHiveTax:RefreshGuildBankTaxBar()
 			bar.payBtn:SetAlpha(0.55)
 		end
 	else
+		local hasPaidHistory = (rec.taxAccrued or 0) > 0
 		bar.statusText:SetText(string.format(
-			"|cfffbbf24Gildensteuer (%d%%):|r |cff4ade80Alles bezahlt (0c)|r",
-			math.floor(pol.ratePct or 0)
+			"|cfffbbf24Gildensteuer (%d%%):|r %s",
+			math.floor(pol.ratePct or 0),
+			hasPaidHistory and "|cff4ade80Alles bezahlt (0c)|r" or "|cff94a3b80c offen|r"
 		))
-		bar.payBtn:SetText("Steuern bezahlt")
+		bar.payBtn:SetText(hasPaidHistory and "Bezahlt" or "0c offen")
 		bar.payBtn:SetEnabled(false)
 		bar.payBtn:SetAlpha(0.55)
 	end
@@ -767,30 +791,17 @@ function PluribusHiveTax:Initialize()
 		end
 	end
 
-	-- Auto-detect gold mailed to Guild Banker via hooksecurefunc("SendMail")
-	if hooksecurefunc and _G.SendMail then
-		pcall(hooksecurefunc, "SendMail", function(target)
-			local pol = PluribusHiveTax:GetPolicy()
-			local banker = PluribusHive:NormalizeName(pol.bankerName)
-			if banker ~= "" and PluribusHive:SamePlayer(target, banker) then
-				local copper = GetSendMailMoney and GetSendMailMoney() or 0
-				if copper and copper > 0 then
-					PluribusHiveTax:RecordPayment(copper, "Mailed to " .. banker)
-				end
-			end
-		end)
-	end
-
 	-- Auto-detect manual gold deposits into the Guild Bank via hooksecurefunc("DepositGuildBankMoney")
+	-- Strictly verified against actual PLAYER_MONEY drop so failed/cancelled deposits NEVER mark taxes paid!
 	if hooksecurefunc and _G.DepositGuildBankMoney then
 		pcall(hooksecurefunc, "DepositGuildBankMoney", function(copper)
 			if PluribusHiveTax._depositingViaButton then return end
 			local deposited = math.floor(tonumber(copper) or 0)
 			if deposited <= 0 then return end
+			if not PluribusHiveTax:IsGuildBankOpen() then return end
 			local due = PluribusHiveTax:GetBalanceDue()
 			if due > 0 then
-				local credited = math.min(deposited, due)
-				PluribusHiveTax:RecordPayment(credited, "Gildenbank (Manuell)")
+				PluribusHiveTax:ArmPendingGuildBankDeposit(math.min(deposited, due), "Gildenbank (Manuell)")
 			end
 		end)
 	end
@@ -1042,6 +1053,25 @@ function PluribusHiveTax:Initialize()
 				PluribusHiveTax:RecordCashflow(delta, cat)
 			elseif prevMoney ~= nil and curMoney < prevMoney then
 				local delta = curMoney - prevMoney
+				local spent = prevMoney - curMoney
+				-- Confirm pending Guild Bank tax deposit ONLY when real copper left player bags!
+				local pending = PluribusHiveTax._pendingGuildBankDeposit
+				if pending and not pending.confirmed and PluribusHiveTax:IsGuildBankOpen() and (now - (pending.startedAt or 0)) <= 4.0 and spent > 0 then
+					local dueNow = PluribusHiveTax:GetBalanceDue()
+					local credited = math.min(spent, dueNow, pending.expected > 0 and pending.expected or spent)
+					pending.confirmed = true
+					PluribusHiveTax._pendingGuildBankDeposit = nil
+					if credited > 0 then
+						PluribusHiveTax:RecordPayment(credited, pending.method or "Gildenbank-Einzahlung")
+						local remaining = PluribusHiveTax:GetBalanceDue()
+						if remaining > 0 and _G.PluribusUIFramework then
+							_G.PluribusUIFramework:ShowNotification(
+								"|cfffbbf24Teilzahlung verbucht (" .. PluribusUtils:FormatGold(credited) .. ") — Rest offen: " .. PluribusUtils:FormatGold(remaining) .. "|r",
+								4.0
+							)
+						end
+					end
+				end
 				-- Finanzamt Session Cashflow Tracking (Expenses: Repairs, Vendor Buys, Mail, AH)
 				local cat = PluribusHiveTax.merchantOpen and "repair" or (PluribusHiveTax.mailOpen and "mail") or "other"
 				PluribusHiveTax:RecordCashflow(delta, cat)
@@ -1049,21 +1079,6 @@ function PluribusHiveTax:Initialize()
 
 			if PluribusHiveTax.guildBankBar and PluribusHiveTax.guildBankBar:IsShown() then
 				PluribusHiveTax:RefreshGuildBankTaxBar()
-			end
-		elseif ev == "TRADE_SHOW" then
-			PluribusHiveTax.lastTradeTarget = UnitName and UnitName("npc") or nil
-			PluribusHiveTax.lastTradeMoney = 0
-		elseif ev == "TRADE_MONEY_CHANGED" then
-			if GetPlayerTradeMoney then
-				PluribusHiveTax.lastTradeMoney = GetPlayerTradeMoney() or 0
-			end
-		elseif ev == "TRADE_ACCEPT_UPDATE" then
-			if arg1 == 1 and arg2 == 1 and PluribusHiveTax.lastTradeMoney > 0 and PluribusHiveTax.lastTradeTarget then
-				local pol = PluribusHiveTax:GetPolicy()
-				if pol.bankerName ~= "" and PluribusHive:SamePlayer(PluribusHiveTax.lastTradeTarget, pol.bankerName) then
-					PluribusHiveTax:RecordPayment(PluribusHiveTax.lastTradeMoney, "Traded to " .. pol.bankerName)
-					PluribusHiveTax.lastTradeMoney = 0
-				end
 			end
 		end
 	end)

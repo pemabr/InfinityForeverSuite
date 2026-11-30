@@ -797,9 +797,32 @@ function PluribusHiveRestocker:CreateFrame()
 
 	local bodyCard = UI:CreateCard(f, 766, 442)
 	bodyCard:SetPoint("TOPLEFT", tabBar, "BOTTOMLEFT", 0, -6)
+	bodyCard:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 12)
 	local scroll = UI:CreateScrollFrame(bodyCard, "PluribusRestockerScroll", 752, 428)
 	scroll:SetPoint("TOPLEFT", bodyCard, "TOPLEFT", 7, -7)
+	scroll:SetPoint("BOTTOMRIGHT", bodyCard, "BOTTOMRIGHT", -24, 7)
+	f.scroll = scroll
 	f.bodyContent = scroll.content
+
+	if UI.MakeResizable then
+		UI:MakeResizable(f, {
+			storageKey = "PluribusConnoisseurRestockerFrame",
+			minWidth = 680,
+			minHeight = 380,
+			maxWidth = 1380,
+			maxHeight = 900,
+			defaultWidth = 790,
+			defaultHeight = 530,
+			onResize = function(nw, nh, isFinal)
+				if f.scroll and f.scroll.content then
+					f.scroll.content:SetWidth(math.max(620, nw - 54))
+				end
+				if isFinal and f:IsVisible() then
+					PluribusHiveRestocker:RefreshUI()
+				end
+			end,
+		})
+	end
 
 	self.frame = f
 	return f

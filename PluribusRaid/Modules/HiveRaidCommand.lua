@@ -10,15 +10,45 @@ PluribusRaidCommand = {
 	initialized = false,
 	window = nil,
 	noteOverlay = nil,
-	activeTab = "note",     -- note | inspect | exchange | clm
-	exchangeFilter = "ALL", -- ALL | WTS | WTB | CRAFT | FREE
+	activeTab = "note",        -- note | consumables | inspect | exchange | clm
+	exchangeFilter = "ALL",    -- ALL | WTS | WTB | CRAFT | FREE
+	exchangeCategory = "ALL",  -- ALL | MATS | CONSUMABLES | GEAR | RECIPES | SERVICE | MINE
+	exchangeSearch = "",
+	exchangeSort = "recent",   -- recent | price | name
+	exchangeShowForm = false,
+	exchangeDraft = {
+		kind = "WTS",
+		category = "MATS",
+		itemID = nil,
+		itemLink = nil,
+		itemText = "",
+		qty = "1",
+		priceText = "VB",
+		note = "",
+	},
+	clmSubTab = "roster",      -- roster | auction | standby
+	clmCustomAwardPts = "15",
+	clmCustomAwardReason = "Boss Kill",
+	clmAuctionDraft = {
+		itemID = nil,
+		itemLink = nil,
+		itemText = "",
+		minBid = "10",
+		duration = 45,
+		directTarget = "",
+		directCost = "20",
+	},
+	activeAuction = nil,       -- { id, host, itemID, itemLink, itemText, minBid, endsAt, bids = { [player] = { player, amount, dkp, class, ts } } }
+	bidPopup = nil,
+	pickerFrame = nil,
+	_activeItemInput = nil,
 	config = {
 		showNoteOverlay = false,
 		noteLocked = false,
 		noteAlpha = 0.88,
 		notePoint = { "TOPLEFT", 24, -220 },
 		raidNoteText = "{skull} MT: MainTank\n{cross} OT: OffTank\nHeiler: Grp 1-2 Priester · Grp 3-4 Paladin/Schamane\nHinweis: Weltbuffs & Fläschchen vor Pull prüfen!",
-		exchangePosts = {}, -- { id, author, kind, itemText, qty, priceText, note, ts }
+		exchangePosts = {}, -- { id, author, authorClass, kind, category, itemID, itemLink, itemText, qty, priceText, priceCopper, note, ts }
 		clmStandby = {},    -- [playerName] = addedTs
 		clmBossBonus = 15,
 		clmOnTimeBonus = 10,
@@ -113,6 +143,22 @@ function PluribusRaidCommand:CreateNoteOverlay()
 	body:SetJustifyH("LEFT")
 	f.body = body
 
+	if UI.MakeResizable then
+		UI:MakeResizable(f, {
+			storageKey = "PluribusRaidNoteOverlay",
+			minWidth = 200,
+			minHeight = 80,
+			maxWidth = 780,
+			maxHeight = 680,
+			defaultWidth = 276,
+			defaultHeight = 154,
+			onResize = function(nw, nh, isFinal)
+				if f.body then f.body:SetWidth(math.max(170, nw - 18)) end
+				if isFinal then f._userResized = true end
+			end,
+		})
+	end
+
 	f:Hide()
 	self.noteOverlay = f
 	return f
@@ -123,9 +169,14 @@ function PluribusRaidCommand:RefreshNoteOverlay()
 	if not f then return end
 	if not self.config.showNoteOverlay then f:Hide(); return end
 	local formatted = FormatRaidNoteMarkup(self.config.raidNoteText or "")
-	f.body:SetText(formatted)
-	local _, lines = formatted:gsub("\n", "")
-	f:SetHeight(math.max(76, math.min(280, 42 + (lines + 1) * 15)))
+	if f.body then
+		f.body:SetWidth(math.max(170, math.floor((f:GetWidth() or 276) - 18)))
+		f.body:SetText(formatted)
+	end
+	if not f._userResized then
+		local _, lines = formatted:gsub("\n", "")
+		f:SetHeight(math.max(80, math.min(300, 44 + (lines + 1) * 15)))
+	end
 	f:Show()
 end
 
@@ -224,58 +275,601 @@ function PluribusRaidCommand:ScanRaidBuffs()
 end
 
 -- ============================================================================
--- 3. GUILD EXCHANGE (Guild Trade Center Parity: WTS / WTB / CRAFT / FREE)
+-- 3. GUILD EXCHANGE (Guild Trade Center Style: Categories, Bag Picker, P2P Sync)
 -- ============================================================================
-function PluribusRaidCommand:PostExchangeOrder(kind, itemText, qty, priceText, note)
-	itemText = tostring(itemText or ""):match("^%s*(.-)%s*$")
-	if itemText == "" then return false end
-	local me = (_G.PluribusHive and _G.PluribusHive.GetPlayerShortName and _G.PluribusHive:GetPlayerShortName()) or (UnitName and UnitName("player")) or "Player"
+local GEX_CATEGORIES = {
+	{ key = "ALL",         label = "Alle Kategorien" },
+	{ key = "MATS",        label = "Handwerk & Mats" },
+	{ key = "CONSUMABLES", label = "Verbrauchsgüter" },
+	{ key = "GEAR",        label = "Ausrüstung" },
+	{ key = "RECIPES",     label = "Rezepte & Pläne" },
+	{ key = "SERVICE",     label = "Dienste & Craft" },
+	{ key = "MINE",        label = "Meine Angebote" },
+}
+
+local function GetShortPlayerName()
+	if _G.PluribusHive and _G.PluribusHive.GetPlayerShortName then
+		local n = _G.PluribusHive:GetPlayerShortName()
+		if n and n ~= "" then return n end
+	end
+	local u = UnitName and UnitName("player") or "Player"
+	return tostring(u):gsub("%-.+$", "")
+end
+
+local function GetMyClassFile()
+	if UnitClass then
+		local _, c = UnitClass("player")
+		if c then return c end
+	end
+	return "WARRIOR"
+end
+
+local function LookupMemberClass(name)
+	local clean = tostring(name or ""):gsub("%-.+$", "")
+	if clean == "" then return "WARRIOR" end
+	if _G.PluribusHiveGRM and _G.PluribusHiveGRM.GetMember then
+		local m = _G.PluribusHiveGRM:GetMember(clean)
+		if m and m.class then return m.class end
+	end
+	if _G.PluribusHive and _G.PluribusHive.members and _G.PluribusHive.members[clean] and _G.PluribusHive.members[clean].class then
+		return _G.PluribusHive.members[clean].class
+	end
+	if _G.PluribusOfficerDashboard and _G.PluribusOfficerDashboard.dkpEngine then
+		local p = _G.PluribusOfficerDashboard.dkpEngine:GetPlayer(clean)
+		if p and p.class and p.class ~= "UNKNOWN" then return p.class end
+	end
+	return "WARRIOR"
+end
+
+local function FormatRelativeAge(ts)
+	ts = tonumber(ts) or 0
+	if ts <= 0 then return "" end
+	local diff = math.max(0, time() - ts)
+	if diff < 60 then return "gerade"
+	elseif diff < 3600 then return string.format("vor %dm", math.floor(diff / 60))
+	elseif diff < 86400 then return string.format("vor %dh", math.floor(diff / 3600))
+	else return string.format("vor %dT", math.floor(diff / 86400)) end
+end
+
+local function ParsePriceToCopper(txt)
+	local s = tostring(txt or ""):lower():gsub("%s+", "")
+	if s == "" or s == "gratis" or s == "free" or s == "0" then return 0 end
+	local g = tonumber(s:match("(%d+)g")) or 0
+	local si = tonumber(s:match("(%d+)s")) or 0
+	local c = tonumber(s:match("(%d+)c")) or tonumber(s:match("(%d+)k")) or 0
+	if g == 0 and si == 0 and c == 0 then
+		local plain = tonumber(s:match("^(%d+)$"))
+		if plain then g = plain end
+	end
+	return g * 10000 + si * 100 + c
+end
+
+local function ExtractItemIDFromText(txt)
+	if not txt then return nil end
+	local s = tostring(txt)
+	local id = tonumber(s:match("item:(%d+)"))
+	if id and id > 0 then return id end
+	return nil
+end
+
+local function StripLinkToName(txt)
+	local s = tostring(txt or "")
+	local bracket = s:match("|h%[(.-)%]|h")
+	if bracket and bracket ~= "" then return bracket end
+	s = s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h", ""):gsub("|h", "")
+	return s:match("^%s*(.-)%s*$") or ""
+end
+
+local function DetectItemCategory(itemID, kind)
+	if kind == "CRAFT" then return "SERVICE" end
+	if itemID and _G.PluribusUtils and _G.PluribusUtils.GetItemInfo then
+		local _, _, _, _, _, iType, iSub, _, equipLoc = _G.PluribusUtils:GetItemInfo(itemID)
+		local t = tostring(iType or ""):lower()
+		local st = tostring(iSub or ""):lower()
+		if equipLoc and equipLoc ~= "" and equipLoc ~= "INVTYPE_BAG" then return "GEAR" end
+		if t:find("armor", 1, true) or t:find("weapon", 1, true) or t:find("rüstung", 1, true) or t:find("waffe", 1, true) then
+			return "GEAR"
+		elseif t:find("recipe", 1, true) or t:find("rezept", 1, true) or st:find("pattern", 1, true) or st:find("muster", 1, true) or st:find("plan", 1, true) then
+			return "RECIPES"
+		elseif t:find("consum", 1, true) or t:find("verbrauch", 1, true) or st:find("potion", 1, true) or st:find("trank", 1, true) or st:find("elix", 1, true) or st:find("flask", 1, true) or st:find("food", 1, true) then
+			return "CONSUMABLES"
+		elseif t:find("trade", 1, true) or t:find("handwerk", 1, true) or t:find("reagent", 1, true) then
+			return "MATS"
+		end
+	end
+	return "MATS"
+end
+
+local function GetCategoryLabel(catKey)
+	for _, c in ipairs(GEX_CATEGORIES) do
+		if c.key == catKey then return c.label end
+	end
+	return "Handwerk & Mats"
+end
+
+-- Scan player's bags (and optionally active Boss Loot window!) for 1-click visual item picker
+function PluribusRaidCommand:ScanPickableItems(includeLootWindow)
+	local items = {}
+	local seen = {}
+
+	if includeLootWindow and GetNumLootItems then
+		local nLoot = GetNumLootItems() or 0
+		for slot = 1, nLoot do
+			local link = GetLootSlotLink and GetLootSlotLink(slot)
+			local icon, name, qty, _, quality = nil, nil, 1, nil, 1
+			if GetLootSlotInfo then
+				icon, name, qty, _, quality = GetLootSlotInfo(slot)
+			end
+			local id = ExtractItemIDFromText(link)
+			if id and name then
+				table.insert(items, {
+					itemID = id,
+					itemLink = link,
+					name = name,
+					quality = quality or 1,
+					icon = icon,
+					count = math.max(1, tonumber(qty) or 1),
+					fromLoot = true,
+				})
+				seen["L_" .. tostring(id) .. "_" .. slot] = true
+			end
+		end
+	end
+
+	local getNumSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+	local getInfo = C_Container and C_Container.GetContainerItemInfo
+	local getLink = (C_Container and C_Container.GetContainerItemLink) or GetContainerItemLink
+	if getNumSlots then
+		for bag = 0, 4 do
+			local slots = getNumSlots(bag) or 0
+			for slot = 1, slots do
+				local id, link, count, quality, icon
+				if getInfo then
+					local ci = getInfo(bag, slot)
+					if ci then
+						id = ci.itemID
+						link = ci.hyperlink
+						count = ci.stackCount or 1
+						quality = ci.quality
+						icon = ci.iconFileID
+					end
+				elseif GetContainerItemInfo then
+					local tex, cnt, _, qual, _, _, itemLink, _, _, itemID = GetContainerItemInfo(bag, slot)
+					icon = tex
+					count = cnt or 1
+					quality = qual
+					link = itemLink or (getLink and getLink(bag, slot))
+					id = itemID or ExtractItemIDFromText(link)
+				end
+				if id and id > 0 then
+					local key = "B_" .. tostring(id)
+					if seen[key] then
+						seen[key].count = (seen[key].count or 1) + (count or 1)
+					else
+						local iName, iLink, iQual, _, _, _, _, _, _, iTex = _G.PluribusUtils and _G.PluribusUtils:GetItemInfo(id)
+						local entry = {
+							itemID = id,
+							itemLink = link or iLink,
+							name = iName or StripLinkToName(link) or ("Item #" .. tostring(id)),
+							quality = quality or iQual or 1,
+							icon = icon or iTex or (_G.PluribusUtils and _G.PluribusUtils:GetItemIcon(id)),
+							count = math.max(1, tonumber(count) or 1),
+							fromLoot = false,
+						}
+						seen[key] = entry
+						table.insert(items, entry)
+					end
+				end
+			end
+		end
+	end
+
+	table.sort(items, function(a, b)
+		if a.fromLoot ~= b.fromLoot then return a.fromLoot end
+		if (a.quality or 1) ~= (b.quality or 1) then return (a.quality or 1) > (b.quality or 1) end
+		return tostring(a.name or "") < tostring(b.name or "")
+	end)
+	return items
+end
+
+function PluribusRaidCommand:OpenBagItemPicker(anchor, includeLootWindow, onPick)
+	local UI = _G.PluribusUIFramework
+	if not UI then return end
+	if self.pickerFrame then
+		self.pickerFrame:Hide()
+	end
+	local pf = self.pickerFrame
+	if not pf then
+		pf = UI:CreateFrame("PluribusRCItemPicker", UIParent, 420, 340, "Item aus Tasche / Loot wählen")
+		pf:SetFrameStrata("DIALOG")
+		self.pickerFrame = pf
+	end
+	pf:ClearAllPoints()
+	if anchor then
+		pf:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -4)
+	else
+		pf:SetPoint("CENTER")
+	end
+
+	local items = self:ScanPickableItems(includeLootWindow)
+
+	local function RenderPickerContents()
+		local c = pf.content
+		UI:ClearContainer(c)
+		local pw = math.max(280, math.floor((pf:GetWidth() or 420) + 0.5))
+		local rowW = math.max(230, pw - 48)
+		local nameChars = math.max(18, math.floor((rowW - 140) / 6))
+
+		local hint = UI:CreateLabel(c, string.format("|cff94a3b8%d Items gefunden — 1 Klick übernimmt Item, Icon, Kategorie & Marktpreis:|r", #items), 1, 1, 1, "GameFontHighlightSmall")
+		hint:SetPoint("TOPLEFT", c, "TOPLEFT", 10, -8)
+		hint:SetWidth(pw - 24)
+		if hint.SetWordWrap then hint:SetWordWrap(false) end
+
+		local scroll = UI:CreateScrollFrame(c, "PluribusRCItemPickerScroll", pw - 24, math.max(120, (pf:GetHeight() or 340) - 74))
+		scroll:SetPoint("TOPLEFT", c, "TOPLEFT", 10, -28)
+		scroll:SetPoint("BOTTOMRIGHT", c, "BOTTOMRIGHT", -24, 14)
+		local sc = scroll.content
+		sc:SetWidth(rowW + 4)
+		local y = -2
+		for idx, it in ipairs(items) do
+			local row = UI:CreateListRow(sc, rowW, 30, idx, function()
+				pf:Hide()
+				if onPick then onPick(it) end
+			end)
+			row:SetPoint("TOPLEFT", sc, "TOPLEFT", 0, y)
+
+			local slot = UI:CreateItemSlot(row, 24, { itemID = it.itemID, link = it.itemLink, quality = it.quality or 1, count = it.count })
+			slot:SetPoint("LEFT", row, "LEFT", 5, 0)
+
+			local qCol = (_G.PluribusUtils and _G.PluribusUtils.GetQualityColor) and _G.PluribusUtils:GetQualityColor(it.quality or 1) or "|cffffffff"
+			local tag = it.fromLoot and "|cfffbbf24[LOOT]|r " or ""
+			local lbl = UI:CreateLabel(row, string.format("%s%s%s|r |cff94a3b8x%d|r", tag, qCol, tostring(it.name or "?"):sub(1, nameChars), it.count or 1), 1, 1, 1, "GameFontHighlightSmall")
+			lbl:SetPoint("LEFT", slot, "RIGHT", 8, 0)
+
+			local ahPrice = _G.PluribusHiveAuction and _G.PluribusHiveAuction.GetPrice and _G.PluribusHiveAuction:GetPrice(it.itemID)
+			if ahPrice and ahPrice.copper and ahPrice.copper > 0 and _G.PluribusUtils and _G.PluribusUtils.FormatGold then
+				local pLbl = UI:CreateLabel(row, "|cfffbbf24AH: " .. _G.PluribusUtils:FormatGold(ahPrice.copper) .. "|r", 1, 1, 1, "GameFontHighlightSmall")
+				pLbl:SetPoint("RIGHT", row, "RIGHT", -8, 0)
+			end
+			y = y - 32
+		end
+		if #items == 0 then
+			local em = UI:CreateLabel(sc, "Keine Items in deinen Taschen gefunden.", 0.72, 0.80, 0.90)
+			em:SetPoint("TOPLEFT", sc, "TOPLEFT", 8, -10)
+		end
+		sc:SetHeight(math.max(180, math.abs(y) + 12))
+	end
+
+	if UI.MakeResizable then
+		UI:MakeResizable(pf, {
+			storageKey = "PluribusRCItemPicker",
+			minWidth = 300,
+			minHeight = 200,
+			maxWidth = 860,
+			maxHeight = 760,
+			defaultWidth = 420,
+			defaultHeight = 340,
+			onResize = function(_, _, isFinal)
+				if isFinal and pf:IsShown() then
+					RenderPickerContents()
+				end
+			end,
+		})
+	end
+
+	RenderPickerContents()
+	pf:Show()
+	if UI.BringToFront then UI:BringToFront(pf) end
+end
+
+function PluribusRaidCommand:PostExchangeOrder(kind, itemText, qty, priceText, note, category, itemID, itemLink)
+	local rawText = tostring(itemText or "")
+	local resolvedID = tonumber(itemID) or ExtractItemIDFromText(itemLink) or ExtractItemIDFromText(rawText)
+	local cleanName = StripLinkToName(rawText)
+	if cleanName == "" and resolvedID and _G.PluribusUtils then
+		cleanName = (_G.PluribusUtils:GetItemInfo(resolvedID)) or ("Item #" .. tostring(resolvedID))
+	end
+	if cleanName == "" then return false end
+
+	if resolvedID and not itemLink and _G.PluribusUtils then
+		local _, lk = _G.PluribusUtils:GetItemInfo(resolvedID)
+		itemLink = lk
+	end
+
+	local me = GetShortPlayerName()
+	local myClass = GetMyClassFile()
+	local k = tostring(kind or "WTS"):upper()
+	local cat = (category and category ~= "" and category ~= "ALL" and category ~= "MINE") and category or DetectItemCategory(resolvedID, k)
+	local pTxt = tostring(priceText or ""):match("^%s*(.-)%s*$")
+	if k == "FREE" then
+		pTxt = "Gratis"
+	elseif pTxt == "" then
+		pTxt = "VB"
+	end
+
 	local post = {
-		id = tostring(time()) .. "_" .. tostring(math.random(100, 999)),
+		id = string.format("%s_%d_%d", me:sub(1, 8), time(), math.random(100, 999)),
 		author = me,
-		kind = kind or "WTS",
-		itemText = itemText:sub(1, 48),
-		qty = math.max(1, tonumber(qty) or 1),
-		priceText = tostring(priceText or "VB"):sub(1, 20),
-		note = tostring(note or ""):sub(1, 48),
+		authorClass = myClass,
+		kind = k,
+		category = cat,
+		itemID = resolvedID or 0,
+		itemLink = itemLink,
+		itemText = cleanName:sub(1, 52),
+		qty = math.max(1, math.floor(tonumber(qty) or 1)),
+		priceText = pTxt:sub(1, 20),
+		priceCopper = ParsePriceToCopper(pTxt),
+		note = tostring(note or ""):sub(1, 56),
 		ts = time(),
 	}
 	table.insert(self.config.exchangePosts, 1, post)
-	while #self.config.exchangePosts > 60 do table.remove(self.config.exchangePosts) end
+	while #self.config.exchangePosts > 80 do table.remove(self.config.exchangePosts) end
 	self:SaveConfig()
-
-	if _G.PluribusHive and _G.PluribusHive.Send then
-		local wire = string.format("%s|%s|%d|%s|%s", post.kind, post.itemText:gsub("|", ""), post.qty, post.priceText:gsub("|", ""), post.note:gsub("|", ""))
-		pcall(_G.PluribusHive.Send, _G.PluribusHive, "GEX", wire, "GUILD")
-	end
+	self:BroadcastExchangePost(post)
 	return true
+end
+
+function PluribusRaidCommand:BroadcastExchangePost(post)
+	if not post or not (_G.PluribusHive and _G.PluribusHive.Send) then return end
+	local function Clean(s) return tostring(s or ""):gsub("|", "/"):gsub("[\r\n]+", " ") end
+	local wire = table.concat({
+		Clean(post.id),
+		Clean(post.kind),
+		Clean(post.category or "MATS"),
+		tostring(tonumber(post.itemID) or 0),
+		Clean(post.itemText),
+		tostring(post.qty or 1),
+		Clean(post.priceText or "VB"),
+		Clean(post.note or ""),
+		tostring(post.ts or time()),
+		Clean(post.authorClass or "WARRIOR"),
+	}, "|")
+	pcall(_G.PluribusHive.Send, _G.PluribusHive, "GEX", wire, "GUILD")
+end
+
+function PluribusRaidCommand:RemoveExchangePost(postId, broadcast)
+	if not postId then return false end
+	local removed = false
+	for i = #(self.config.exchangePosts or {}), 1, -1 do
+		if self.config.exchangePosts[i].id == postId then
+			table.remove(self.config.exchangePosts, i)
+			removed = true
+			break
+		end
+	end
+	if removed then
+		self:SaveConfig()
+		if broadcast and _G.PluribusHive and _G.PluribusHive.Send then
+			pcall(_G.PluribusHive.Send, _G.PluribusHive, "GEX_DEL", tostring(postId), "GUILD")
+		end
+	end
+	return removed
+end
+
+function PluribusRaidCommand:RequestExchangeSync()
+	if _G.PluribusHive and _G.PluribusHive.Send then
+		pcall(_G.PluribusHive.Send, _G.PluribusHive, "GEX_REQ", GetShortPlayerName(), "GUILD")
+	end
 end
 
 function PluribusRaidCommand:HandleIncomingExchange(sender, payload)
 	if not sender or not payload then return end
-	local kind, itemText, qtyStr, priceText, note = tostring(payload):match("^([^|]+)|([^|]+)|([^|]+)|([^|]*)|(.*)$")
-	if not kind or not itemText then return end
 	local short = tostring(sender):gsub("%-.+$", "")
-	table.insert(self.config.exchangePosts, 1, {
-		id = tostring(time()) .. "_" .. short,
-		author = short,
-		kind = kind,
-		itemText = itemText,
-		qty = tonumber(qtyStr) or 1,
-		priceText = priceText ~= "" and priceText or "VB",
-		note = note or "",
-		ts = time(),
-	})
-	while #self.config.exchangePosts > 60 do table.remove(self.config.exchangePosts) end
+	if short == GetShortPlayerName() then return end
+
+	local parts = {}
+	local startIdx = 1
+	local body = tostring(payload)
+	while true do
+		local sep = body:find("|", startIdx, true)
+		if sep then
+			table.insert(parts, body:sub(startIdx, sep - 1))
+			startIdx = sep + 1
+		else
+			table.insert(parts, body:sub(startIdx))
+			break
+		end
+	end
+
+	local post
+	if #parts >= 8 then
+		-- v2 enriched GTC packet
+		local itemID = tonumber(parts[4]) or 0
+		local _, iLink = itemID > 0 and _G.PluribusUtils and _G.PluribusUtils:GetItemInfo(itemID) or nil, nil
+		post = {
+			id = parts[1],
+			author = short,
+			authorClass = (parts[10] and parts[10] ~= "") and parts[10] or LookupMemberClass(short),
+			kind = parts[2] or "WTS",
+			category = (parts[3] and parts[3] ~= "") and parts[3] or DetectItemCategory(itemID, parts[2]),
+			itemID = itemID,
+			itemLink = iLink,
+			itemText = parts[5] or "",
+			qty = math.max(1, tonumber(parts[6]) or 1),
+			priceText = (parts[7] and parts[7] ~= "") and parts[7] or "VB",
+			priceCopper = ParsePriceToCopper(parts[7]),
+			note = parts[8] or "",
+			ts = tonumber(parts[9]) or time(),
+		}
+	elseif #parts >= 5 then
+		-- Legacy 5-field compatibility
+		post = {
+			id = tostring(time()) .. "_" .. short .. "_" .. tostring(parts[2]):sub(1, 8),
+			author = short,
+			authorClass = LookupMemberClass(short),
+			kind = parts[1] or "WTS",
+			category = DetectItemCategory(nil, parts[1]),
+			itemID = 0,
+			itemText = parts[2] or "",
+			qty = math.max(1, tonumber(parts[3]) or 1),
+			priceText = (parts[4] and parts[4] ~= "") and parts[4] or "VB",
+			priceCopper = ParsePriceToCopper(parts[4]),
+			note = parts[5] or "",
+			ts = time(),
+		}
+	else
+		return
+	end
+	if not post.itemText or post.itemText == "" then return end
+
+	-- Deduplicate by id
+	for i, existing in ipairs(self.config.exchangePosts or {}) do
+		if existing.id == post.id then
+			self.config.exchangePosts[i] = post
+			self:SaveConfig()
+			self:NotifyExchangeRefresh()
+			return
+		end
+	end
+	table.insert(self.config.exchangePosts, 1, post)
+	while #self.config.exchangePosts > 80 do table.remove(self.config.exchangePosts) end
 	self:SaveConfig()
+	self:NotifyExchangeRefresh()
+end
+
+function PluribusRaidCommand:HandleIncomingExchangeDelete(sender, postId)
+	if not postId or postId == "" then return end
+	if self:RemoveExchangePost(tostring(postId), false) then
+		self:NotifyExchangeRefresh()
+	end
+end
+
+function PluribusRaidCommand:HandleIncomingExchangeSyncRequest(sender)
+	local short = tostring(sender or ""):gsub("%-.+$", "")
+	local me = GetShortPlayerName()
+	if short == "" or short == me then return end
+	-- Share up to 6 of our own recent active listings so the requester gets a fresh marketplace
+	local sent = 0
+	for _, post in ipairs(self.config.exchangePosts or {}) do
+		if post.author == me and sent < 6 then
+			self:BroadcastExchangePost(post)
+			sent = sent + 1
+		end
+	end
+end
+
+function PluribusRaidCommand:NotifyExchangeRefresh()
 	if self.window and self.window:IsVisible() and self.activeTab == "exchange" then
 		self:RefreshWindow()
+	end
+	if _G.PluribusMainWindow and _G.PluribusMainWindow:IsVisible()
+		and _G.PluribusMainFrame and _G.PluribusMainFrame.currentTab == "Market & Tools"
+		and _G.PluribusMainFrame.toolsSubTab == "exchange" then
+		_G.PluribusMainFrame:ShowTab(_G.PluribusMainWindow, "Market & Tools")
 	end
 end
 
 -- ============================================================================
--- 4. CORELOOTMANAGER (CLM) BRIDGE: BOSS AWARDS, STANDBY BENCH & AUCTION
+-- 4. CORELOOTMANAGER (CLM) ENGINE: ROSTER, BOSS AWARDS, STANDBY & LIVE AUCTION
 -- ============================================================================
+function PluribusRaidCommand:GetCurrentGroupRoster()
+	local list = {}
+	local inGroupSet = {}
+	local function AddUnit(u, roleTag)
+		if not (UnitExists and UnitExists(u)) then return end
+		local nm = UnitName and UnitName(u)
+		if not nm then return end
+		local short = tostring(nm):gsub("%-.+$", "")
+		if short == "" or inGroupSet[short] then return end
+		local _, cls = UnitClass and UnitClass(u)
+		inGroupSet[short] = true
+		table.insert(list, {
+			name = short,
+			class = cls or LookupMemberClass(short),
+			status = roleTag,
+			online = (UnitIsConnected and UnitIsConnected(u) ~= false) or true,
+		})
+	end
+
+	if IsInRaid and IsInRaid() then
+		local n = (GetNumGroupMembers and GetNumGroupMembers()) or (GetNumRaidMembers and GetNumRaidMembers()) or 0
+		for i = 1, math.min(40, n) do AddUnit("raid" .. i, "RAID") end
+	elseif IsInGroup and IsInGroup() then
+		AddUnit("player", "PARTY")
+		for i = 1, 4 do AddUnit("party" .. i, "PARTY") end
+	else
+		AddUnit("player", "SOLO")
+	end
+
+	-- Append Standby Bench members not already in Raid
+	for nm in pairs(self.config.clmStandby or {}) do
+		if not inGroupSet[nm] then
+			inGroupSet[nm] = true
+			table.insert(list, {
+				name = nm,
+				class = LookupMemberClass(nm),
+				status = "STANDBY",
+				online = true,
+			})
+		end
+	end
+
+	-- Append tracked DKP raiders from OfficerDashboard so you always see the full guild DKP table
+	if _G.PluribusOfficerDashboard and _G.PluribusOfficerDashboard.GetRankedDKP then
+		local ranked = _G.PluribusOfficerDashboard:GetRankedDKP()
+		for _, p in ipairs(ranked or {}) do
+			if p.name and not inGroupSet[p.name] then
+				inGroupSet[p.name] = true
+				table.insert(list, {
+					name = p.name,
+					class = (p.class and p.class ~= "UNKNOWN") and p.class or LookupMemberClass(p.name),
+					status = "GUILD",
+					online = false,
+				})
+			end
+		end
+	end
+
+	-- Attach live DKP/EP from OfficerDashboard
+	for _, entry in ipairs(list) do
+		local ep, gp, prio = 0, 100, 0
+		if _G.PluribusOfficerDashboard and _G.PluribusOfficerDashboard.GetPlayerDKP then
+			ep, gp, prio = _G.PluribusOfficerDashboard:GetPlayerDKP(entry.name)
+		end
+		entry.dkp = math.floor(ep or 0)
+		entry.gp = math.floor(gp or 100)
+		entry.prio = prio or 0
+	end
+
+	local order = { RAID = 1, PARTY = 1, SOLO = 1, STANDBY = 2, GUILD = 3 }
+	table.sort(list, function(a, b)
+		local oa, ob = order[a.status] or 9, order[b.status] or 9
+		if oa ~= ob then return oa < ob end
+		if a.dkp ~= b.dkp then return a.dkp > b.dkp end
+		return a.name < b.name
+	end)
+	return list, inGroupSet
+end
+
+function PluribusRaidCommand:GetStandbyCandidates()
+	local _, inGroupSet = self:GetCurrentGroupRoster()
+	local out = {}
+	local seen = {}
+	if _G.PluribusHive and _G.PluribusHive.GetGuildMemberRoster then
+		local roster = _G.PluribusHive:GetGuildMemberRoster()
+		for _, m in ipairs(roster or {}) do
+			if m.name and m.online and not self.config.clmStandby[m.name] and not inGroupSet[m.name] then
+				seen[m.name] = true
+				table.insert(out, { name = m.name, class = m.class or "WARRIOR", level = m.level or 60, zone = m.zone or "" })
+			end
+		end
+	elseif GetNumGuildMembers and GetGuildRosterInfo then
+		local n = GetNumGuildMembers() or 0
+		for i = 1, n do
+			local full, _, _, lvl, _, zone, _, _, online, _, cls = GetGuildRosterInfo(i)
+			if full and online then
+				local short = tostring(full):gsub("%-.+$", "")
+				if short ~= "" and not self.config.clmStandby[short] and not inGroupSet[short] and not seen[short] then
+					seen[short] = true
+					table.insert(out, { name = short, class = cls or "WARRIOR", level = lvl or 60, zone = zone or "" })
+				end
+			end
+		end
+	end
+	table.sort(out, function(a, b) return a.name < b.name end)
+	return out
+end
+
 function PluribusRaidCommand:AwardRaidPoints(points, reason)
 	points = tonumber(points) or 10
 	reason = tostring(reason or "Raid Boss Kill")
@@ -286,6 +880,13 @@ function PluribusRaidCommand:AwardRaidPoints(points, reason)
 		local n = (GetNumGroupMembers and GetNumGroupMembers()) or (GetNumRaidMembers and GetNumRaidMembers()) or 0
 		for i = 1, math.min(40, n) do
 			local nm = UnitName and UnitName("raid" .. i)
+			if nm then recipients[nm:gsub("%-.+$", "")] = true end
+		end
+	elseif IsInGroup and IsInGroup() then
+		local me = UnitName and UnitName("player")
+		if me then recipients[me:gsub("%-.+$", "")] = true end
+		for i = 1, 4 do
+			local nm = UnitName and UnitName("party" .. i)
 			if nm then recipients[nm:gsub("%-.+$", "")] = true end
 		end
 	else
@@ -304,9 +905,319 @@ function PluribusRaidCommand:AwardRaidPoints(points, reason)
 		end
 	end
 	if _G.PluribusUIFramework then
-		_G.PluribusUIFramework:ShowNotification(string.format("CLM Punkte vergeben: +%d DKP an %d Spieler (inkl. Standby) — %s", points, count, reason), 3.0)
+		_G.PluribusUIFramework:ShowNotification(string.format("CLM Punkte vergeben: %+d DKP an %d Spieler (inkl. Standby) - %s", points, count, reason), 3.0)
 	end
+	self:NotifyCLMRefresh()
 	return count
+end
+
+function PluribusRaidCommand:StartCLMAuction(itemText, itemID, itemLink, minBid, duration)
+	local resolvedID = tonumber(itemID) or ExtractItemIDFromText(itemLink) or ExtractItemIDFromText(itemText)
+	local cleanName = StripLinkToName(itemText)
+	if cleanName == "" and resolvedID and _G.PluribusUtils then
+		cleanName = (_G.PluribusUtils:GetItemInfo(resolvedID)) or ("Item #" .. tostring(resolvedID))
+	end
+	if cleanName == "" then
+		if _G.PluribusUIFramework then
+			_G.PluribusUIFramework:ShowNotification("|cfff87171Bitte wähle zuerst ein Item aus Tasche/Loot oder füge einen Item-Link ein.|r", 2.6)
+		end
+		return false
+	end
+	if resolvedID and not itemLink and _G.PluribusUtils then
+		local _, lk = _G.PluribusUtils:GetItemInfo(resolvedID)
+		itemLink = lk
+	end
+
+	local me = GetShortPlayerName()
+	local dur = math.max(15, math.min(180, tonumber(duration) or 45))
+	local mBid = math.max(0, math.floor(tonumber(minBid) or 10))
+	local auc = {
+		id = string.format("AUC_%d_%d", time(), math.random(100, 999)),
+		host = me,
+		itemID = resolvedID or 0,
+		itemLink = itemLink,
+		itemText = cleanName:sub(1, 56),
+		minBid = mBid,
+		duration = dur,
+		endsAt = time() + dur,
+		bids = {},
+	}
+	self.activeAuction = auc
+
+	if _G.PluribusHive and _G.PluribusHive.Send then
+		local ch = (IsInRaid and IsInRaid()) and "RAID" or "GUILD"
+		local wire = table.concat({
+			auc.id,
+			tostring(auc.itemID),
+			auc.itemText:gsub("|", "/"),
+			tostring(auc.minBid),
+			tostring(dur),
+		}, "|")
+		pcall(_G.PluribusHive.Send, _G.PluribusHive, "CLM_AUC", wire, ch)
+	end
+
+	if _G.PluribusUIFramework then
+		_G.PluribusUIFramework:ShowNotification(string.format("|cff4ade80CLM Auktion gestartet:|r %s (Min %d DKP, %ds)", auc.itemText, mBid, dur), 3.0)
+	end
+	self:ShowCLMBidPopup(auc)
+	self:NotifyCLMRefresh()
+	return true
+end
+
+function PluribusRaidCommand:SubmitCLMBid(amount)
+	local auc = self.activeAuction
+	if not auc then return false end
+	local me = GetShortPlayerName()
+	local myDkp = 0
+	if _G.PluribusOfficerDashboard and _G.PluribusOfficerDashboard.GetPlayerDKP then
+		myDkp = math.floor((_G.PluribusOfficerDashboard:GetPlayerDKP(me)) or 0)
+	end
+	local amt = math.floor(tonumber(amount) or 0)
+	if amt >= 0 and amt < (auc.minBid or 0) then
+		if _G.PluribusUIFramework then
+			_G.PluribusUIFramework:ShowNotification(string.format("|cfffbbf24Mindestgebot ist %d DKP.|r", auc.minBid or 0), 2.2)
+		end
+		return false
+	end
+
+	auc.bids[me] = {
+		player = me,
+		amount = amt, -- -1 means PASS
+		dkp = myDkp,
+		class = GetMyClassFile(),
+		ts = time(),
+	}
+	if _G.PluribusHive and _G.PluribusHive.Send then
+		local ch = (IsInRaid and IsInRaid()) and "RAID" or "GUILD"
+		local wire = table.concat({ auc.id, tostring(amt), tostring(myDkp), GetMyClassFile() }, "|")
+		pcall(_G.PluribusHive.Send, _G.PluribusHive, "CLM_BID", wire, ch)
+	end
+	self:RefreshCLMBidPopup()
+	self:NotifyCLMRefresh()
+	return true
+end
+
+function PluribusRaidCommand:AwardCLMLoot(winnerName, cost, itemText, itemID, itemLink, reason)
+	local winner = tostring(winnerName or ""):gsub("%-.+$", "")
+	if winner == "" then return false end
+	local resolvedName = StripLinkToName(itemText)
+	if resolvedName == "" and itemID and _G.PluribusUtils then
+		resolvedName = (_G.PluribusUtils:GetItemInfo(itemID)) or ("Item #" .. tostring(itemID))
+	end
+	if resolvedName == "" then resolvedName = "Raid-Item" end
+	local dkpCost = math.max(0, math.floor(tonumber(cost) or 0))
+
+	if _G.PluribusOfficerDashboard and _G.PluribusOfficerDashboard.AwardLootWithDKP then
+		_G.PluribusOfficerDashboard:AwardLootWithDKP(winner, resolvedName, itemLink, dkpCost, reason or "CLM Vergabe")
+	end
+
+	local aucId = self.activeAuction and self.activeAuction.id or "DIRECT"
+	if _G.PluribusHive and _G.PluribusHive.Send then
+		local ch = (IsInRaid and IsInRaid()) and "RAID" or "GUILD"
+		local wire = table.concat({ aucId, winner, tostring(dkpCost), resolvedName:gsub("|", "/") }, "|")
+		pcall(_G.PluribusHive.Send, _G.PluribusHive, "CLM_END", wire, ch)
+	end
+
+	self.activeAuction = nil
+	if self.bidPopup then self.bidPopup:Hide() end
+
+	if _G.PluribusUIFramework then
+		_G.PluribusUIFramework:ShowNotification(string.format("|cff4ade80Loot vergeben:|r %s -> |cfffbbf24%s|r (%d DKP)", resolvedName, winner, dkpCost), 3.4)
+	end
+	self:NotifyCLMRefresh()
+	return true
+end
+
+function PluribusRaidCommand:CancelCLMAuction()
+	if not self.activeAuction then return end
+	local aucId = self.activeAuction.id
+	self.activeAuction = nil
+	if self.bidPopup then self.bidPopup:Hide() end
+	if _G.PluribusHive and _G.PluribusHive.Send then
+		local ch = (IsInRaid and IsInRaid()) and "RAID" or "GUILD"
+		pcall(_G.PluribusHive.Send, _G.PluribusHive, "CLM_END", aucId .. "||0|Abgebrochen", ch)
+	end
+	self:NotifyCLMRefresh()
+end
+
+function PluribusRaidCommand:GetHighestCLMBid(auc)
+	auc = auc or self.activeAuction
+	if not auc then return 0, nil end
+	local hi, who = 0, nil
+	for _, b in pairs(auc.bids or {}) do
+		if (b.amount or -1) > hi then
+			hi = b.amount
+			who = b.player
+		end
+	end
+	return hi, who
+end
+
+function PluribusRaidCommand:ShowCLMBidPopup(auc)
+	local UI = _G.PluribusUIFramework
+	if not UI or not auc then return end
+	local bp = self.bidPopup
+	if not bp then
+		bp = UI:CreateFrame("PluribusCLMBidPopup", UIParent, 336, 178, "CLM Loot-Auktion")
+		bp:SetPoint("TOP", UIParent, "TOP", 0, -130)
+		bp:SetFrameStrata("DIALOG")
+		bp:SetScript("OnUpdate", function(selfF, elapsed)
+			selfF._acc = (selfF._acc or 0) + (elapsed or 0)
+			if selfF._acc < 0.25 then return end
+			selfF._acc = 0
+			local a = PluribusRaidCommand.activeAuction
+			if not a then selfF:Hide(); return end
+			local rem = math.max(0, (a.endsAt or 0) - time())
+			if selfF._timerBar then
+				local pct = math.max(0, math.min(100, (rem / math.max(1, a.duration or 45)) * 100))
+				selfF._timerBar:SetBarData(pct, rem > 0 and ("Verbleibend: " .. rem .. "s") or "Zeit abgelaufen (Warte auf Vergabe)", "", 0.22, 0.74, 0.97)
+			end
+		end)
+		if UI.MakeResizable then
+			UI:MakeResizable(bp, {
+				storageKey = "PluribusCLMBidPopup",
+				minWidth = 310,
+				minHeight = 166,
+				maxWidth = 680,
+				maxHeight = 320,
+				defaultWidth = 336,
+				defaultHeight = 178,
+				onResize = function(_, _, isFinal)
+					if isFinal and bp:IsShown() then
+						PluribusRaidCommand:RefreshCLMBidPopup()
+					end
+				end,
+			})
+		end
+		self.bidPopup = bp
+	end
+	self:RefreshCLMBidPopup()
+	bp:Show()
+	if UI.BringToFront then UI:BringToFront(bp) end
+end
+
+function PluribusRaidCommand:RefreshCLMBidPopup()
+	local bp = self.bidPopup
+	local auc = self.activeAuction
+	local UI = _G.PluribusUIFramework
+	if not bp or not UI or not auc then return end
+	local c = bp.content
+	UI:ClearContainer(c)
+	local bw = math.max(300, math.floor((bp:GetWidth() or 336) + 0.5))
+
+	local slot = UI:CreateItemSlot(c, 36, { itemID = auc.itemID, link = auc.itemLink, quality = 4 })
+	slot:SetPoint("TOPLEFT", c, "TOPLEFT", 10, -8)
+
+	local iLbl = UI:CreateLabel(c, "|cffa335ee" .. tostring(auc.itemText or "Item"):sub(1, math.max(24, math.floor((bw - 70) / 7))) .. "|r", 1, 1, 1, "GameFontNormal")
+	iLbl:SetPoint("TOPLEFT", slot, "TOPRIGHT", 8, -2)
+
+	local hi, hiWho = self:GetHighestCLMBid(auc)
+	local me = GetShortPlayerName()
+	local myDkp = (_G.PluribusOfficerDashboard and _G.PluribusOfficerDashboard.GetPlayerDKP) and math.floor(_G.PluribusOfficerDashboard:GetPlayerDKP(me) or 0) or 0
+	local hiTxt = hiWho and string.format("Höchstgebot: |cff4ade80%d DKP|r (%s)", hi, hiWho) or string.format("Mindestgebot: |cfffbbf24%d DKP|r (noch keine Gebote)", auc.minBid or 0)
+	local subLbl = UI:CreateLabel(c, hiTxt .. "  |cff94a3b8Dein DKP: " .. myDkp .. "|r", 1, 1, 1, "GameFontHighlightSmall")
+	subLbl:SetPoint("BOTTOMLEFT", slot, "BOTTOMRIGHT", 8, 2)
+	subLbl:SetWidth(math.max(220, bw - 72))
+	if subLbl.SetWordWrap then subLbl:SetWordWrap(false) end
+
+	local tBar = UI:CreateStatusBar(c, math.max(280, bw - 24), 16, 0.22, 0.74, 0.97)
+	tBar:SetPoint("TOPLEFT", slot, "BOTTOMLEFT", 0, -8)
+	tBar:SetPoint("TOPRIGHT", c, "TOPRIGHT", -12, -52)
+	local rem = math.max(0, (auc.endsAt or 0) - time())
+	tBar:SetBarData(math.max(0, math.min(100, (rem / math.max(1, auc.duration or 45)) * 100)), "Verbleibend: " .. rem .. "s", "", 0.22, 0.74, 0.97)
+	bp._timerBar = tBar
+
+	local nextBid = math.max(auc.minBid or 10, hi > 0 and (hi + 5) or (auc.minBid or 10))
+	local bidBox = UI:CreateInputBox(c, 64, 24)
+	bidBox:SetPoint("TOPLEFT", tBar, "BOTTOMLEFT", 0, -10)
+	bidBox:SetText(tostring(nextBid))
+
+	local bidBtn = UI:CreateButton(c, "Bieten", 74, 24, function()
+		PluribusRaidCommand:SubmitCLMBid(tonumber(bidBox:GetText()) or nextBid)
+	end, true)
+	bidBtn:SetPoint("LEFT", bidBox, "RIGHT", 6, 0)
+
+	local quickBtn = UI:CreateButton(c, "+5 (" .. nextBid .. ")", 78, 24, function()
+		PluribusRaidCommand:SubmitCLMBid(nextBid)
+	end)
+	quickBtn:SetPoint("LEFT", bidBtn, "RIGHT", 5, 0)
+
+	local passBtn = UI:CreateButton(c, "Passen", 66, 24, function()
+		PluribusRaidCommand:SubmitCLMBid(-1)
+		bp:Hide()
+	end)
+	passBtn:SetPoint("LEFT", quickBtn, "RIGHT", 5, 0)
+
+	local myBid = auc.bids and auc.bids[me]
+	local stText = myBid and (myBid.amount < 0 and "|cff94a3b8Du hast gepasst.|r" or ("|cff4ade80Dein Gebot: " .. myBid.amount .. " DKP|r")) or ("|cff94a3b8Leitung: " .. tostring(auc.host or "Raidleiter") .. "|r")
+	local stLbl = UI:CreateLabel(c, stText, 1, 1, 1, "GameFontHighlightSmall")
+	stLbl:SetPoint("BOTTOMLEFT", c, "BOTTOMLEFT", 10, 8)
+end
+
+function PluribusRaidCommand:HandleIncomingCLMAuction(sender, payload)
+	local short = tostring(sender or ""):gsub("%-.+$", "")
+	if short == GetShortPlayerName() then return end
+	local id, idStr, iName, minStr, durStr = tostring(payload or ""):match("^([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)$")
+	if not id or not iName then return end
+	local itemID = tonumber(idStr) or 0
+	local _, iLink = itemID > 0 and _G.PluribusUtils and _G.PluribusUtils:GetItemInfo(itemID) or nil, nil
+	local dur = math.max(15, tonumber(durStr) or 45)
+	self.activeAuction = {
+		id = id,
+		host = short,
+		itemID = itemID,
+		itemLink = iLink,
+		itemText = iName,
+		minBid = tonumber(minStr) or 0,
+		duration = dur,
+		endsAt = time() + dur,
+		bids = {},
+	}
+	self:ShowCLMBidPopup(self.activeAuction)
+	self:NotifyCLMRefresh()
+end
+
+function PluribusRaidCommand:HandleIncomingCLMBid(sender, payload)
+	local auc = self.activeAuction
+	if not auc then return end
+	local short = tostring(sender or ""):gsub("%-.+$", "")
+	if short == "" or short == GetShortPlayerName() then return end
+	local id, amtStr, dkpStr, cls = tostring(payload or ""):match("^([^|]+)|([^|]+)|([^|]+)|(.*)$")
+	if not id or id ~= auc.id then return end
+	auc.bids[short] = {
+		player = short,
+		amount = tonumber(amtStr) or 0,
+		dkp = tonumber(dkpStr) or 0,
+		class = (cls and cls ~= "") and cls or LookupMemberClass(short),
+		ts = time(),
+	}
+	self:RefreshCLMBidPopup()
+	self:NotifyCLMRefresh()
+end
+
+function PluribusRaidCommand:HandleIncomingCLMEnd(sender, payload)
+	local short = tostring(sender or ""):gsub("%-.+$", "")
+	if short == GetShortPlayerName() then return end
+	local id, winner, costStr, itemName = tostring(payload or ""):match("^([^|]+)|([^|]*)|([^|]*)|(.*)$")
+	if self.activeAuction and (not id or id == self.activeAuction.id) then
+		self.activeAuction = nil
+		if self.bidPopup then self.bidPopup:Hide() end
+	end
+	if winner and winner ~= "" and _G.PluribusUIFramework then
+		_G.PluribusUIFramework:ShowNotification(string.format("|cfffbbf24CLM Vergabe:|r %s geht an |cff4ade80%s|r (%d DKP)", tostring(itemName or "Item"), winner, tonumber(costStr) or 0), 3.2)
+	end
+	self:NotifyCLMRefresh()
+end
+
+function PluribusRaidCommand:NotifyCLMRefresh()
+	if self.window and self.window:IsVisible() and self.activeTab == "clm" then
+		self:RefreshWindow()
+	end
+	if _G.PluribusMainWindow and _G.PluribusMainWindow:IsVisible()
+		and _G.PluribusMainFrame and _G.PluribusMainFrame.currentTab == "Guild Hub"
+		and _G.PluribusMainFrame.hubSubTab == "clm" then
+		_G.PluribusMainFrame:ShowTab(_G.PluribusMainWindow, "Guild Hub")
+	end
 end
 
 -- ============================================================================
@@ -491,185 +1402,15 @@ function PluribusRaidCommand:RefreshWindow()
 		end
 		sc:SetHeight(math.max(400, math.abs(sy) + 12))
 
-	-- TAB 3: GUILD EXCHANGE (GUILD TRADE CENTER PARITY)
+	-- TAB 3: GUILD EXCHANGE (GUILD TRADE CENTER STYLE)
 	elseif tab == "exchange" then
-		local postCard = UI:CreateSection(p, "Neues Gilden-Angebot / Crafting-Auftrag (Guild Exchange)", w, 74)
-		postCard:SetPoint("TOPLEFT", p, "TOPLEFT", 2, -2)
+		local h = math.max(380, math.floor((f:GetHeight() or 520) - 82))
+		self:RenderExchangeInto(p, w, h, function() PluribusRaidCommand:RefreshWindow() end)
 
-		local kindSel = "WTS"
-		local kindBtn
-		kindBtn = UI:CreateButton(postCard, "Typ: WTS", 78, 22, function()
-			local order = { WTS = "WTB", WTB = "CRAFT", CRAFT = "FREE", FREE = "WTS" }
-			kindSel = order[kindSel] or "WTS"
-			kindBtn:SetText("Typ: " .. kindSel)
-		end)
-		kindBtn:SetPoint("TOPLEFT", postCard, "TOPLEFT", 10, -28)
-
-		local itemBox = UI:CreateInputBox(postCard, 210, 22)
-		itemBox:SetPoint("LEFT", kindBtn, "RIGHT", 6, 0)
-		itemBox:SetText("Item / Rezeptname")
-
-		local qtyBox = UI:CreateInputBox(postCard, 44, 22)
-		qtyBox:SetPoint("LEFT", itemBox, "RIGHT", 6, 0)
-		qtyBox:SetText("1")
-
-		local priceBox = UI:CreateInputBox(postCard, 92, 22)
-		priceBox:SetPoint("LEFT", qtyBox, "RIGHT", 6, 0)
-		priceBox:SetText("20g / Gratis")
-
-		local noteBox = UI:CreateInputBox(postCard, 134, 22)
-		noteBox:SetPoint("LEFT", priceBox, "RIGHT", 6, 0)
-		noteBox:SetText("Notiz")
-
-		local sendBtn = UI:CreateButton(postCard, "Posten", 96, 22, function()
-			if PluribusRaidCommand:PostExchangeOrder(kindSel, itemBox:GetText(), qtyBox:GetText(), priceBox:GetText(), noteBox:GetText()) then
-				PluribusRaidCommand:RefreshWindow()
-			end
-		end, true)
-		sendBtn:SetPoint("LEFT", noteBox, "RIGHT", 6, 0)
-
-		-- Filter pills
-		local fx = 2
-		for _, flt in ipairs({ "ALL", "WTS", "WTB", "CRAFT", "FREE" }) do
-			local fb = UI:CreateButton(p, flt, 76, 20, function()
-				PluribusRaidCommand.exchangeFilter = flt
-				PluribusRaidCommand:RefreshWindow()
-			end)
-			fb:SetPoint("TOPLEFT", p, "TOPLEFT", fx, -82)
-			if fb.SetActiveState then fb:SetActiveState(self.exchangeFilter == flt) end
-			fx = fx + 80
-		end
-
-		local scroll = UI:CreateScrollFrame(p, "PluribusGuildExchangeScroll", w, 336)
-		scroll:SetPoint("TOPLEFT", p, "TOPLEFT", 2, -108)
-		local sc = scroll.content
-		local sy = -4
-		local shown = 0
-		for idx, post in ipairs(self.config.exchangePosts or {}) do
-			if self.exchangeFilter == "ALL" or post.kind == self.exchangeFilter then
-				shown = shown + 1
-				local row = UI:CreateListRow(sc, w - 26, 30, shown)
-				row:SetPoint("TOPLEFT", sc, "TOPLEFT", 2, sy)
-				local kCol = post.kind == "FREE" and "|cff4ade80" or (post.kind == "WTB" and "|cfffbbf24" or (post.kind == "CRAFT" and "|cffa855f7" or "|cff38bdf8"))
-				local l1 = UI:CreateLabel(row, string.format("%s[%s]|r |cffffffff%dx %s|r  |cffffd700(%s)|r  |cff94a3b8von %s · %s|r",
-					kCol, post.kind, post.qty or 1, post.itemText, post.priceText or "VB", post.author, post.note or ""), 1, 1, 1, "GameFontHighlightSmall")
-				l1:SetPoint("LEFT", row, "LEFT", 8, 0)
-				l1:SetPoint("RIGHT", row, "RIGHT", -110, 0)
-				if l1.SetWordWrap then l1:SetWordWrap(false) end
-
-				local wBtn = UI:CreateButton(row, "Flüstern", 72, 20, function()
-					if SendChatMessage and not (InCombatLockdown and InCombatLockdown()) then
-						pcall(SendChatMessage, string.format("[Gilden-Markt] Interesse an: %s (%dx %s)", post.kind, post.qty or 1, post.itemText), "WHISPER", nil, post.author)
-					end
-				end)
-				wBtn:SetPoint("RIGHT", row, "RIGHT", -32, 0)
-
-				local dBtn = UI:CreateButton(row, "X", 22, 20, function()
-					table.remove(PluribusRaidCommand.config.exchangePosts, idx)
-					PluribusRaidCommand:SaveConfig()
-					PluribusRaidCommand:RefreshWindow()
-				end)
-				dBtn:SetPoint("RIGHT", row, "RIGHT", -6, 0)
-				sy = sy - 32
-			end
-		end
-		if shown == 0 then
-			local empty = UI:CreateLabel(sc, "Noch keine Gilden-Angebote oder Crafting-Aufträge vorhanden. Erstelle oben deinen ersten Eintrag!", 0.68, 0.76, 0.86)
-			empty:SetPoint("TOPLEFT", sc, "TOPLEFT", 8, -10)
-		end
-		sc:SetHeight(math.max(320, math.abs(sy) + 12))
-
-	-- TAB 4: CORELOOTMANAGER (CLM) BRIDGE — BOSS AWARDS, STANDBY BENCH & LOOT AUCTION
+	-- TAB 4: CORELOOTMANAGER (CLM) UNIFIED COCKPIT
 	elseif tab == "clm" then
-		local topCard = UI:CreateSection(p, "CoreLootManager (CLM) — Raid-Punktevergabe, Auktion & Loot-Verlauf", w, 120)
-		topCard:SetPoint("TOPLEFT", p, "TOPLEFT", 2, -2)
-
-		local b1 = UI:CreateButton(topCard, "Boss-Kill Bonus (+" .. (self.config.clmBossBonus or 15) .. " DKP)", 172, 26, function()
-			PluribusRaidCommand:AwardRaidPoints(PluribusRaidCommand.config.clmBossBonus or 15, "Boss Kill")
-		end, true)
-		b1:SetPoint("TOPLEFT", topCard, "TOPLEFT", 10, -28)
-
-		local b2 = UI:CreateButton(topCard, "Pünktlichkeits-Bonus (+" .. (self.config.clmOnTimeBonus or 10) .. ")", 174, 26, function()
-			PluribusRaidCommand:AwardRaidPoints(PluribusRaidCommand.config.clmOnTimeBonus or 10, "On-Time Bonus")
-		end)
-		b2:SetPoint("LEFT", b1, "RIGHT", 6, 0)
-
-		local b3 = UI:CreateButton(topCard, "DKP / EPGP Ledger", 136, 26, function()
-			if _G.PluribusOfficerDashboard then
-				_G.PluribusOfficerDashboard.current_tab = "dkp_management"
-				_G.PluribusOfficerDashboard:Show()
-			end
-		end)
-		b3:SetPoint("LEFT", b2, "RIGHT", 6, 0)
-
-		local b4 = UI:CreateButton(topCard, "Loot-Audit", 112, 26, function()
-			if _G.PluribusOfficerDashboard then
-				_G.PluribusOfficerDashboard.current_tab = "loot_audits"
-				_G.PluribusOfficerDashboard:Show()
-			end
-		end)
-		b4:SetPoint("LEFT", b3, "RIGHT", 6, 0)
-
-		local b5 = UI:CreateButton(topCard, "Loot-Tracker öffnen", 142, 24, function()
-			local gj = _G.PluribusGearAdvisor or _G.PluribusHiveGearJudge
-			if gj and gj.ToggleLootTracker then gj:ToggleLootTracker() end
-		end)
-		b5:SetPoint("TOPLEFT", topCard, "TOPLEFT", 10, -64)
-
-		local b6 = UI:CreateButton(topCard, "Gilden-Roster (GRM)", 168, 24, function()
-			if _G.PluribusHiveGRM and _G.PluribusHiveGRM.Toggle then _G.PluribusHiveGRM:Toggle() end
-		end)
-		b6:SetPoint("LEFT", b5, "RIGHT", 6, 0)
-
-		-- Standby Bench Manager
-		local benchCard = UI:CreateSection(p, "CLM Standby-Bank (Spieler auf der Ersatzbank erhalten automatisch Raid-DKP!)", w, 314)
-		benchCard:SetPoint("TOPLEFT", topCard, "BOTTOMLEFT", 0, -10)
-
-		local sbBox = UI:CreateInputBox(benchCard, 210, 22)
-		sbBox:SetPoint("TOPLEFT", benchCard, "TOPLEFT", 10, -28)
-		local addSb = UI:CreateButton(benchCard, "+ Zur Standby-Bank", 140, 22, function()
-			local nm = sbBox:GetText():gsub("^%s+", ""):gsub("%s+$", "")
-			if nm == "" and UnitExists and UnitExists("target") and UnitIsPlayer("target") then nm = UnitName("target") end
-			if nm and nm ~= "" then
-				PluribusRaidCommand.config.clmStandby[nm:gsub("%-.+$", "")] = time()
-				PluribusRaidCommand:SaveConfig()
-				PluribusRaidCommand:RefreshWindow()
-			end
-		end, true)
-		addSb:SetPoint("LEFT", sbBox, "RIGHT", 6, 0)
-
-		local clrSb = UI:CreateButton(benchCard, "Bank leeren", 96, 22, function()
-			PluribusRaidCommand.config.clmStandby = {}
-			PluribusRaidCommand:SaveConfig()
-			PluribusRaidCommand:RefreshWindow()
-		end)
-		clrSb:SetPoint("LEFT", addSb, "RIGHT", 6, 0)
-
-		local scroll = UI:CreateScrollFrame(benchCard, "PluribusCLMStandbyScroll", w - 16, 244)
-		scroll:SetPoint("TOPLEFT", benchCard, "TOPLEFT", 8, -58)
-		local sc = scroll.content
-		local sy = -4
-		local sNames = {}
-		for nm in pairs(self.config.clmStandby or {}) do table.insert(sNames, nm) end
-		table.sort(sNames)
-		for idx, nm in ipairs(sNames) do
-			local row = UI:CreateListRow(sc, w - 42, 24, idx)
-			row:SetPoint("TOPLEFT", sc, "TOPLEFT", 2, sy)
-			local l = UI:CreateLabel(row, "|cff4ade80[Standby]|r |cffffffff" .. nm .. "|r", 1, 1, 1, "GameFontHighlightSmall")
-			l:SetPoint("LEFT", row, "LEFT", 8, 0)
-			local rm = UI:CreateButton(row, "Entfernen", 76, 18, function()
-				PluribusRaidCommand.config.clmStandby[nm] = nil
-				PluribusRaidCommand:SaveConfig()
-				PluribusRaidCommand:RefreshWindow()
-			end)
-			rm:SetPoint("RIGHT", row, "RIGHT", -6, 0)
-			sy = sy - 26
-		end
-		if #sNames == 0 then
-			local e = UI:CreateLabel(sc, "Keine Spieler auf der Standby-Bank. Trage Namen ein oder wähle ein Ziel an und klicke '+ Zur Standby-Bank'.", 0.68, 0.76, 0.86)
-			e:SetPoint("TOPLEFT", sc, "TOPLEFT", 8, -8)
-		end
-		sc:SetHeight(math.max(230, math.abs(sy) + 12))
+		local h = math.max(380, math.floor((f:GetHeight() or 520) - 82))
+		self:RenderCLMInto(p, w, h, function() PluribusRaidCommand:RefreshWindow() end)
 
 	-- TAB 5: PERSONALIZED RAID CONSUMABLES ADVISOR (Per Class, Spec & Selected Raid!)
 	elseif tab == "consumables" then
@@ -966,16 +1707,850 @@ function PluribusRaidCommand:GetRaidConsumablesForPlayer(raidKey)
 	}
 end
 
+-- ============================================================================
+-- EMBEDDABLE GUILD MARKETPLACE RENDERER (GuildTradeCenter Split-Pane Style)
+-- ============================================================================
+function PluribusRaidCommand:RenderExchangeInto(parent, width, height, onRefresh)
+	local UI = _G.PluribusUIFramework
+	if not UI or not parent then return end
+	if not self.initialized then self:Initialize() end
+	local w = math.max(600, math.floor(width or 720))
+	local h = math.max(360, math.floor(height or 410))
+	local refresh = onRefresh or function() self:RefreshWindow() end
+	local me = GetShortPlayerName()
+
+	-- Row 1: GTC Top Search & Action Bar
+	local topBar = UI:CreateCard(parent, w, 38)
+	topBar:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -2)
+
+	local sLbl = UI:CreateLabel(topBar, "Suche:", 0.78, 0.86, 0.94, "GameFontHighlightSmall")
+	sLbl:SetPoint("LEFT", topBar, "LEFT", 10, 0)
+
+	local searchBox = UI:CreateInputBox(topBar, 170, 22)
+	searchBox:SetPoint("LEFT", sLbl, "RIGHT", 6, 0)
+	searchBox:SetText(self.exchangeSearch or "")
+	searchBox:SetScript("OnEnterPressed", function(sb)
+		sb:ClearFocus()
+		PluribusRaidCommand.exchangeSearch = sb:GetText() or ""
+		refresh()
+	end)
+
+	local goBtn = UI:CreateButton(topBar, "Finden", 54, 22, function()
+		PluribusRaidCommand.exchangeSearch = searchBox:GetText() or ""
+		refresh()
+	end)
+	goBtn:SetPoint("LEFT", searchBox, "RIGHT", 4, 0)
+
+	-- Type Filter Pills (ALL | WTS | WTB | CRAFT | FREE)
+	local prevF = goBtn
+	local typeDefs = {
+		{ k = "ALL",   l = "Alle",  w = 42 },
+		{ k = "WTS",   l = "WTS",   w = 42 },
+		{ k = "WTB",   l = "WTB",   w = 42 },
+		{ k = "CRAFT", l = "CRAFT", w = 52 },
+		{ k = "FREE",  l = "FREE",  w = 44 },
+	}
+	for idx, td in ipairs(typeDefs) do
+		local tb = UI:CreateButton(topBar, td.l, td.w, 22, function()
+			PluribusRaidCommand.exchangeFilter = td.k
+			refresh()
+		end, self.exchangeFilter == td.k)
+		tb:SetPoint("LEFT", prevF, "RIGHT", idx == 1 and 8 or 3, 0)
+		prevF = tb
+	end
+
+	local newBtn = UI:CreateButton(topBar, self.exchangeShowForm and "Formular zu" or "+ Angebot", 88, 22, function()
+		PluribusRaidCommand.exchangeShowForm = not PluribusRaidCommand.exchangeShowForm
+		refresh()
+	end, not self.exchangeShowForm)
+	newBtn:SetPoint("RIGHT", topBar, "RIGHT", -8, 0)
+
+	local syncBtn = UI:CreateButton(topBar, "Sync", 46, 22, function()
+		PluribusRaidCommand:RequestExchangeSync()
+		UI:ShowNotification("|cff38bdf8Gilden-Marktplatz Sync angefragt...|r", 2.2)
+	end)
+	syncBtn:SetPoint("RIGHT", newBtn, "LEFT", -4, 0)
+
+	local bodyTopY = -44
+	local bodyH = h - 46
+
+	-- Optional Collapsible "Neues Angebot" Composer Drawer (with 1-Click Bag Item Picker!)
+	if self.exchangeShowForm then
+		local draft = self.exchangeDraft
+		local formH = 98
+		local form = UI:CreateCard(parent, w, formH)
+		form:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, bodyTopY)
+		bodyTopY = bodyTopY - (formH + 6)
+		bodyH = bodyH - (formH + 6)
+
+		-- Row 1 inside composer: Bag Picker + Item Box + Qty + Price + Publish
+		local pickBtn = UI:CreateButton(form, "Aus Tasche wählen", 122, 22, function(btnSelf)
+			PluribusRaidCommand:OpenBagItemPicker(btnSelf, false, function(it)
+				draft.itemID = it.itemID
+				draft.itemLink = it.itemLink
+				draft.itemText = it.name or ""
+				draft.qty = tostring(it.count or 1)
+				draft.category = DetectItemCategory(it.itemID, draft.kind)
+				local ah = _G.PluribusHiveAuction and _G.PluribusHiveAuction.GetPrice and _G.PluribusHiveAuction:GetPrice(it.itemID)
+				if ah and ah.copper and ah.copper > 0 and draft.kind ~= "FREE" then
+					local g = math.floor(ah.copper / 10000)
+					local s = math.floor((ah.copper % 10000) / 100)
+					draft.priceText = g > 0 and (s > 0 and (g .. "g " .. s .. "s") or (g .. "g")) or (s .. "s")
+				end
+				refresh()
+			end)
+		end, true)
+		pickBtn:SetPoint("TOPLEFT", form, "TOPLEFT", 8, -8)
+
+		local itemBox = UI:CreateInputBox(form, 188, 22)
+		itemBox:SetPoint("LEFT", pickBtn, "RIGHT", 6, 0)
+		itemBox:SetText(draft.itemText or "")
+		itemBox:SetScript("OnEditFocusGained", function(eb) PluribusRaidCommand._activeItemInput = { box = eb, draft = draft, onUpdate = refresh } end)
+		itemBox:SetScript("OnTextChanged", function(eb) draft.itemText = eb:GetText() or "" end)
+
+		local qLbl = UI:CreateLabel(form, "Anz:", 0.74, 0.82, 0.90, "GameFontHighlightSmall")
+		qLbl:SetPoint("LEFT", itemBox, "RIGHT", 6, 0)
+		local qtyBox = UI:CreateInputBox(form, 38, 22)
+		qtyBox:SetPoint("LEFT", qLbl, "RIGHT", 4, 0)
+		qtyBox:SetText(draft.qty or "1")
+		qtyBox:SetScript("OnTextChanged", function(eb) draft.qty = eb:GetText() or "1" end)
+
+		local pLbl = UI:CreateLabel(form, "Preis:", 0.74, 0.82, 0.90, "GameFontHighlightSmall")
+		pLbl:SetPoint("LEFT", qtyBox, "RIGHT", 6, 0)
+		local priceBox = UI:CreateInputBox(form, 78, 22)
+		priceBox:SetPoint("LEFT", pLbl, "RIGHT", 4, 0)
+		priceBox:SetText(draft.kind == "FREE" and "Gratis" or (draft.priceText or "VB"))
+		priceBox:SetScript("OnTextChanged", function(eb) draft.priceText = eb:GetText() or "" end)
+
+		local postBtn = UI:CreateButton(form, "Einstellen", 82, 22, function()
+			local ok = PluribusRaidCommand:PostExchangeOrder(
+				draft.kind,
+				itemBox:GetText(),
+				qtyBox:GetText(),
+				priceBox:GetText(),
+				draft.note,
+				draft.category,
+				draft.itemID,
+				draft.itemLink
+			)
+			if ok then
+				draft.itemID, draft.itemLink, draft.itemText, draft.qty, draft.note = nil, nil, "", "1", ""
+				PluribusRaidCommand.exchangeShowForm = false
+				UI:ShowNotification("|cff4ade80Angebot im Gilden-Marktplatz veröffentlicht & synchronisiert!|r", 2.5)
+				refresh()
+			else
+				UI:ShowNotification("|cfff87171Bitte Item aus Tasche wählen oder Namen eingeben.|r", 2.4)
+			end
+		end, true)
+		postBtn:SetPoint("RIGHT", form, "RIGHT", -8, 27)
+
+		-- Row 2 inside composer: Type pills + Category selector
+		local tx = 8
+		for _, k in ipairs({ "WTS", "WTB", "CRAFT", "FREE" }) do
+			local kb = UI:CreateButton(form, k, 52, 20, function()
+				draft.kind = k
+				if k == "FREE" then draft.priceText = "Gratis"
+				elseif draft.priceText == "Gratis" then draft.priceText = "VB" end
+				refresh()
+			end, draft.kind == k)
+			kb:SetPoint("TOPLEFT", form, "TOPLEFT", tx, -38)
+			tx = tx + 56
+		end
+
+		local catX = tx + 8
+		for _, cd in ipairs({
+			{ k = "MATS", l = "Mats", w = 48 },
+			{ k = "CONSUMABLES", l = "Verbrauch", w = 72 },
+			{ k = "GEAR", l = "Gear", w = 46 },
+			{ k = "RECIPES", l = "Rezepte", w = 62 },
+			{ k = "SERVICE", l = "Dienst", w = 54 },
+		}) do
+			local cb = UI:CreateButton(form, cd.l, cd.w, 20, function()
+				draft.category = cd.k
+				refresh()
+			end, draft.category == cd.k)
+			cb:SetPoint("TOPLEFT", form, "TOPLEFT", catX, -38)
+			catX = catX + cd.w + 4
+		end
+
+		-- Row 3 inside composer: Note + Shift-Click tip
+		local nLbl = UI:CreateLabel(form, "Notiz:", 0.74, 0.82, 0.90, "GameFontHighlightSmall")
+		nLbl:SetPoint("BOTTOMLEFT", form, "BOTTOMLEFT", 10, 11)
+		local noteBox = UI:CreateInputBox(form, 340, 20)
+		noteBox:SetPoint("LEFT", nLbl, "RIGHT", 6, 0)
+		noteBox:SetText(draft.note or "")
+		noteBox:SetScript("OnTextChanged", function(eb) draft.note = eb:GetText() or "" end)
+
+		local tipLbl = UI:CreateLabel(form, "|cff94a3b8Tipp: Shift-Klick auf Items oder 'Aus Tasche wählen'|r", 1, 1, 1, "GameFontHighlightSmall")
+		tipLbl:SetPoint("RIGHT", form, "RIGHT", -10, -28)
+	end
+
+	-- Compute counts per category & filtered/sorted listings
+	local allPosts = self.config.exchangePosts or {}
+	local catCounts = { ALL = 0, MATS = 0, CONSUMABLES = 0, GEAR = 0, RECIPES = 0, SERVICE = 0, MINE = 0 }
+	for _, post in ipairs(allPosts) do
+		local cKey = post.category or DetectItemCategory(post.itemID, post.kind)
+		catCounts.ALL = catCounts.ALL + 1
+		catCounts[cKey] = (catCounts[cKey] or 0) + 1
+		if post.author == me then catCounts.MINE = catCounts.MINE + 1 end
+	end
+
+	-- Left Category Sidebar (GTC style: 146px)
+	local sideW = 146
+	local sideCard = UI:CreateCard(parent, sideW, bodyH)
+	sideCard:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, bodyTopY)
+
+	local cHdr = UI:CreateLabel(sideCard, "|cff38bdf8Kategorien|r", 1, 1, 1, "GameFontNormalSmall")
+	cHdr:SetPoint("TOPLEFT", sideCard, "TOPLEFT", 10, -8)
+
+	local cy = -28
+	for _, cat in ipairs(GEX_CATEGORIES) do
+		local cnt = catCounts[cat.key] or 0
+		local lbl = string.format("%s (%d)", cat.label, cnt)
+		local cb = UI:CreateButton(sideCard, lbl, sideW - 14, 24, function()
+			PluribusRaidCommand.exchangeCategory = cat.key
+			refresh()
+		end, self.exchangeCategory == cat.key)
+		cb:SetPoint("TOPLEFT", sideCard, "TOPLEFT", 7, cy)
+		cy = cy - 28
+	end
+
+	-- Sort controls at bottom of sidebar
+	local sortHdr = UI:CreateLabel(sideCard, "|cff94a3b8Sortierung:|r", 1, 1, 1, "GameFontHighlightSmall")
+	sortHdr:SetPoint("BOTTOMLEFT", sideCard, "BOTTOMLEFT", 10, 62)
+	local sDefs = { { k = "recent", l = "Neueste" }, { k = "price", l = "Preis" }, { k = "name", l = "Name" } }
+	for i, sd in ipairs(sDefs) do
+		local sb = UI:CreateButton(sideCard, sd.l, sideW - 14, 18, function()
+			PluribusRaidCommand.exchangeSort = sd.k
+			refresh()
+		end, self.exchangeSort == sd.k)
+		sb:SetPoint("BOTTOMLEFT", sideCard, "BOTTOMLEFT", 7, 42 - (i - 1) * 20)
+	end
+
+	-- Right Listings Browser Card
+	local listW = w - sideW - 6
+	local listCard = UI:CreateCard(parent, listW, bodyH)
+	listCard:SetPoint("TOPLEFT", sideCard, "TOPRIGHT", 6, 0)
+
+	local q = (self.exchangeSearch or ""):lower():match("^%s*(.-)%s*$")
+	local filtered = {}
+	for _, post in ipairs(allPosts) do
+		local cKey = post.category or DetectItemCategory(post.itemID, post.kind)
+		local okType = (self.exchangeFilter == "ALL") or (post.kind == self.exchangeFilter)
+		local okCat = (self.exchangeCategory == "ALL")
+			or (self.exchangeCategory == "MINE" and post.author == me)
+			or (cKey == self.exchangeCategory)
+		local okQ = true
+		if q ~= "" then
+			local hay = (tostring(post.itemText) .. " " .. tostring(post.author) .. " " .. tostring(post.note) .. " " .. tostring(post.kind)):lower()
+			okQ = hay:find(q, 1, true) ~= nil
+		end
+		if okType and okCat and okQ then
+			table.insert(filtered, post)
+		end
+	end
+
+	table.sort(filtered, function(a, b)
+		if self.exchangeSort == "price" then
+			return (a.priceCopper or ParsePriceToCopper(a.priceText)) < (b.priceCopper or ParsePriceToCopper(b.priceText))
+		elseif self.exchangeSort == "name" then
+			return tostring(a.itemText or "") < tostring(b.itemText or "")
+		else
+			return (a.ts or 0) > (b.ts or 0)
+		end
+	end)
+
+	local listHdr = UI:CreateLabel(listCard, string.format("|cfffbbf24%s|r  |cff94a3b8(%d Angebote)|r", GetCategoryLabel(self.exchangeCategory), #filtered), 1, 1, 1, "GameFontHighlightSmall")
+	listHdr:SetPoint("TOPLEFT", listCard, "TOPLEFT", 10, -8)
+
+	local scroll = UI:CreateScrollFrame(listCard, "PluribusGTCExchangeScroll", listW - 14, bodyH - 34)
+	scroll:SetPoint("TOPLEFT", listCard, "TOPLEFT", 7, -26)
+	local sc = scroll.content
+	local sy = -2
+	local rowW = listW - 38
+
+	for idx, post in ipairs(filtered) do
+		local row = UI:CreateListRow(sc, rowW, 42, idx)
+		row:SetPoint("TOPLEFT", sc, "TOPLEFT", 0, sy)
+
+		local iQuality = 1
+		local resolvedLink = post.itemLink
+		if post.itemID and post.itemID > 0 and _G.PluribusUtils then
+			local _, lk, ql = _G.PluribusUtils:GetItemInfo(post.itemID)
+			if ql then iQuality = ql end
+			if lk then resolvedLink = lk end
+		end
+
+		local slot = UI:CreateItemSlot(row, 32, {
+			itemID = (post.itemID and post.itemID > 0) and post.itemID or nil,
+			link = resolvedLink,
+			quality = iQuality,
+			count = (post.qty or 1) > 1 and post.qty or nil,
+		})
+		slot:SetPoint("LEFT", row, "LEFT", 6, 0)
+
+		local kCol = post.kind == "FREE" and "|cff4ade80"
+			or (post.kind == "WTB" and "|cfffbbf24"
+			or (post.kind == "CRAFT" and "|cffa855f7" or "|cff38bdf8"))
+		local qCol = (_G.PluribusUtils and _G.PluribusUtils.GetQualityColor and post.itemID and post.itemID > 0)
+			and _G.PluribusUtils:GetQualityColor(iQuality) or "|cffffffff"
+
+		local titleLine = string.format("%s[%s]|r %s%s|r |cff94a3b8x%d|r", kCol, post.kind, qCol, tostring(post.itemText or "?"):sub(1, 30), post.qty or 1)
+		local l1 = UI:CreateLabel(row, titleLine, 1, 1, 1, "GameFontHighlightSmall")
+		l1:SetPoint("TOPLEFT", slot, "TOPRIGHT", 8, -2)
+		l1:SetWidth(rowW - 210)
+		if l1.SetWordWrap then l1:SetWordWrap(false) end
+
+		local _, _, _, aHex = UI:GetClassColor(post.authorClass or LookupMemberClass(post.author))
+		local age = FormatRelativeAge(post.ts)
+		local notePart = (post.note and post.note ~= "") and (" · " .. post.note:sub(1, 28)) or ""
+		local subLine = string.format("%s%s|r |cff94a3b8%s%s|r", aHex or "|cffffffff", post.author or "?", age, notePart)
+		local l2 = UI:CreateLabel(row, subLine, 1, 1, 1, "GameFontHighlightSmall")
+		l2:SetPoint("BOTTOMLEFT", slot, "BOTTOMRIGHT", 8, 2)
+		l2:SetWidth(rowW - 210)
+		if l2.SetWordWrap then l2:SetWordWrap(false) end
+
+		local isOwn = (post.author == me)
+		local priceCol = post.kind == "FREE" and "|cff4ade80" or "|cffffd700"
+		local pLbl = UI:CreateLabel(row, priceCol .. tostring(post.priceText or "VB") .. "|r", 1, 1, 1, "GameFontNormalSmall")
+
+		if isOwn then
+			local delBtn = UI:CreateButton(row, "Verkauft / X", 84, 22, function()
+				PluribusRaidCommand:RemoveExchangePost(post.id, true)
+				UI:ShowNotification("|cff94a3b8Angebot entfernt & an Gilde gemeldet.|r", 2.0)
+				refresh()
+			end)
+			delBtn:SetPoint("RIGHT", row, "RIGHT", -6, 0)
+			pLbl:SetPoint("RIGHT", delBtn, "LEFT", -10, 0)
+		else
+			local mailBtn = UI:CreateButton(row, "Post", 44, 22, function()
+				if _G.PluribusHiveMail and _G.PluribusHiveMail.OpenComposer then
+					local subj = string.format("[Gilden-Markt] %s %dx %s", post.kind, post.qty or 1, post.itemText)
+					local bodyTxt = string.format("Hallo %s, ich interessiere mich für dein Angebot (%dx %s für %s).", post.author, post.qty or 1, post.itemText, post.priceText or "VB")
+					_G.PluribusHiveMail:OpenComposer(post.author, subj, bodyTxt, (post.itemID and post.itemID > 0) and { itemID = post.itemID } or nil)
+				end
+			end)
+			mailBtn:SetPoint("RIGHT", row, "RIGHT", -6, 0)
+
+			local wBtn = UI:CreateButton(row, "Flüstern", 62, 22, function()
+				if SendChatMessage and not (InCombatLockdown and InCombatLockdown()) then
+					pcall(SendChatMessage, string.format("[Gilden-Markt] Hallo! Interesse an: [%s] %dx %s (%s)", post.kind, post.qty or 1, post.itemText, post.priceText or "VB"), "WHISPER", nil, post.author)
+					UI:ShowNotification("|cff4ade80Nachricht an " .. post.author .. " gesendet.|r", 2.0)
+				end
+			end, true)
+			wBtn:SetPoint("RIGHT", mailBtn, "LEFT", -4, 0)
+			pLbl:SetPoint("RIGHT", wBtn, "LEFT", -10, 0)
+		end
+
+		sy = sy - 44
+	end
+
+	if #filtered == 0 then
+		local empty = UI:CreateLabel(sc, "Keine passenden Angebote gefunden.\nKlicke oben auf '+ Angebot' (mit 1-Klick Taschen-Auswahl) oder 'Sync' um Angebote von Online-Gildenmitgliedern zu laden!", 0.68, 0.78, 0.88)
+		empty:SetPoint("TOPLEFT", sc, "TOPLEFT", 10, -14)
+		empty:SetWidth(rowW - 20)
+	end
+	sc:SetHeight(math.max(bodyH - 42, math.abs(sy) + 12))
+end
+
+-- ============================================================================
+-- EMBEDDABLE CORELOOTMANAGER (CLM) UNIFIED 3-SUBVIEW COCKPIT
+-- ============================================================================
+function PluribusRaidCommand:RenderCLMInto(parent, width, height, onRefresh)
+	local UI = _G.PluribusUIFramework
+	if not UI or not parent then return end
+	if not self.initialized then self:Initialize() end
+	local w = math.max(600, math.floor(width or 720))
+	local h = math.max(360, math.floor(height or 410))
+	local refresh = onRefresh or function() self:RefreshWindow() end
+
+	-- Top CLM Navigation & Quick Raid Awards Bar
+	local navBar = UI:CreateCard(parent, w, 38)
+	navBar:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -2)
+
+	local subTabs = {
+		{ id = "roster",  label = "Raid & DKP",       w = 96 },
+		{ id = "auction", label = self.activeAuction and "|cff4ade80Auktion (AKTIV)|r" or "Loot-Auktion", w = 114 },
+		{ id = "standby", label = "Standby & Verlauf", w = 128 },
+	}
+	local sx = 8
+	for _, st in ipairs(subTabs) do
+		local b = UI:CreateButton(navBar, st.label, st.w, 24, function()
+			PluribusRaidCommand.clmSubTab = st.id
+			refresh()
+		end, self.clmSubTab == st.id)
+		b:SetPoint("LEFT", navBar, "LEFT", sx, 0)
+		sx = sx + st.w + 4
+	end
+
+	local offBtn = UI:CreateButton(navBar, "Audit-Log", 72, 24, function()
+		if _G.PluribusOfficerDashboard then
+			_G.PluribusOfficerDashboard:OpenTransactionHistory("", "ALL")
+		end
+	end)
+	offBtn:SetPoint("RIGHT", navBar, "RIGHT", -8, 0)
+
+	local onTimeBtn = UI:CreateButton(navBar, "On-Time +" .. (self.config.clmOnTimeBonus or 10), 92, 24, function()
+		PluribusRaidCommand:AwardRaidPoints(PluribusRaidCommand.config.clmOnTimeBonus or 10, "On-Time Bonus")
+		refresh()
+	end)
+	onTimeBtn:SetPoint("RIGHT", offBtn, "LEFT", -4, 0)
+
+	local bossBtn = UI:CreateButton(navBar, "Boss-Kill +" .. (self.config.clmBossBonus or 15), 104, 24, function()
+		PluribusRaidCommand:AwardRaidPoints(PluribusRaidCommand.config.clmBossBonus or 15, "Boss Kill")
+		refresh()
+	end, true)
+	bossBtn:SetPoint("RIGHT", onTimeBtn, "LEFT", -4, 0)
+
+	local bodyY = -44
+	local bodyH = h - 46
+
+	-- ------------------------------------------------------------------------
+	-- CLM SUBVIEW 1: LIVE RAID & STANDBY DKP ROSTER + INLINE +/- & BONUS BAR
+	-- ------------------------------------------------------------------------
+	if self.clmSubTab == "roster" then
+		local bonusBar = UI:CreateCard(parent, w, 36)
+		bonusBar:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, bodyY)
+
+		local bLbl = UI:CreateLabel(bonusBar, "|cff38bdf8Raid-Bonus (inkl. Standby):|r", 1, 1, 1, "GameFontHighlightSmall")
+		bLbl:SetPoint("LEFT", bonusBar, "LEFT", 10, 0)
+
+		local ptsBox = UI:CreateInputBox(bonusBar, 48, 22)
+		ptsBox:SetPoint("LEFT", bLbl, "RIGHT", 6, 0)
+		ptsBox:SetText(self.clmCustomAwardPts or "15")
+		ptsBox:SetScript("OnTextChanged", function(eb) PluribusRaidCommand.clmCustomAwardPts = eb:GetText() or "15" end)
+
+		local rLbl = UI:CreateLabel(bonusBar, "Grund:", 0.76, 0.84, 0.92, "GameFontHighlightSmall")
+		rLbl:SetPoint("LEFT", ptsBox, "RIGHT", 8, 0)
+		local rBox = UI:CreateInputBox(bonusBar, 190, 22)
+		rBox:SetPoint("LEFT", rLbl, "RIGHT", 6, 0)
+		rBox:SetText(self.clmCustomAwardReason or "Boss Kill")
+		rBox:SetScript("OnTextChanged", function(eb) PluribusRaidCommand.clmCustomAwardReason = eb:GetText() or "" end)
+
+		local giveBtn = UI:CreateButton(bonusBar, "An Raid vergeben", 118, 22, function()
+			local pts = tonumber(ptsBox:GetText()) or 0
+			if pts ~= 0 then
+				PluribusRaidCommand:AwardRaidPoints(pts, rBox:GetText() ~= "" and rBox:GetText() or "Raid Bonus")
+				refresh()
+			end
+		end, true)
+		giveBtn:SetPoint("RIGHT", bonusBar, "RIGHT", -8, 0)
+
+		local roster = self:GetCurrentGroupRoster()
+		local listCard = UI:CreateCard(parent, w, bodyH - 42)
+		listCard:SetPoint("TOPLEFT", bonusBar, "BOTTOMLEFT", 0, -6)
+
+		local sbCount = 0
+		for _ in pairs(self.config.clmStandby or {}) do sbCount = sbCount + 1 end
+		local hdr = UI:CreateLabel(listCard, string.format("|cfffbbf24CLM Raid- & Gilden-DKP Tabelle|r  |cff94a3b8(%d Spieler · %d auf Standby-Bank · Direkte Synchronisation mit Officer Dashboard)|r", #roster, sbCount), 1, 1, 1, "GameFontHighlightSmall")
+		hdr:SetPoint("TOPLEFT", listCard, "TOPLEFT", 10, -8)
+
+		local scroll = UI:CreateScrollFrame(listCard, "PluribusCLMRosterScroll", w - 14, bodyH - 76)
+		scroll:SetPoint("TOPLEFT", listCard, "TOPLEFT", 7, -26)
+		local sc = scroll.content
+		local sy = -2
+		local rowW = w - 38
+
+		for idx, m in ipairs(roster) do
+			local row = UI:CreateListRow(sc, rowW, 28, idx)
+			row:SetPoint("TOPLEFT", sc, "TOPLEFT", 0, sy)
+
+			local ic = UI:CreateClassIcon(row, m.class, 18)
+			ic:SetPoint("LEFT", row, "LEFT", 6, 0)
+
+			local _, _, _, hex = UI:GetClassColor(m.class)
+			local tag = m.status == "RAID" and "|cff4ade80[Raid]|r"
+				or (m.status == "STANDBY" and "|cfffbbf24[Standby]|r"
+				or (m.status == "PARTY" and "|cff38bdf8[Gruppe]|r"
+				or (m.status == "SOLO" and "|cff38bdf8[Du]|r" or "|cff94a3b8[Gilde]|r")))
+
+			local nLbl = UI:CreateLabel(row, string.format("%s%s|r  %s", hex or "|cffffffff", m.name, tag), 1, 1, 1, "GameFontHighlightSmall")
+			nLbl:SetPoint("LEFT", ic, "RIGHT", 6, 0)
+			nLbl:SetWidth(210)
+			if nLbl.SetWordWrap then nLbl:SetWordWrap(false) end
+
+			local dkpCol = (m.dkp or 0) > 0 and "|cff4ade80" or "|cff94a3b8"
+			local dLbl = UI:CreateLabel(row, string.format("%s%d DKP|r  |cff94a3b8(PR %.2f)|r", dkpCol, m.dkp or 0, m.prio or 0), 1, 1, 1, "GameFontHighlightSmall")
+			dLbl:SetPoint("LEFT", nLbl, "RIGHT", 8, 0)
+
+			local lootBtn = UI:CreateButton(row, "Loot ->", 58, 20, function()
+				PluribusRaidCommand.clmAuctionDraft.directTarget = m.name
+				PluribusRaidCommand.clmSubTab = "auction"
+				refresh()
+			end)
+			lootBtn:SetPoint("RIGHT", row, "RIGHT", -6, 0)
+
+			local p10Btn = UI:CreateButton(row, "+10", 36, 20, function()
+				if _G.PluribusOfficerDashboard then
+					_G.PluribusOfficerDashboard:AdjustPlayerDKP(m.name, 10, "CLM Quick +10")
+					refresh()
+				end
+			end, true)
+			p10Btn:SetPoint("RIGHT", lootBtn, "LEFT", -4, 0)
+
+			local m10Btn = UI:CreateButton(row, "-10", 36, 20, function()
+				if _G.PluribusOfficerDashboard then
+					_G.PluribusOfficerDashboard:AdjustPlayerDKP(m.name, -10, "CLM Quick -10")
+					refresh()
+				end
+			end)
+			m10Btn:SetPoint("RIGHT", p10Btn, "LEFT", -4, 0)
+
+			sy = sy - 30
+		end
+		sc:SetHeight(math.max(bodyH - 84, math.abs(sy) + 12))
+
+	-- ------------------------------------------------------------------------
+	-- CLM SUBVIEW 2: LIVE LOOT AUCTION & 1-CLICK DIRECT AWARD
+	-- ------------------------------------------------------------------------
+	elseif self.clmSubTab == "auction" then
+		local draft = self.clmAuctionDraft
+		local topH = 98
+		local topCard = UI:CreateCard(parent, w, topH)
+		topCard:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, bodyY)
+
+		local pickBtn = UI:CreateButton(topCard, "Aus Loot / Tasche", 122, 22, function(btnSelf)
+			PluribusRaidCommand:OpenBagItemPicker(btnSelf, true, function(it)
+				draft.itemID = it.itemID
+				draft.itemLink = it.itemLink
+				draft.itemText = it.name or ""
+				refresh()
+			end)
+		end, true)
+		pickBtn:SetPoint("TOPLEFT", topCard, "TOPLEFT", 8, -8)
+
+		local itemBox = UI:CreateInputBox(topCard, 210, 22)
+		itemBox:SetPoint("LEFT", pickBtn, "RIGHT", 6, 0)
+		itemBox:SetText(draft.itemText or "")
+		itemBox:SetScript("OnEditFocusGained", function(eb) PluribusRaidCommand._activeItemInput = { box = eb, draft = draft, onUpdate = refresh } end)
+		itemBox:SetScript("OnTextChanged", function(eb) draft.itemText = eb:GetText() or "" end)
+
+		local mLbl = UI:CreateLabel(topCard, "Min-DKP:", 0.76, 0.84, 0.92, "GameFontHighlightSmall")
+		mLbl:SetPoint("LEFT", itemBox, "RIGHT", 8, 0)
+		local minBox = UI:CreateInputBox(topCard, 46, 22)
+		minBox:SetPoint("LEFT", mLbl, "RIGHT", 4, 0)
+		minBox:SetText(draft.minBid or "10")
+		minBox:SetScript("OnTextChanged", function(eb) draft.minBid = eb:GetText() or "10" end)
+
+		local startBtn = UI:CreateButton(topCard, self.activeAuction and "Auktion abbrechen" or "Auktion starten", 122, 22, function()
+			if PluribusRaidCommand.activeAuction then
+				PluribusRaidCommand:CancelCLMAuction()
+			else
+				PluribusRaidCommand:StartCLMAuction(itemBox:GetText(), draft.itemID, draft.itemLink, minBox:GetText(), draft.duration or 45)
+			end
+			refresh()
+		end, not self.activeAuction)
+		startBtn:SetPoint("RIGHT", topCard, "RIGHT", -8, 28)
+
+		-- Row 2: Direct 1-Click Award (skip auction!)
+		local dLbl = UI:CreateLabel(topCard, "|cfffbbf24Direkt-Vergabe ohne Auktion:|r", 1, 1, 1, "GameFontHighlightSmall")
+		dLbl:SetPoint("TOPLEFT", topCard, "TOPLEFT", 10, -40)
+
+		local targetName = (draft.directTarget and draft.directTarget ~= "") and draft.directTarget or GetShortPlayerName()
+		local pickPlayerBtn = UI:CreateButton(topCard, "Empfänger: " .. targetName, 168, 22, function()
+			-- Cycle or pick via quick popup from current raid/standby roster
+			local roster = PluribusRaidCommand:GetCurrentGroupRoster()
+			if #roster == 0 then return end
+			local nextIdx = 1
+			for i, r in ipairs(roster) do
+				if r.name == targetName then nextIdx = (i % #roster) + 1; break end
+			end
+			draft.directTarget = roster[nextIdx].name
+			refresh()
+		end)
+		pickPlayerBtn:SetPoint("TOPLEFT", topCard, "TOPLEFT", 10, -64)
+
+		local cLbl = UI:CreateLabel(topCard, "DKP-Preis:", 0.76, 0.84, 0.92, "GameFontHighlightSmall")
+		cLbl:SetPoint("LEFT", pickPlayerBtn, "RIGHT", 8, 0)
+		local costBox = UI:CreateInputBox(topCard, 52, 22)
+		costBox:SetPoint("LEFT", cLbl, "RIGHT", 4, 0)
+		costBox:SetText(draft.directCost or "20")
+		costBox:SetScript("OnTextChanged", function(eb) draft.directCost = eb:GetText() or "0" end)
+
+		local awardDirectBtn = UI:CreateButton(topCard, "Direkt vergeben", 118, 22, function()
+			local iTxt = itemBox:GetText() or ""
+			if iTxt == "" then
+				UI:ShowNotification("|cfff87171Bitte wähle oben zuerst ein Item aus.|r", 2.2)
+				return
+			end
+			PluribusRaidCommand:AwardCLMLoot(targetName, tonumber(costBox:GetText()) or 0, iTxt, draft.itemID, draft.itemLink, "CLM Direkt-Vergabe")
+			draft.itemID, draft.itemLink, draft.itemText = nil, nil, ""
+			refresh()
+		end, true)
+		awardDirectBtn:SetPoint("LEFT", costBox, "RIGHT", 8, 0)
+
+		if self.activeAuction then
+			local popupBtn = UI:CreateButton(topCard, "Bieter-Fenster", 102, 22, function()
+				PluribusRaidCommand:ShowCLMBidPopup(PluribusRaidCommand.activeAuction)
+			end)
+			popupBtn:SetPoint("RIGHT", topCard, "RIGHT", -8, -24)
+		end
+
+		-- Bottom: Live Bids Table (when auction active) OR Quick Raider Selection Grid
+		local botH = bodyH - topH - 6
+		local botCard = UI:CreateCard(parent, w, botH)
+		botCard:SetPoint("TOPLEFT", topCard, "BOTTOMLEFT", 0, -6)
+
+		if self.activeAuction then
+			local auc = self.activeAuction
+			local rem = math.max(0, (auc.endsAt or 0) - time())
+			local bHdr = UI:CreateLabel(botCard, string.format("|cff4ade80Laufende Auktion:|r |cffa335ee%s|r  |cff94a3b8(Min %d DKP · noch %ds)|r", auc.itemText, auc.minBid or 0, rem), 1, 1, 1, "GameFontHighlightSmall")
+			bHdr:SetPoint("TOPLEFT", botCard, "TOPLEFT", 10, -8)
+
+			local bids = {}
+			for _, b in pairs(auc.bids or {}) do table.insert(bids, b) end
+			table.sort(bids, function(a, b)
+				if (a.amount or -1) ~= (b.amount or -1) then return (a.amount or -1) > (b.amount or -1) end
+				return (a.dkp or 0) > (b.dkp or 0)
+			end)
+
+			local scroll = UI:CreateScrollFrame(botCard, "PluribusCLMBidsScroll", w - 14, botH - 34)
+			scroll:SetPoint("TOPLEFT", botCard, "TOPLEFT", 7, -26)
+			local sc = scroll.content
+			local sy = -2
+			local rowW = w - 38
+
+			for idx, b in ipairs(bids) do
+				local row = UI:CreateListRow(sc, rowW, 28, idx)
+				row:SetPoint("TOPLEFT", sc, "TOPLEFT", 0, sy)
+				local ic = UI:CreateClassIcon(row, b.class, 18)
+				ic:SetPoint("LEFT", row, "LEFT", 6, 0)
+				local _, _, _, hex = UI:GetClassColor(b.class)
+				local amtStr = (b.amount or -1) < 0 and "|cff94a3b8Gepasst|r" or string.format("|cff4ade80%d DKP Gebot|r", b.amount)
+				local l = UI:CreateLabel(row, string.format("%s%s|r  -  %s  |cff94a3b8(Konto: %d DKP)|r", hex or "|cffffffff", b.player, amtStr, b.dkp or 0), 1, 1, 1, "GameFontHighlightSmall")
+				l:SetPoint("LEFT", ic, "RIGHT", 8, 0)
+
+				if (b.amount or -1) >= 0 then
+					local winBtn = UI:CreateButton(row, "Zuschlagen", 86, 20, function()
+						PluribusRaidCommand:AwardCLMLoot(b.player, b.amount, auc.itemText, auc.itemID, auc.itemLink, "CLM Auktion")
+						draft.itemID, draft.itemLink, draft.itemText = nil, nil, ""
+						refresh()
+					end, idx == 1)
+					winBtn:SetPoint("RIGHT", row, "RIGHT", -6, 0)
+				end
+				sy = sy - 30
+			end
+			if #bids == 0 then
+				local em = UI:CreateLabel(sc, "Warte auf Gebote aus dem Raid... Alle Online-Spieler mit Pluribus haben das Bieter-Fenster erhalten.", 0.72, 0.80, 0.90)
+				em:SetPoint("TOPLEFT", sc, "TOPLEFT", 10, -12)
+				em:SetWidth(rowW - 20)
+			end
+			sc:SetHeight(math.max(botH - 42, math.abs(sy) + 12))
+		else
+			local qHdr = UI:CreateLabel(botCard, "|cff38bdf8Schnellwahl Empfänger (1 Klick setzt den Spieler oben für Direkt-Vergabe):|r", 1, 1, 1, "GameFontHighlightSmall")
+			qHdr:SetPoint("TOPLEFT", botCard, "TOPLEFT", 10, -8)
+
+			local roster = self:GetCurrentGroupRoster()
+			local scroll = UI:CreateScrollFrame(botCard, "PluribusCLMQuickAwardScroll", w - 14, botH - 34)
+			scroll:SetPoint("TOPLEFT", botCard, "TOPLEFT", 7, -26)
+			local sc = scroll.content
+			local cols = 3
+			local cellW = math.floor((w - 50) / cols)
+			local sy = -2
+			for idx, m in ipairs(roster) do
+				local col = (idx - 1) % cols
+				local rIdx = math.floor((idx - 1) / cols)
+				local _, _, _, hex = UI:GetClassColor(m.class)
+				local lbl = string.format("%s%s|r (%d)", hex or "|cffffffff", m.name:sub(1, 13), m.dkp or 0)
+				local btn = UI:CreateButton(sc, lbl, cellW - 4, 24, function()
+					draft.directTarget = m.name
+					refresh()
+				end, targetName == m.name)
+				btn:SetPoint("TOPLEFT", sc, "TOPLEFT", col * cellW, -rIdx * 28)
+				sy = -(rIdx + 1) * 28
+			end
+			sc:SetHeight(math.max(botH - 42, math.abs(sy) + 12))
+		end
+
+	-- ------------------------------------------------------------------------
+	-- CLM SUBVIEW 3: ZERO-TYPING STANDBY BENCH + LIVE LOOT & DKP HISTORY
+	-- ------------------------------------------------------------------------
+	else
+		local topH = math.floor(bodyH * 0.56)
+		local halfW = math.floor((w - 6) / 2)
+
+		-- Left: Active Standby Bench
+		local sbCard = UI:CreateCard(parent, halfW, topH)
+		sbCard:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, bodyY)
+
+		local sNames = {}
+		for nm in pairs(self.config.clmStandby or {}) do table.insert(sNames, nm) end
+		table.sort(sNames)
+
+		local sbHdr = UI:CreateLabel(sbCard, string.format("|cff4ade80Aktive Standby-Bank (%d)|r", #sNames), 1, 1, 1, "GameFontHighlightSmall")
+		sbHdr:SetPoint("TOPLEFT", sbCard, "TOPLEFT", 10, -8)
+
+		local clrBtn = UI:CreateButton(sbCard, "Leeren", 56, 18, function()
+			PluribusRaidCommand.config.clmStandby = {}
+			PluribusRaidCommand:SaveConfig()
+			refresh()
+		end)
+		clrBtn:SetPoint("TOPRIGHT", sbCard, "TOPRIGHT", -6, -6)
+
+		local tgtBtn = UI:CreateButton(sbCard, "+ Ziel", 52, 18, function()
+			if UnitExists and UnitExists("target") and UnitIsPlayer and UnitIsPlayer("target") then
+				local nm = (UnitName("target") or ""):gsub("%-.+$", "")
+				if nm ~= "" then
+					PluribusRaidCommand.config.clmStandby[nm] = time()
+					PluribusRaidCommand:SaveConfig()
+					refresh()
+				end
+			else
+				UI:ShowNotification("|cfffbbf24Wähle erst einen Spieler als Ziel an oder klicke rechts einen Online-Gildi an.|r", 2.4)
+			end
+		end, true)
+		tgtBtn:SetPoint("RIGHT", clrBtn, "LEFT", -4, 0)
+
+		local sbScroll = UI:CreateScrollFrame(sbCard, "PluribusCLMStandbyLeftScroll", halfW - 14, topH - 34)
+		sbScroll:SetPoint("TOPLEFT", sbCard, "TOPLEFT", 7, -26)
+		local sy = -2
+		for idx, nm in ipairs(sNames) do
+			local row = UI:CreateListRow(sbScroll.content, halfW - 38, 24, idx)
+			row:SetPoint("TOPLEFT", sbScroll.content, "TOPLEFT", 0, sy)
+			local _, _, _, hex = UI:GetClassColor(LookupMemberClass(nm))
+			local l = UI:CreateLabel(row, "|cff4ade80[SB]|r " .. (hex or "|cffffffff") .. nm .. "|r", 1, 1, 1, "GameFontHighlightSmall")
+			l:SetPoint("LEFT", row, "LEFT", 6, 0)
+			local rm = UI:CreateButton(row, "X", 22, 18, function()
+				PluribusRaidCommand.config.clmStandby[nm] = nil
+				PluribusRaidCommand:SaveConfig()
+				refresh()
+			end)
+			rm:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+			sy = sy - 26
+		end
+		if #sNames == 0 then
+			local em = UI:CreateLabel(sbScroll.content, "Standby-Bank leer.\nKlicke rechts auf ein Online-Gildenmitglied um es mit 1 Klick hinzuzufügen!", 0.68, 0.78, 0.88, "GameFontHighlightSmall")
+			em:SetPoint("TOPLEFT", sbScroll.content, "TOPLEFT", 6, -8)
+			em:SetWidth(halfW - 44)
+		end
+		sbScroll.content:SetHeight(math.max(topH - 40, math.abs(sy) + 8))
+
+		-- Right: 1-Click Online Guildmates Picker (zero typing!)
+		local candCard = UI:CreateCard(parent, w - halfW - 6, topH)
+		candCard:SetPoint("TOPLEFT", sbCard, "TOPRIGHT", 6, 0)
+
+		local cands = self:GetStandbyCandidates()
+		local cHdr = UI:CreateLabel(candCard, string.format("|cff38bdf8Online Gildis (1-Klick -> Standby: %d)|r", #cands), 1, 1, 1, "GameFontHighlightSmall")
+		cHdr:SetPoint("TOPLEFT", candCard, "TOPLEFT", 10, -8)
+
+		local cScroll = UI:CreateScrollFrame(candCard, "PluribusCLMCandsRightScroll", (w - halfW - 6) - 14, topH - 34)
+		cScroll:SetPoint("TOPLEFT", candCard, "TOPLEFT", 7, -26)
+		local cy = -2
+		for idx, c in ipairs(cands) do
+			local row = UI:CreateListRow(cScroll.content, (w - halfW - 6) - 38, 24, idx, function()
+				PluribusRaidCommand.config.clmStandby[c.name] = time()
+				PluribusRaidCommand:SaveConfig()
+				refresh()
+			end)
+			row:SetPoint("TOPLEFT", cScroll.content, "TOPLEFT", 0, cy)
+			local _, _, _, hex = UI:GetClassColor(c.class)
+			local l = UI:CreateLabel(row, string.format("%s%s|r |cff94a3b8Lv%d|r", hex or "|cffffffff", c.name, c.level or 60), 1, 1, 1, "GameFontHighlightSmall")
+			l:SetPoint("LEFT", row, "LEFT", 6, 0)
+			local addB = UI:CreateButton(row, "+ Standby", 68, 18, function()
+				PluribusRaidCommand.config.clmStandby[c.name] = time()
+				PluribusRaidCommand:SaveConfig()
+				refresh()
+			end, true)
+			addB:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+			cy = cy - 26
+		end
+		if #cands == 0 then
+			local em = UI:CreateLabel(cScroll.content, "Alle Online-Gildenmitglieder sind bereits im Raid oder auf der Standby-Bank.", 0.68, 0.78, 0.88, "GameFontHighlightSmall")
+			em:SetPoint("TOPLEFT", cScroll.content, "TOPLEFT", 6, -8)
+			em:SetWidth((w - halfW - 6) - 44)
+		end
+		cScroll.content:SetHeight(math.max(topH - 40, math.abs(cy) + 8))
+
+		-- Bottom: Recent CLM Loot & DKP History (live from OfficerDashboard)
+		local histH = bodyH - topH - 6
+		local histCard = UI:CreateCard(parent, w, histH)
+		histCard:SetPoint("TOPLEFT", sbCard, "BOTTOMLEFT", 0, -6)
+
+		local txList = (_G.PluribusOfficerDashboard and _G.PluribusOfficerDashboard.GetUnifiedTransactions)
+			and _G.PluribusOfficerDashboard:GetUnifiedTransactions({ category = "ALL" }) or {}
+		local clmTx = {}
+		for _, tx in ipairs(txList) do
+			if tx.category == "LOOT" or tx.category == "DKP" then
+				table.insert(clmTx, tx)
+				if #clmTx >= 25 then break end
+			end
+		end
+
+		local hHdr = UI:CreateLabel(histCard, string.format("|cfffbbf24Letzter Loot- & DKP-Verlauf (%d Einträge)|r", #clmTx), 1, 1, 1, "GameFontHighlightSmall")
+		hHdr:SetPoint("TOPLEFT", histCard, "TOPLEFT", 10, -8)
+
+		local hScroll = UI:CreateScrollFrame(histCard, "PluribusCLMHistScroll", w - 14, histH - 32)
+		hScroll:SetPoint("TOPLEFT", histCard, "TOPLEFT", 7, -24)
+		local hy = -2
+		for idx, tx in ipairs(clmTx) do
+			local row = UI:CreateListRow(hScroll.content, w - 38, 22, idx)
+			row:SetPoint("TOPLEFT", hScroll.content, "TOPLEFT", 0, hy)
+			local col = tx.category == "LOOT" and "|cffc084fc[LOOT]|r" or "|cff4ade80[DKP]|r"
+			local itemPart = (tx.itemName and tx.itemName ~= "") and (" " .. tx.itemName) or ""
+			local amtPart = (tonumber(tx.amount) or 0) ~= 0 and string.format(" (%+d %s)", tonumber(tx.amount), tx.unit ~= "" and tx.unit or "DKP") or ""
+			local txt = string.format("%s |cffffffff%s|r%s%s |cff94a3b8- %s (%s)|r",
+				col, tostring(tx.player or "?"), itemPart, amtPart, tostring(tx.reason or ""):sub(1, 28), FormatRelativeAge(tx.timestamp))
+			local l = UI:CreateLabel(row, txt, 1, 1, 1, "GameFontHighlightSmall")
+			l:SetPoint("LEFT", row, "LEFT", 6, 0)
+			hy = hy - 24
+		end
+		if #clmTx == 0 then
+			local em = UI:CreateLabel(hScroll.content, "Noch keine CLM Loot- oder DKP-Buchungen vorhanden.", 0.68, 0.78, 0.88, "GameFontHighlightSmall")
+			em:SetPoint("TOPLEFT", hScroll.content, "TOPLEFT", 8, -8)
+		end
+		hScroll.content:SetHeight(math.max(histH - 38, math.abs(hy) + 8))
+	end
+end
+
 function PluribusRaidCommand:Initialize()
 	if self.initialized then return end
 	self.initialized = true
 	self:LoadConfig()
+
+	-- Taint-free Shift-Click item link support for Guild Marketplace & CLM Auction inputs
+	if hooksecurefunc and ChatEdit_InsertLink and not self._shiftLinkHooked then
+		self._shiftLinkHooked = true
+		hooksecurefunc("ChatEdit_InsertLink", function(link)
+			local target = PluribusRaidCommand._activeItemInput
+			if not target or not target.box or not link then return end
+			if target.box.HasFocus and target.box:HasFocus() then
+				local id = ExtractItemIDFromText(link)
+				local clean = StripLinkToName(link)
+				if target.draft then
+					target.draft.itemID = id
+					target.draft.itemLink = link
+					target.draft.itemText = clean
+					if target.draft.category then
+						target.draft.category = DetectItemCategory(id, target.draft.kind)
+					end
+				end
+				target.box:SetText(clean)
+				if target.onUpdate then target.onUpdate() end
+			end
+		end)
+	end
+
 	if _G.PluribusHive and _G.PluribusHive.RegisterHandler then
 		_G.PluribusHive:RegisterHandler("RNOTE", function(sender, body)
 			PluribusRaidCommand:HandleIncomingNote(sender, body)
 		end)
 		_G.PluribusHive:RegisterHandler("GEX", function(sender, body)
 			PluribusRaidCommand:HandleIncomingExchange(sender, body)
+		end)
+		_G.PluribusHive:RegisterHandler("GEX_DEL", function(sender, body)
+			PluribusRaidCommand:HandleIncomingExchangeDelete(sender, body)
+		end)
+		_G.PluribusHive:RegisterHandler("GEX_REQ", function(sender)
+			PluribusRaidCommand:HandleIncomingExchangeSyncRequest(sender)
+		end)
+		_G.PluribusHive:RegisterHandler("CLM_AUC", function(sender, body)
+			PluribusRaidCommand:HandleIncomingCLMAuction(sender, body)
+		end)
+		_G.PluribusHive:RegisterHandler("CLM_BID", function(sender, body)
+			PluribusRaidCommand:HandleIncomingCLMBid(sender, body)
+		end)
+		_G.PluribusHive:RegisterHandler("CLM_END", function(sender, body)
+			PluribusRaidCommand:HandleIncomingCLMEnd(sender, body)
 		end)
 	end
 	self:RefreshNoteOverlay()

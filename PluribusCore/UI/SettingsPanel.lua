@@ -803,13 +803,13 @@ function PluribusSettingsPanel:ShowCategory(shell, category)
 			openTaxBtn:SetPoint("TOPLEFT", c, "TOPLEFT", 2, y)
 
 			local owedBtn = UI:CreateButton(c, "Offene Steuern anzeigen", 162, 26, function()
-				local owed = (tax.GetOwedCopper and tax:GetOwedCopper()) or 0
+				local owed = (tax.GetBalanceDue and tax:GetBalanceDue()) or 0
 				UI:ShowNotification("|cfffbbf24Aktuelle Gildensteuer-Schuld:|r " .. PluribusUtils:FormatGold(owed), 3.0)
 			end)
 			owedBtn:SetPoint("LEFT", openTaxBtn, "RIGHT", 6, 0)
 			y = y - 36
 
-			y = AddCheckboxRow(c, rowW, y, "Gildensteuer-Erfassung aktivieren", "Berechnet automatisch fällige Gildensteuern und zeigt den Bezahl-Button in der Gildenbank", pol.enabled ~= false, function(v)
+			y = AddCheckboxRow(c, rowW, y, "Gildensteuer-Erfassung aktivieren", "Berechnet fällige Gildensteuern — Bezahlung erfolgt direkt in die Gildenbank (kein Eintreib-Charakter nötig)", pol.enabled ~= false, function(v)
 				tax:UpdatePolicy({ enabled = v }, true)
 			end)
 
@@ -819,21 +819,21 @@ function PluribusSettingsPanel:ShowCategory(shell, category)
 				{ label = "10%", value = 10 },
 				{ label = "15%", value = 15 },
 				{ label = "20%", value = 20 },
-			}, tonumber(pol.ratePercent) or 10, function(val)
-				tax:UpdatePolicy({ ratePercent = val }, true)
+			}, tonumber(pol.ratePct) or 10, function(val)
+				tax:UpdatePolicy({ enabled = val > 0, ratePct = val }, true)
 				PluribusSettingsPanel:ShowCategory(shell, category)
 			end)
 
-			y = AddCheckboxRow(c, rowW, y, "Loot-Gold besteuern", "Erfasst gelootetes Gold automatisch für Gildensteuer & Finanzamt", pol.taxLoot ~= false, function(v)
-				tax:UpdatePolicy({ taxLoot = v }, true)
+			y = AddCheckboxRow(c, rowW, y, "Loot-Gold besteuern", "Erfasst gelootetes Gold automatisch für Gildensteuer & Finanzamt", pol.taxLootGold ~= false, function(v)
+				tax:UpdatePolicy({ taxLootGold = v }, true)
 			end)
 
-			y = AddCheckboxRow(c, rowW, y, "Quest-Belohnungen besteuern", "Erfasst Quest-Goldbelohnungen automatisch", pol.taxQuests ~= false, function(v)
-				tax:UpdatePolicy({ taxQuests = v }, true)
+			y = AddCheckboxRow(c, rowW, y, "Quest-Belohnungen besteuern", "Erfasst Quest-Goldbelohnungen automatisch", pol.taxQuestGold ~= false, function(v)
+				tax:UpdatePolicy({ taxQuestGold = v }, true)
 			end)
 
-			y = AddCheckboxRow(c, rowW, y, "Auktionshaus-Verkäufe besteuern", "Erfasst Gold-Einnahmen aus AH-Verkaufspost", pol.taxAHSales == true, function(v)
-				tax:UpdatePolicy({ taxAHSales = v }, true)
+			y = AddCheckboxRow(c, rowW, y, "Auktionshaus-Verkäufe besteuern", "Erfasst Gold-Einnahmen aus AH-Verkaufspost", pol.taxAuctionSales == true, function(v)
+				tax:UpdatePolicy({ taxAuctionSales = v }, true)
 			end)
 
 			y = AddCheckboxRow(c, rowW, y, "Händler-Verkäufe besteuern", "Erfasst Verkäufe an NPC-Händler", pol.taxVendorSales == true, function(v)
@@ -1001,6 +1001,10 @@ function PluribusSettingsPanel:ShowCategory(shell, category)
 
 			y = AddCheckboxRow(c, rowW, y, "Pluribus DBM Boss-Module aktivieren", "Aktiviert alle Forever Raid-, Weltboss-, Dungeon- & PvP-Timer", ddb.prefs.enabled ~= false, function(v)
 				ddb.prefs.enabled = v
+			end)
+
+			y = AddCheckboxRow(c, rowW, y, "Normale Gegner & Dungeon-Trash Zauberwarnungen", "Zeigt Cast-Timer, Unterbrechen-, AoE-, Flucht- & Wutanfall-Warnungen für normale Mobs & Dungeon-Trash", ddb.prefs.trackNormalEnemies ~= false, function(v)
+				ddb.prefs.trackNormalEnemies = v
 			end)
 
 			y = AddCheckboxRow(c, rowW, y, "Spezialwarnungen & Bildschirmrand-Blitz", "Zentrierte Warnungen für Unterbrechen, Ausweichen, Bomben & Phasenwechsel", ddb.prefs.specialWarnings ~= false, function(v)

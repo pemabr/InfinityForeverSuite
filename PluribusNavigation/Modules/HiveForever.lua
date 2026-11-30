@@ -685,6 +685,24 @@ function PluribusHiveForever:CreateTracker()
 	txt:SetJustifyH("LEFT")
 	f.txt = txt
 
+	if UI.MakeResizable then
+		UI:MakeResizable(f, {
+			storageKey = "PluribusForeverTracker",
+			minWidth = 210,
+			minHeight = 68,
+			maxWidth = 680,
+			maxHeight = 560,
+			defaultWidth = 252,
+			defaultHeight = 160,
+			onResize = function(nw, nh, isFinal)
+				if f.txt then f.txt:SetWidth(math.max(180, nw - 18)) end
+				if isFinal and not PluribusHiveForever.config.trackerCollapsed then
+					f._userSizedH = nh
+				end
+			end,
+		})
+	end
+
 	f:Hide()
 	self.trackerFrame = f
 	return f
@@ -729,7 +747,7 @@ function PluribusHiveForever:UpdateTracker()
 	for _, h in pairs(self.config.huntedItems or {}) do
 		if huntCount < 3 then
 			if huntCount == 0 then table.insert(lines, "|cfffbbf24[GearQuest Jagd]|r") end
-			table.insert(lines, "  |cff4ade80•|r " .. tostring(h.name) .. " |cff94a3b8(" .. tostring(h.zone or "") .. ")|r")
+			table.insert(lines, "  |cff4ade80-|r " .. tostring(h.name) .. " |cff94a3b8(" .. tostring(h.zone or "") .. ")|r")
 			huntCount = huntCount + 1
 			hasContent = true
 		end
@@ -763,13 +781,20 @@ function PluribusHiveForever:UpdateTracker()
 
 	if self.config.trackerCollapsed then
 		f.body:Hide()
+		if f._plbResizeGrip then f._plbResizeGrip:Hide() end
 		f:SetHeight(24)
 		if f.colBtn and f.colBtn.SetText then f.colBtn:SetText("+") end
 	else
 		f.body:Show()
+		if f._plbResizeGrip then f._plbResizeGrip:Show() end
+		f.txt:SetWidth(math.max(180, math.floor((f:GetWidth() or 252) - 18)))
 		f.txt:SetText(table.concat(lines, "\n"))
-		local h = math.max(58, math.min(240, 34 + #lines * 14))
-		f:SetHeight(h)
+		local autoH = math.max(68, math.min(260, 34 + #lines * 14))
+		if f._userSizedH then
+			f:SetHeight(math.max(68, f._userSizedH))
+		else
+			f:SetHeight(autoH)
+		end
 		if f.colBtn and f.colBtn.SetText then f.colBtn:SetText("-") end
 	end
 	f:Show()

@@ -638,6 +638,7 @@ function PluribusHiveAtlasLoot:OpenWishlistModal(mode)
 
 		local boxBg = UI:CreateCard(modal, 408, 134)
 		boxBg:SetPoint("TOPLEFT", modal, "TOPLEFT", 16, -72)
+		boxBg:SetPoint("BOTTOMRIGHT", modal, "BOTTOMRIGHT", -16, 48)
 
 		local editBox = CreateFrame("EditBox", "PluribusAtlasLootModalEdit", boxBg)
 		editBox:SetMultiLine(true)
@@ -673,13 +674,28 @@ function PluribusHiveAtlasLoot:OpenWishlistModal(mode)
 				modal:Hide()
 			end
 		end, true)
-		okBtn:SetPoint("BOTTOMRIGHT", modal, "BOTTOMRIGHT", -16, 14)
+		okBtn:SetPoint("BOTTOMRIGHT", modal, "BOTTOMRIGHT", -22, 14)
 		modal.okBtn = okBtn
 
 		local cancelBtn = UI:CreateButton(modal, "Schließen", 96, 26, function()
 			modal:Hide()
 		end)
 		cancelBtn:SetPoint("RIGHT", okBtn, "LEFT", -8, 0)
+
+		if UI.MakeResizable then
+			UI:MakeResizable(modal, {
+				storageKey = "PluribusAtlasLootModal",
+				minWidth = 340,
+				minHeight = 200,
+				maxWidth = 920,
+				maxHeight = 680,
+				defaultWidth = 440,
+				defaultHeight = 270,
+				onResize = function(nw)
+					if modal.infoLbl then modal.infoLbl:SetWidth(math.max(300, nw - 32)) end
+				end,
+			})
+		end
 
 		self.importModal = modal
 	end
@@ -800,6 +816,7 @@ function PluribusHiveAtlasLoot:CreateFrame()
 	-- 2. Global Search & Filter Strip
 	local filterBar = UI:CreateCard(f, 816, 34)
 	filterBar:SetPoint("TOPLEFT", tabBar, "BOTTOMLEFT", 0, -4)
+	filterBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -12, -76)
 
 	local sLbl = UI:CreateLabel(filterBar, "|cff38bdf8Suche:|r", 1, 1, 1, "GameFontHighlightSmall")
 	sLbl:SetPoint("LEFT", filterBar, "LEFT", 8, 0)
@@ -872,18 +889,22 @@ function PluribusHiveAtlasLoot:CreateFrame()
 	-- 3. Left Navigation Rail (Instances & Bosses / Wishlists)
 	local leftCard = UI:CreateCard(f, 226, 434)
 	leftCard:SetPoint("TOPLEFT", filterBar, "BOTTOMLEFT", 0, -6)
+	leftCard:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 12, 12)
 	local leftScroll = UI:CreateScrollFrame(leftCard, "PluribusAtlasLootNavScroll", 214, 422)
 	leftScroll:SetPoint("TOPLEFT", leftCard, "TOPLEFT", 6, -6)
+	leftScroll:SetPoint("BOTTOMRIGHT", leftCard, "BOTTOMRIGHT", -24, 6)
 	f.navContent = leftScroll.content
 
 	-- 4. Right Loot Content Card
 	local rightCard = UI:CreateCard(f, 584, 434)
 	rightCard:SetPoint("TOPLEFT", leftCard, "TOPRIGHT", 6, 0)
+	rightCard:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 12)
 
 	-- Page Header inside Right Card
 	local pageHdr = CreateFrame("Frame", nil, rightCard)
-	pageHdr:SetSize(568, 40)
+	pageHdr:SetHeight(40)
 	pageHdr:SetPoint("TOPLEFT", rightCard, "TOPLEFT", 8, -6)
+	pageHdr:SetPoint("TOPRIGHT", rightCard, "TOPRIGHT", -8, -6)
 
 	local pageTitle = UI:CreateLabel(pageHdr, "", 0.22, 0.74, 0.97, "GameFontNormal")
 	pageTitle:SetPoint("TOPLEFT", pageHdr, "TOPLEFT", 2, -2)
@@ -909,16 +930,38 @@ function PluribusHiveAtlasLoot:CreateFrame()
 	prevBtn:SetPoint("RIGHT", nextBtn, "LEFT", -4, 0)
 	f.prevBtn = prevBtn
 
-	-- Loot Scroll Area
-	local lootScroll = UI:CreateScrollFrame(rightCard, "PluribusAtlasLootItemsScroll", 568, 314)
-	lootScroll:SetPoint("TOPLEFT", pageHdr, "BOTTOMLEFT", 0, -4)
-	f.lootScroll = lootScroll
-	f.lootContent = lootScroll.content
-
 	-- Bottom Compare / Shortcut Bar
 	local compareBar = UI:CreateCard(rightCard, 568, 56)
 	compareBar:SetPoint("BOTTOMLEFT", rightCard, "BOTTOMLEFT", 8, 8)
+	compareBar:SetPoint("BOTTOMRIGHT", rightCard, "BOTTOMRIGHT", -8, 8)
 	f.compareBar = compareBar
+
+	-- Loot Scroll Area
+	local lootScroll = UI:CreateScrollFrame(rightCard, "PluribusAtlasLootItemsScroll", 568, 314)
+	lootScroll:SetPoint("TOPLEFT", pageHdr, "BOTTOMLEFT", 0, -4)
+	lootScroll:SetPoint("BOTTOMRIGHT", compareBar, "TOPRIGHT", -18, 6)
+	f.lootScroll = lootScroll
+	f.lootContent = lootScroll.content
+
+	if UI.MakeResizable then
+		UI:MakeResizable(f, {
+			storageKey = "PluribusAtlasLootFrame",
+			minWidth = 740,
+			minHeight = 440,
+			maxWidth = 1440,
+			maxHeight = 960,
+			defaultWidth = 840,
+			defaultHeight = 560,
+			onResize = function(nw, nh, isFinal)
+				if f.lootScroll and f.lootScroll.content then
+					f.lootScroll.content:SetWidth(math.max(460, nw - 296))
+				end
+				if isFinal and f:IsVisible() then
+					PluribusHiveAtlasLoot:RefreshUI()
+				end
+			end,
+		})
+	end
 
 	-- Live GET_ITEM_INFO_RECEIVED debounced refresh so uncached names/icons populate cleanly
 	f:RegisterEvent("GET_ITEM_INFO_RECEIVED")
