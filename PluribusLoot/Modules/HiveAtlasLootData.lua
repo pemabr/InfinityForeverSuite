@@ -363,7 +363,7 @@ AddInstance("dungeons", "brd", "Blackrock Depths (Schwarzfelstiefen)", "52-60", 
 	}},
 	{ key = "emperor", name = "Emperor Dagran Thaurissan", info = "Lv 59 Elite · Endboss", items = {
 		{ 11684, "Ironfoe", 4, "1H Streitkolben (Epic!)", "2%" },
-		{ 11815, "Hand of Justice", 3, "Schmuck (Phase 5+)", "18%" },
+		{ 11815, "Hand of Justice", 3, "Schmuck (BRD · Imperator)", "18%" },
 		{ 11924, "Robes of the Royal Crown", 3, "Brust · Stoff", "18%" },
 		{ 11930, "The Emperor's New Cape", 3, "Umhang (Tank Pre-BiS)", "18%" },
 		{ 11931, "Dreadforge Retaliator", 3, "2H Axt", "18%" },
@@ -838,7 +838,7 @@ AddInstance("raids", "naxx", "Naxxramas", "60 · 40-Man", { "naxxramas", "naxx" 
 		{ 23000, "Plated Abomination Ribcage", 4, "Brust · Platte (Fury BiS!)", "14%" },
 		{ 23001, "Eye of Diminution", 4, "Schmuck (Caster)", "14%" },
 	}},
-	{ key = "naxx_frostwyrm", name = "Frostwyrm Lair (Sapphiron & Kel'Thuzad)", info = "Endbosse · BiS of Classic!", items = {
+	{ key = "naxx_frostwyrm", name = "Frostwyrm Lair (Sapphiron & Kel'Thuzad)", info = "Endbosse · BiS (Warcraft Forever)", items = {
 		{ 23040, "Glyph of Deflection", 4, "Schmuck (Tank)", "14%" },
 		{ 23041, "Slayer's Crest", 4, "Schmuck (Melee/Hunter BiS!!)", "14%" },
 		{ 23043, "The Face of Death", 4, "Schild (Tank BiS!!)", "14%" },
@@ -1064,7 +1064,7 @@ AddInstance("collections", "dungeon_sets", "Dungeon Sets 1 & 2 (T0 & T0.5)", "Lv
 })
 
 AddInstance("collections", "legendaries_mounts", "Legendaries, Mounts & World Events", "Seltenheiten & Sammlungen", {}, {
-	{ key = "legendaries", name = "Legendäre Gegenstände (Classic)", info = "Thunderfury, Sulfuras, Atiesh & Scarab Lord", items = {
+	{ key = "legendaries", name = "Legendäre Gegenstände (Forever)", info = "Thunderfury, Sulfuras, Atiesh & Scarab Lord", items = {
 		{ 19019, "Thunderfury, Blessed Blade of the Windseeker", 5, "1H Schwert (Tank BiS!!)", "MC Quest" },
 		{ 17182, "Sulfuras, Hand of Ragnaros", 5, "2H Streitkolben", "MC Craft" },
 		{ 22589, "Atiesh, Greatstaff of the Guardian (Mage)", 5, "Stab · Mage", "Naxx Quest", "MAGE" },
@@ -1091,7 +1091,7 @@ AddInstance("collections", "legendaries_mounts", "Legendaries, Mounts & World Ev
 -- ============================================================================
 AddModule("pvp", "PvP & Schlachtfelder", "Interface\\Icons\\INV_BannerPVP_02", "Ehrenränge (Rang 1–14 Sets & Waffen), Warsong, Arathibecken & Alteractal")
 
-AddInstance("pvp", "pvp_ranks", "Honor Ranks (Rang 1-14 Sets & Waffen)", "Classic PvP Belohnungen", {}, {
+AddInstance("pvp", "pvp_ranks", "Honor Ranks (Rang 1-14 Sets & Waffen)", "Forever PvP Belohnungen", {}, {
 	{ key = "r14_weapons", name = "Rang 14 Waffen (Grand Marshal / High Warlord)", info = "Rang 14 · Epische PvP-Waffen", items = {
 		{ 18827, "Grand Marshal's Handaxe", 4, "1H Axt (Allianz R14)", "Rang 14" },
 		{ 18828, "High Warlord's Cleaver", 4, "1H Axt (Horde R14)", "Rang 14" },
@@ -1249,7 +1249,7 @@ AddModule("crafting", "Berufe & Crafting", "Interface\\Icons\\Trade_BlackSmithin
 
 AddInstance("crafting", "craft_bs", "Blacksmithing (Schmiedekunst)", "Skill 1-300", {}, {
 	{ key = "bs_epic", name = "Epische & BiS Schmiede-Gegenstände", info = "Rüstungs- & Waffenschmied", items = {
-		{ 12640, "Lionheart Helm", 4, "Kopf · Platte (Fury Classic BiS!!)", "300 · Craft" },
+		{ 12640, "Lionheart Helm", 4, "Kopf · Platte (Fury BiS)", "300 · Craft" },
 		{ 22385, "Titanic Leggings", 4, "Beine · Platte (Fury BiS!!)", "300 · Craft" },
 		{ 12639, "Stronghold Gauntlets", 4, "Hände · Platte (Disarm-Immun)", "300 · Craft" },
 		{ 19169, "Nightfall", 4, "2H Axt (+15% Spell-Debuff!)", "300 · Thorium" },

@@ -384,7 +384,7 @@ function IntegrationTest:StartTest(testName)
 	self.currentTest = testName
 	self.testStartTime = GetTime()
 	if self.config.verboseMode then
-		print("|cffffd700► Starting:|r " .. testName)
+		print("|cffffd700> Starting:|r " .. testName)
 	end
 end
 
@@ -399,7 +399,7 @@ function IntegrationTest:EndTest(testName, passed, details)
 	
 	if self.config.verboseMode then
 		print(string.format("|cff%s%s|r %s (%.1fms)",
-			passed and "00ff00✓" or "ffff00⚠", "", testName, duration))
+			passed and "00ff00[OK]" or "ffff00[!]", "", testName, duration))
 		
 		for _, detail in ipairs(details or {}) do
 			print("  - " .. detail)
@@ -421,9 +421,9 @@ function IntegrationTest:PrintTestResults()
 		
 		if result.passed then
 			passed = passed + 1
-			print("|cff00ff00✓|r " .. testName .. string.format(" (%.1fms)", result.duration))
+			print("|cff00ff00[OK]|r " .. testName .. string.format(" (%.1fms)", result.duration))
 		else
-			print("|cffff0000✗|r " .. testName .. string.format(" (%.1fms)", result.duration))
+			print("|cffff0000[X]|r " .. testName .. string.format(" (%.1fms)", result.duration))
 		end
 	end
 	
@@ -432,10 +432,10 @@ function IntegrationTest:PrintTestResults()
 		passed == total and "00ff00" or "ffff00", passed, total, totalTime))
 	
 	if passed == total then
-		print("|cff00ff00✓✓✓ All tests passed! Suite is production-ready!|r")
+		print("|cff00ff00[OK][OK][OK] All tests passed! Suite is production-ready!|r")
 	else
 		local failed = total - passed
-		print(string.format("|cffff0000✗ %d test(s) failed. See details above.|r", failed))
+		print(string.format("|cffff0000[X] %d test(s) failed. See details above.|r", failed))
 	end
 end
 

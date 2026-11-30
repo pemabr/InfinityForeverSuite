@@ -118,13 +118,18 @@ local function CanRaidWarn()
 end
 
 local function GetUnitBuffName(unit, index)
+	local isSec = PluribusUtils and PluribusUtils.IsSecret
 	if C_UnitAuras and C_UnitAuras.GetBuffDataByIndex then
 		local ok, data = pcall(C_UnitAuras.GetBuffDataByIndex, unit, index)
-		if ok and data and data.name then return data.name end
+		if ok and data and data.name and not (isSec and isSec(PluribusUtils, data.name)) then
+			return data.name
+		end
 	end
 	if UnitBuff then
 		local ok, name = pcall(UnitBuff, unit, index)
-		if ok and name then return name end
+		if ok and name and not (isSec and isSec(PluribusUtils, name)) then
+			return name
+		end
 	end
 	return nil
 end
@@ -404,6 +409,7 @@ function PluribusHiveRaidTools:RefreshReadyCheckInspector()
 end
 
 function PluribusHiveRaidTools:PostMissingToChat()
+	if InCombatLockdown and InCombatLockdown() then return end
 	local ch = GetGroupChannel()
 	if not ch or not SendChatMessage then return end
 	local rows = self:ScanGroupBuffsAndDurability()
@@ -453,13 +459,7 @@ function PluribusHiveRaidTools:EnsurePullBar()
 			selfBar:Hide()
 			if PluribusHiveRaidTools.pullLastTick > 0 then
 				PluribusHiveRaidTools.pullLastTick = 0
-				if PluribusHiveRaidTools._pullOwner then
-					local ch = CanRaidWarn() and "RAID_WARNING" or GetGroupChannel()
-					if ch and SendChatMessage then
-						pcall(SendChatMessage, ">>> PULL! <<<", ch)
-					end
-					PluribusHiveRaidTools._pullOwner = false
-				end
+				PluribusHiveRaidTools._pullOwner = false
 				if RaidNotice_AddMessage and RaidWarningFrame then
 					pcall(RaidNotice_AddMessage, RaidWarningFrame, "|cff4ade80>>> PULL! <<<|r", { r = 0.29, g = 0.87, b = 0.50 })
 				end
@@ -477,12 +477,6 @@ function PluribusHiveRaidTools:EnsurePullBar()
 			if sec <= 5 or sec == 10 then
 				if RaidNotice_AddMessage and RaidWarningFrame then
 					pcall(RaidNotice_AddMessage, RaidWarningFrame, string.format("|cfffbbf24Pull in %d...|r", sec), { r = 0.98, g = 0.78, b = 0.22 })
-				end
-				if PluribusHiveRaidTools._pullOwner and (sec <= 3 or sec == 5 or sec == 10) then
-					local ch = CanRaidWarn() and "RAID_WARNING" or GetGroupChannel()
-					if ch and SendChatMessage then
-						pcall(SendChatMessage, string.format("Pull in %d...", sec), ch)
-					end
 				end
 			end
 		end
@@ -515,6 +509,9 @@ function PluribusHiveRaidTools:StartPullCountdown(seconds, fromRemote)
 	if bar then bar:Show() end
 
 	if not fromRemote then
+		if C_PartyInfo and C_PartyInfo.DoCountdown and not (InCombatLockdown and InCombatLockdown()) then
+			pcall(C_PartyInfo.DoCountdown, dur)
+		end
 		local ch = GetGroupChannel()
 		if ch then
 			if _G.PluribusHive then
@@ -544,13 +541,13 @@ function PluribusHiveRaidTools:RefreshWorldMarkerStates()
 			active = ok and (res == true)
 		end
 		local c = entry.color
-		if entry.bg and entry.bg.SetBackdropBorderColor then
+		if entry.fillTex and entry.borderTex then
 			if active then
-				entry.bg:SetBackdropColor(c[1] * 0.42, c[2] * 0.42, c[3] * 0.42, 0.98)
-				entry.bg:SetBackdropBorderColor(1.0, 0.92, 0.35, 1.0)
+				entry.fillTex:SetColorTexture(c[1] * 0.42, c[2] * 0.42, c[3] * 0.42, 0.98)
+				entry.borderTex:SetColorTexture(1.0, 0.92, 0.35, 1.0)
 			else
-				entry.bg:SetBackdropColor(c[1] * 0.22, c[2] * 0.22, c[3] * 0.22, 0.92)
-				entry.bg:SetBackdropBorderColor(c[1], c[2], c[3], 0.92)
+				entry.fillTex:SetColorTexture(c[1] * 0.22, c[2] * 0.22, c[3] * 0.22, 0.92)
+				entry.borderTex:SetColorTexture(c[1], c[2], c[3], 0.92)
 			end
 		end
 		if entry.activeDot then
@@ -587,7 +584,8 @@ function PluribusHiveRaidTools:CreateMarkerBar()
 	local cfg = _G.PluribusHive and PluribusHive:GetConfig() or {}
 	self.worldPinsExpanded = (cfg.markerBarShowWorldMarkers ~= false)
 
-	local bar = CreateFrame("Frame", "PluribusRaidMarkerBar", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+	-- Pure texture backdrop (NO BackdropTemplateMixin!) so child SecureActionButtonTemplate buttons are 100% untainted
+	local bar = CreateFrame("Frame", "PluribusRaidMarkerBar", UIParent)
 	bar:SetSize(468, self.worldPinsExpanded and 64 or 36)
 	bar:SetPoint("TOP", UIParent, "TOP", 0, -56)
 	bar:SetMovable(true)
@@ -595,7 +593,13 @@ function PluribusHiveRaidTools:CreateMarkerBar()
 	bar:RegisterForDrag("LeftButton")
 	bar:SetClampedToScreen(true)
 	bar:SetFrameStrata("MEDIUM")
-	UI:ApplyBackdrop(bar, 0.05, 0.08, 0.13, 0.92, 0.22, 0.34, 0.48, 0.90)
+	local barBorder = bar:CreateTexture(nil, "BACKGROUND", nil, -2)
+	barBorder:SetAllPoints()
+	barBorder:SetColorTexture(0.22, 0.34, 0.48, 0.90)
+	local barBg = bar:CreateTexture(nil, "BACKGROUND", nil, -1)
+	barBg:SetPoint("TOPLEFT", 1, -1)
+	barBg:SetPoint("BOTTOMRIGHT", -1, 1)
+	barBg:SetColorTexture(0.05, 0.08, 0.13, 0.92)
 
 	bar:SetScript("OnDragStart", function(selfF)
 		if InCombatLockdown and InCombatLockdown() then return end
@@ -774,31 +778,34 @@ function PluribusHiveRaidTools:CreateMarkerBar()
 		local c = wp.color
 		local tInfo = RAID_ICON_COORDS[wp.targetIcon]
 
-		-- Separate non-secure visual frame behind the secure button (prevents Blizzard BackdropTemplate taint!)
-		local bg = CreateFrame("Frame", nil, pinRow, BackdropTemplateMixin and "BackdropTemplate" or nil)
-		bg:SetSize(22, 22)
-		bg:SetPoint("LEFT", pinRow, "LEFT", px, -1)
-		UI:ApplyBackdrop(bg, c[1] * 0.22, c[2] * 0.22, c[3] * 0.22, 0.92, c[1], c[2], c[3], 0.92)
+		-- Pure untainted SecureActionButtonTemplate with direct texture layers (zero BackdropTemplate in hierarchy!)
+		local pBtn = CreateFrame("Button", "PluribusWorldMarkerBtn" .. tostring(wp.wm), pinRow, "SecureActionButtonTemplate")
+		pBtn:SetSize(22, 22)
+		pBtn:SetPoint("LEFT", pinRow, "LEFT", px, -1)
 
-		local iconTex = bg:CreateTexture(nil, "ARTWORK")
+		local borderTex = pBtn:CreateTexture(nil, "BACKGROUND", nil, -2)
+		borderTex:SetAllPoints()
+		borderTex:SetColorTexture(c[1], c[2], c[3], 0.92)
+
+		local fillTex = pBtn:CreateTexture(nil, "BACKGROUND", nil, -1)
+		fillTex:SetPoint("TOPLEFT", 1, -1)
+		fillTex:SetPoint("BOTTOMRIGHT", -1, 1)
+		fillTex:SetColorTexture(c[1] * 0.22, c[2] * 0.22, c[3] * 0.22, 0.92)
+
+		local iconTex = pBtn:CreateTexture(nil, "ARTWORK")
 		iconTex:SetSize(16, 16)
-		iconTex:SetPoint("CENTER", bg, "CENTER", 0, 0)
+		iconTex:SetPoint("CENTER", pBtn, "CENTER", 0, 0)
 		iconTex:SetTexture("Interface\\TargetingFrame\\UI-RaidTargetingIcons")
 		if tInfo then
 			iconTex:SetTexCoord(tInfo[1], tInfo[2], tInfo[3], tInfo[4])
 		end
 
-		local activeDot = bg:CreateTexture(nil, "OVERLAY")
+		local activeDot = pBtn:CreateTexture(nil, "OVERLAY")
 		activeDot:SetSize(5, 5)
-		activeDot:SetPoint("TOPRIGHT", bg, "TOPRIGHT", -1, -1)
+		activeDot:SetPoint("TOPRIGHT", pBtn, "TOPRIGHT", -1, -1)
 		activeDot:SetColorTexture(1.0, 0.92, 0.28, 1.0)
 		activeDot:Hide()
 
-		-- Pure untainted SecureActionButtonTemplate (zero BackdropTemplate, zero HookScript!)
-		local pBtn = CreateFrame("Button", "PluribusWorldMarkerBtn" .. tostring(wp.wm), pinRow, "SecureActionButtonTemplate")
-		pBtn:SetSize(22, 22)
-		pBtn:SetPoint("CENTER", bg, "CENTER", 0, 0)
-		pBtn:SetFrameLevel((bg:GetFrameLevel() or 5) + 2)
 		if useKeyDown then
 			pBtn:RegisterForClicks("LeftButtonDown", "RightButtonDown")
 		else
@@ -824,7 +831,7 @@ function PluribusHiveRaidTools:CreateMarkerBar()
 		end
 		pBtn:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
 
-		table.insert(self.worldPinButtons, { wm = wp.wm, btn = pBtn, bg = bg, color = c, activeDot = activeDot })
+		table.insert(self.worldPinButtons, { wm = wp.wm, btn = pBtn, fillTex = fillTex, borderTex = borderTex, color = c, activeDot = activeDot })
 
 		pBtn:SetScript("OnEnter", function(selfB)
 			if GameTooltip then
@@ -840,18 +847,21 @@ function PluribusHiveRaidTools:CreateMarkerBar()
 		px = px + 24
 	end
 
-	-- Clear ALL World Markers button aligned directly under Clear Target ("X") — pure untainted SecureActionButtonTemplate
-	local cwmBg = CreateFrame("Frame", nil, pinRow, BackdropTemplateMixin and "BackdropTemplate" or nil)
-	cwmBg:SetSize(22, 22)
-	cwmBg:SetPoint("LEFT", pinRow, "LEFT", px, -1)
-	UI:ApplyBackdrop(cwmBg, 0.24, 0.09, 0.11, 0.95, 0.92, 0.34, 0.34, 0.92)
-	local cwmLbl = UI:CreateLabel(cwmBg, "X", 0.98, 0.76, 0.76, "GameFontHighlightSmall")
-	cwmLbl:SetPoint("CENTER")
-
+	-- Clear ALL World Markers button — pure untainted SecureActionButtonTemplate
 	local cwmBtn = CreateFrame("Button", "PluribusWorldMarkerClearAllBtn", pinRow, "SecureActionButtonTemplate")
 	cwmBtn:SetSize(22, 22)
-	cwmBtn:SetPoint("CENTER", cwmBg, "CENTER", 0, 0)
-	cwmBtn:SetFrameLevel((cwmBg:GetFrameLevel() or 5) + 2)
+	cwmBtn:SetPoint("LEFT", pinRow, "LEFT", px, -1)
+	local cwmBorder = cwmBtn:CreateTexture(nil, "BACKGROUND", nil, -2)
+	cwmBorder:SetAllPoints()
+	cwmBorder:SetColorTexture(0.92, 0.34, 0.34, 0.92)
+	local cwmFill = cwmBtn:CreateTexture(nil, "BACKGROUND", nil, -1)
+	cwmFill:SetPoint("TOPLEFT", 1, -1)
+	cwmFill:SetPoint("BOTTOMRIGHT", -1, 1)
+	cwmFill:SetColorTexture(0.24, 0.09, 0.11, 0.95)
+	local cwmLbl = cwmBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	cwmLbl:SetPoint("CENTER")
+	cwmLbl:SetTextColor(0.98, 0.76, 0.76)
+	cwmLbl:SetText("X")
 	cwmBtn:RegisterForClicks(useKeyDown and "LeftButtonDown" or "LeftButtonUp")
 	if hasNativeWM then
 		cwmBtn:SetAttribute("type1", "worldmarker")
@@ -872,7 +882,7 @@ function PluribusHiveRaidTools:CreateMarkerBar()
 	cwmBtn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
 
 	local hintLbl = UI:CreateLabel(pinRow, "|cff94a3b8L: Setzen · Shift+L: Cursor · R: Löschen|r", 1, 1, 1, "GameFontHighlightSmall")
-	hintLbl:SetPoint("LEFT", cwmBg, "RIGHT", 8, 0)
+	hintLbl:SetPoint("LEFT", cwmBtn, "RIGHT", 8, 0)
 
 	-- Passive 1Hz visual refresh of active world-marker dots (zero PostClick hook on secure buttons!)
 	local wmAccum = 0
@@ -1008,7 +1018,7 @@ function PluribusHiveRaidTools:Initialize()
 			local isReady = arg2
 			if unit and UnitName and _G.PluribusHive then
 				local uName = UnitName(unit)
-				if uName then
+				if uName and not (PluribusUtils and PluribusUtils.IsSecret and PluribusUtils:IsSecret(uName)) then
 					local cKey = PluribusHive:CanonicalKey(uName)
 					PluribusHiveRaidTools.readyStates[cKey] = isReady and "READY" or "NOTREADY"
 					PluribusHiveRaidTools:RefreshReadyCheckInspector()

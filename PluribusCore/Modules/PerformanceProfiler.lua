@@ -299,23 +299,23 @@ end
 function PerformanceProfiler:GenerateReport()
 	local report = {}
 	
-	report[1] = "\n╔════════════════════════════════════════════════════════════╗"
-	report[2] = "║         Pluribus Suite Performance Profile Report          ║"
-	report[3] = "╠════════════════════════════════════════════════════════════╣"
+	report[1] = "\n+============================================================+"
+	report[2] = "|         Pluribus Suite Performance Profile Report          |"
+	report[3] = "+============================================================+"
 	
 	-- System stats
 	local stats = self:GetSystemStats()
-	report[4] = string.format("║ Total Addons:        %d                                   ║", stats.addonCount)
-	report[5] = string.format("║ Total CPU:           %.2f%%                                 ║", stats.totalCPU)
-	report[6] = string.format("║ Total Memory:        %.2f MB                               ║", stats.totalMemory / 1024 / 1024)
-	report[7] = "╠════════════════════════════════════════════════════════════╣"
+	report[4] = string.format("| Total Addons:        %d                                   |", stats.addonCount)
+	report[5] = string.format("| Total CPU:           %.2f%%                                 |", stats.totalCPU)
+	report[6] = string.format("| Total Memory:        %.2f MB                               |", stats.totalMemory / 1024 / 1024)
+	report[7] = "+============================================================+"
 	
 	-- Per-addon stats
-	report[8] = "║ Per-Addon Metrics:                                        ║"
+	report[8] = "| Per-Addon Metrics:                                        |"
 	local lineNum = 9
 	
 	for addonName, metrics in pairs(self.metrics) do
-		local line = string.format("║   %-40s %6.2f%% %6.1fMB ║",
+		local line = string.format("|   %-40s %6.2f%% %6.1fMB |",
 			addonName:sub(1, 40),
 			metrics.cpuPercent or 0,
 			(metrics.memory or 0) / 1024 / 1024)
@@ -323,26 +323,26 @@ function PerformanceProfiler:GenerateReport()
 		lineNum = lineNum + 1
 	end
 	
-	report[lineNum] = "╠════════════════════════════════════════════════════════════╣"
+	report[lineNum] = "+============================================================+"
 	lineNum = lineNum + 1
 	
 	-- Issues
 	local issues = self:IdentifyIssues()
 	if #issues > 0 then
-		report[lineNum] = "║ Performance Issues:                                       ║"
+		report[lineNum] = "| Performance Issues:                                       |"
 		lineNum = lineNum + 1
 		
 		for _, issue in ipairs(issues) do
 			local msg = issue.message:sub(1, 56)
-			report[lineNum] = "║   " .. msg .. string.rep(" ", 56 - #msg) .. "║"
+			report[lineNum] = "|   " .. msg .. string.rep(" ", 56 - #msg) .. "|"
 			lineNum = lineNum + 1
 		end
 	else
-		report[lineNum] = "║ No performance issues detected ✓                          ║"
+		report[lineNum] = "| No performance issues detected [OK]                          |"
 		lineNum = lineNum + 1
 	end
 	
-	report[lineNum] = "╚════════════════════════════════════════════════════════════╝"
+	report[lineNum] = "+============================================================+"
 	
 	return table.concat(report, "\n")
 end

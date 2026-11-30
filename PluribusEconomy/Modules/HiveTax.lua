@@ -31,7 +31,15 @@ PluribusHiveTax = {
 		startedAt = 0,
 		income = 0,
 		expense = 0,
-		byCategory = { loot = 0, quest = 0, vendor = 0, ah = 0, repair = 0, mail = 0, other = 0 },
+		byCategory = {
+			loot = { inc = 0, exp = 0 },
+			quest = { inc = 0, exp = 0 },
+			vendor = { inc = 0, exp = 0 },
+			ah = { inc = 0, exp = 0 },
+			repair = { inc = 0, exp = 0 },
+			mail = { inc = 0, exp = 0 },
+			other = { inc = 0, exp = 0 },
+		},
 	},
 }
 _G.PluribusHiveTax = PluribusHiveTax
@@ -508,13 +516,17 @@ function PluribusHiveTax:AttachToGuildBank()
 	self.guildBankBar:SetPoint("BOTTOMLEFT", gbFrame, "TOPLEFT", 6, 4)
 	self.guildBankBar:SetPoint("BOTTOMRIGHT", gbFrame, "TOPRIGHT", -6, 4)
 
+	local function ShouldHideExternalBar()
+		local inv = _G.PluribusHiveInventory
+		return inv and inv.IsUnifiedGuildBankActive and inv:IsUnifiedGuildBankActive() == true
+	end
+
 	if not hookedGuildBankFrames[gbFrame] then
 		hookedGuildBankFrames[gbFrame] = true
 		pcall(gbFrame.HookScript, gbFrame, "OnShow", function()
 			PluribusHiveTax.guildBankOpen = true
-			local unifiedOn = _G.PluribusHiveInventory and _G.PluribusHiveInventory.IsUnifiedUIEnabled and _G.PluribusHiveInventory:IsUnifiedUIEnabled()
 			if PluribusHiveTax.guildBankBar then
-				if unifiedOn then
+				if ShouldHideExternalBar() then
 					PluribusHiveTax.guildBankBar:Hide()
 				else
 					PluribusHiveTax.guildBankBar:Show()
@@ -532,8 +544,7 @@ function PluribusHiveTax:AttachToGuildBank()
 
 	if gbFrame:IsShown() then
 		self.guildBankOpen = true
-		local unifiedOn = _G.PluribusHiveInventory and _G.PluribusHiveInventory.IsUnifiedUIEnabled and _G.PluribusHiveInventory:IsUnifiedUIEnabled()
-		if unifiedOn then
+		if ShouldHideExternalBar() then
 			self.guildBankBar:Hide()
 		else
 			self.guildBankBar:Show()
@@ -818,10 +829,40 @@ function PluribusHiveTax:Initialize()
 		"TRADE_ACCEPT_UPDATE",
 		"GUILDBANKFRAME_OPENED",
 		"GUILDBANKFRAME_CLOSED",
+		"PLAYER_INTERACTION_MANAGER_FRAME_SHOW",
+		"PLAYER_INTERACTION_MANAGER_FRAME_HIDE",
 		"ADDON_LOADED",
 	}) do
 		pcall(f.RegisterEvent, f, ev)
 	end
+	local function HandleGuildBankOpened()
+		PluribusHiveTax.guildBankOpen = true
+		PluribusHiveTax:AttachToGuildBank()
+		local function ShowTaxBarIfNative()
+			PluribusHiveTax:AttachToGuildBank()
+			local unifiedActive = _G.PluribusHiveInventory and _G.PluribusHiveInventory.IsUnifiedGuildBankActive and _G.PluribusHiveInventory:IsUnifiedGuildBankActive()
+			if PluribusHiveTax.guildBankBar and not unifiedActive and PluribusHiveTax.guildBankOpen then
+				PluribusHiveTax.guildBankBar:Show()
+				PluribusHiveTax:RefreshGuildBankTaxBar()
+			elseif _G.PluribusHiveInventory and _G.PluribusHiveInventory.RefreshUnifiedGuildBankTaxStrip then
+				_G.PluribusHiveInventory:RefreshUnifiedGuildBankTaxStrip()
+			end
+		end
+		ShowTaxBarIfNative()
+		if C_Timer and C_Timer.After then
+			C_Timer.After(0.15, ShowTaxBarIfNative)
+		end
+	end
+	local function HandleGuildBankClosed()
+		PluribusHiveTax.guildBankOpen = false
+		if PluribusHiveTax.guildBankBar then
+			PluribusHiveTax.guildBankBar:Hide()
+		end
+	end
+	local IT = Enum and Enum.PlayerInteractionType
+	local TYPE_MERCHANT = (IT and IT.Merchant) or 5
+	local TYPE_GUILDBANK = (IT and IT.GuildBanker) or 10
+	local TYPE_MAIL = (IT and IT.MailInfo) or 17
 	f:SetScript("OnEvent", function(_, ev, arg1, arg2, arg3)
 		local now = (GetTime and GetTime()) or 0
 		if ev == "PLAYER_ENTERING_WORLD" then
@@ -833,16 +874,27 @@ function PluribusHiveTax:Initialize()
 		elseif ev == "ADDON_LOADED" and arg1 == "Blizzard_GuildBankUI" then
 			PluribusHiveTax:AttachToGuildBank()
 		elseif ev == "GUILDBANKFRAME_OPENED" then
-			PluribusHiveTax.guildBankOpen = true
-			PluribusHiveTax:AttachToGuildBank()
-			if PluribusHiveTax.guildBankBar then
-				PluribusHiveTax.guildBankBar:Show()
-				PluribusHiveTax:RefreshGuildBankTaxBar()
-			end
+			HandleGuildBankOpened()
 		elseif ev == "GUILDBANKFRAME_CLOSED" then
-			PluribusHiveTax.guildBankOpen = false
-			if PluribusHiveTax.guildBankBar then
-				PluribusHiveTax.guildBankBar:Hide()
+			HandleGuildBankClosed()
+		elseif ev == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" then
+			if arg1 == TYPE_GUILDBANK then
+				HandleGuildBankOpened()
+			elseif arg1 == TYPE_MERCHANT then
+				PluribusHiveTax.merchantOpen = true
+			elseif arg1 == TYPE_MAIL then
+				PluribusHiveTax.mailOpen = true
+				PluribusHiveTax._prevAhSaleTotal = PluribusHiveTax:SnapshotInbox()
+			end
+		elseif ev == "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" then
+			if arg1 == TYPE_GUILDBANK then
+				HandleGuildBankClosed()
+			elseif arg1 == TYPE_MERCHANT then
+				PluribusHiveTax.merchantOpen = false
+			elseif arg1 == TYPE_MAIL then
+				PluribusHiveTax.mailOpen = false
+				PluribusHiveTax._inboxSnapshot = {}
+				PluribusHiveTax._prevAhSaleTotal = 0
 			end
 		elseif ev == "LOOT_OPENED" or ev == "LOOT_READY" then
 			PluribusHiveTax.inLootWindow = true
@@ -988,7 +1040,8 @@ function PluribusHiveTax:Initialize()
 				-- Finanzamt Session Cashflow Tracking (Income)
 				local cat = PluribusHiveTax.mailOpen and "ah" or ((now - (PluribusHiveTax._questTurnedInAt or 0)) <= 1.5 and "quest") or (PluribusHiveTax.merchantOpen and "vendor") or ((PluribusHiveTax.inLootWindow or (now - (PluribusHiveTax.lastLootClosedAt or 0)) <= 1.2) and "loot") or "other"
 				PluribusHiveTax:RecordCashflow(delta, cat)
-			elseif delta and delta < 0 then
+			elseif prevMoney ~= nil and curMoney < prevMoney then
+				local delta = curMoney - prevMoney
 				-- Finanzamt Session Cashflow Tracking (Expenses: Repairs, Vendor Buys, Mail, AH)
 				local cat = PluribusHiveTax.merchantOpen and "repair" or (PluribusHiveTax.mailOpen and "mail") or "other"
 				PluribusHiveTax:RecordCashflow(delta, cat)
@@ -1017,30 +1070,87 @@ function PluribusHiveTax:Initialize()
 end
 
 -- Finanzamt-inspired Personal & Session Gold Ledger Helpers
+local function NormalizeCategoryBucket(raw)
+	if type(raw) == "table" then
+		raw.inc = tonumber(raw.inc) or 0
+		raw.exp = tonumber(raw.exp) or 0
+		return raw
+	end
+	local num = tonumber(raw) or 0
+	return {
+		inc = num > 0 and num or 0,
+		exp = num < 0 and math.abs(num) or 0,
+	}
+end
+
+local function EnsureCashflowDB()
+	local t = EnsureTaxDB()
+	t.cashflow = t.cashflow or { totalIncome = 0, totalExpense = 0, byCategory = {} }
+	t.cashflow.totalIncome = tonumber(t.cashflow.totalIncome) or 0
+	t.cashflow.totalExpense = tonumber(t.cashflow.totalExpense) or 0
+	t.cashflow.byCategory = t.cashflow.byCategory or {}
+	return t.cashflow
+end
+
 function PluribusHiveTax:RecordCashflow(deltaCopper, category)
 	deltaCopper = math.floor(tonumber(deltaCopper) or 0)
 	if deltaCopper == 0 then return end
 	local s = self.sessionLedger
 	if not s.startedAt or s.startedAt == 0 then s.startedAt = time() end
+	s.byCategory = s.byCategory or {}
+	local cat = category or "other"
+	local bucket = NormalizeCategoryBucket(s.byCategory[cat])
+	s.byCategory[cat] = bucket
+
+	local cf = EnsureCashflowDB()
+	local pBucket = NormalizeCategoryBucket(cf.byCategory[cat])
+	cf.byCategory[cat] = pBucket
+
 	if deltaCopper > 0 then
 		s.income = (s.income or 0) + deltaCopper
+		bucket.inc = bucket.inc + deltaCopper
+		cf.totalIncome = cf.totalIncome + deltaCopper
+		pBucket.inc = pBucket.inc + deltaCopper
 	else
-		s.expense = (s.expense or 0) + math.abs(deltaCopper)
+		local absVal = math.abs(deltaCopper)
+		s.expense = (s.expense or 0) + absVal
+		bucket.exp = bucket.exp + absVal
+		cf.totalExpense = cf.totalExpense + absVal
+		pBucket.exp = pBucket.exp + absVal
 	end
-	local cat = category or "other"
-	s.byCategory[cat] = (s.byCategory[cat] or 0) + deltaCopper
 end
 
 function PluribusHiveTax:GetFinancialSummary()
-	local s = self.sessionLedger
-	local elapsedHr = math.max(0.01, (time() - (s.startedAt > 0 and s.startedAt or time())) / 3600)
-	local net = (s.income or 0) - (s.expense or 0)
+	local s = self.sessionLedger or {}
+	s.byCategory = s.byCategory or {}
+	local cf = EnsureCashflowDB()
+	local elapsedHr = math.max(0.01, (time() - ((s.startedAt and s.startedAt > 0) and s.startedAt or time())) / 3600)
+	local sInc = tonumber(s.income) or 0
+	local sExp = tonumber(s.expense) or 0
+	local sNet = sInc - sExp
+	local tInc = tonumber(cf.totalIncome) or sInc
+	local tExp = tonumber(cf.totalExpense) or sExp
+	local tNet = tInc - tExp
+
+	local safeCats = {}
+	for _, k in ipairs({ "loot", "quest", "vendor", "ah", "repair", "mail", "other" }) do
+		local b = NormalizeCategoryBucket(s.byCategory[k])
+		s.byCategory[k] = b
+		safeCats[k] = { inc = b.inc, exp = b.exp }
+	end
+
 	return {
-		income = s.income or 0,
-		expense = s.expense or 0,
-		net = net,
-		goldPerHour = math.floor(net / elapsedHr),
-		byCategory = s.byCategory,
+		income = sInc,
+		expense = sExp,
+		net = sNet,
+		sessionIncome = sInc,
+		sessionExpense = sExp,
+		sessionNet = sNet,
+		totalIncome = tInc,
+		totalExpense = tExp,
+		totalNet = tNet,
+		goldPerHour = math.floor(sNet / elapsedHr),
+		byCategory = safeCats,
 	}
 end
 
@@ -1049,7 +1159,15 @@ function PluribusHiveTax:ResetCashflowSession()
 		startedAt = time(),
 		income = 0,
 		expense = 0,
-		byCategory = { loot = 0, quest = 0, vendor = 0, ah = 0, repair = 0, mail = 0, other = 0 },
+		byCategory = {
+			loot = { inc = 0, exp = 0 },
+			quest = { inc = 0, exp = 0 },
+			vendor = { inc = 0, exp = 0 },
+			ah = { inc = 0, exp = 0 },
+			repair = { inc = 0, exp = 0 },
+			mail = { inc = 0, exp = 0 },
+			other = { inc = 0, exp = 0 },
+		},
 	}
 end
 

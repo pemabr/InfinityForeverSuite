@@ -78,7 +78,7 @@ local function GetCurrentGuildKey()
 	if not IsInGuild or not IsInGuild() then return nil, nil end
 	local gName = GetGuildInfo and GetGuildInfo("player")
 	if not gName or gName == "" then return nil, nil end
-	local realm = (GetRealmName and GetRealmName()) or "Classic"
+	local realm = (GetRealmName and GetRealmName()) or "Forever"
 	return gName .. "-" .. realm, gName
 end
 
@@ -959,9 +959,31 @@ function PluribusHiveGRM:CreateFrame()
 
 	local bodyCard = UI:CreateCard(f, 816, 472)
 	bodyCard:SetPoint("TOPLEFT", tabBar, "BOTTOMLEFT", 0, -6)
+	bodyCard:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 12)
 	local scroll = UI:CreateScrollFrame(bodyCard, "PluribusGRMScroll", 802, 458)
 	scroll:SetPoint("TOPLEFT", bodyCard, "TOPLEFT", 7, -7)
+	scroll:SetPoint("BOTTOMRIGHT", bodyCard, "BOTTOMRIGHT", -24, 7)
+	f.bodyCard = bodyCard
+	f.scroll = scroll
 	f.bodyContent = scroll.content
+
+	if UI.MakeResizable then
+		UI:MakeResizable(f, {
+			key = "grm",
+			minW = 720,
+			minH = 420,
+			maxW = 1200,
+			maxH = 820,
+			onResize = function(nw, nh, isFinal)
+				if f.scroll and f.scroll.content then
+					f.scroll.content:SetWidth(math.max(660, nw - 54))
+				end
+				if isFinal and f:IsVisible() then
+					PluribusHiveGRM:RefreshUI()
+				end
+			end,
+		})
+	end
 
 	self.frame = f
 	return f
@@ -1251,7 +1273,7 @@ local function RenderMembersTab(c, w)
 		rankLbl:SetWidth(118)
 		if rankLbl.SetJustifyH then rankLbl:SetJustifyH("LEFT") end
 
-		local notePreview = (m.customNote and m.customNote ~= "" and ("★ " .. m.customNote)) or (m.note or "")
+		local notePreview = (m.customNote and m.customNote ~= "" and ("* " .. m.customNote)) or (m.note or "")
 		local noteLbl = UI:CreateLabel(row, tostring(notePreview):sub(1, 28), 0.68, 0.76, 0.86, "GameFontHighlightSmall")
 		noteLbl:SetPoint("LEFT", rankLbl, "RIGHT", 8, 0)
 		noteLbl:SetWidth(186)
@@ -1281,15 +1303,15 @@ local function RenderAltsTab(c, w)
 	if not gdb then return -40 end
 	local y = -2
 
-	-- Manual Link Card + Auto-Detect button
-	local linkCard = UI:CreateCard(c, w, 66)
+	-- Manual Link Card + Blizzard-Account & Note Auto-Detect buttons (2 clean rows, zero overlap)
+	local linkCard = UI:CreateCard(c, w, 92)
 	linkCard:SetPoint("TOPLEFT", c, "TOPLEFT", 0, y)
 
-	local t1 = UI:CreateLabel(linkCard, "|cff38bdf8Main & Twink Verknüpfung (wird automatisch in Chat, Tooltips & Gilde synchronisiert):|r", 1, 1, 1, "GameFontNormal")
+	local t1 = UI:CreateLabel(linkCard, "|cff38bdf8Main & Twink Verknüpfung (Blizzard-Account, Notizen & HiveMind Gilden-Sync):|r", 1, 1, 1, "GameFontNormal")
 	t1:SetPoint("TOPLEFT", linkCard, "TOPLEFT", 10, -8)
 
 	local aLbl = UI:CreateLabel(linkCard, "Twink:", 0.80, 0.88, 0.96, "GameFontHighlightSmall")
-	aLbl:SetPoint("TOPLEFT", t1, "BOTTOMLEFT", 0, -12)
+	aLbl:SetPoint("TOPLEFT", t1, "BOTTOMLEFT", 0, -10)
 	local aBox = UI:CreateInputBox(linkCard, 130, 22)
 	aBox:SetPoint("LEFT", aLbl, "RIGHT", 6, 0)
 
@@ -1308,13 +1330,20 @@ local function RenderAltsTab(c, w)
 	end, true)
 	lnkBtn:SetPoint("LEFT", mBox, "RIGHT", 8, 0)
 
-	local autoBtn = UI:CreateButton(linkCard, "Auto-Erkennung aus Notizen", 184, 22, function()
+	local bnetBtn = UI:CreateButton(linkCard, "Blizzard-Account Sync", 168, 22, function()
+		local n, tag = grm:AutoDetectAltsFromBlizzardAccount(true)
+		UI:ShowNotification(string.format("|cff4ade80Blizzard-Account Sync (%s): %d neue Twink-Links erstellt & synchronisiert.|r", tostring(tag or "Account"), n), 3.0)
+		grm:RefreshUI()
+	end, true)
+	bnetBtn:SetPoint("BOTTOMLEFT", linkCard, "BOTTOMLEFT", 10, 8)
+
+	local autoBtn = UI:CreateButton(linkCard, "Auto-Erkennung aus Notizen", 190, 22, function()
 		local n = grm:AutoDetectAltsFromNotes()
 		UI:ShowNotification("|cff38bdf8" .. n .. " neue Twink-Verknüpfungen aus Gildennotizen erkannt.|r", 2.6)
 		grm:RefreshUI()
 	end)
-	autoBtn:SetPoint("RIGHT", linkCard, "RIGHT", -10, -10)
-	y = y - 74
+	autoBtn:SetPoint("LEFT", bnetBtn, "RIGHT", 8, 0)
+	y = y - 100
 
 	-- Group families (Mains that have at least 1 Alt)
 	local families = {}
@@ -1347,7 +1376,7 @@ local function RenderAltsTab(c, w)
 		local ay = -26
 		for _, alt in ipairs(fam.alts) do
 			local _, _, _, aHex = UI:GetClassColor(alt.class)
-			local al = UI:CreateLabel(fc, string.format("   ↳ %s%s|r |cff94a3b8Lv %d · %s|r  (%s)",
+			local al = UI:CreateLabel(fc, string.format("   -> %s%s|r |cff94a3b8Lv %d · %s|r  (%s)",
 				aHex or "|cffffffff", alt.name, alt.level or 0, alt.rank or "?", FormatOfflineDays(alt.lastOnlineDays, alt.isOnline)), 1, 1, 1, "GameFontHighlightSmall")
 			al:SetPoint("TOPLEFT", fc, "TOPLEFT", 14, ay)
 
@@ -1479,7 +1508,7 @@ local function RenderInactiveAndBanTab(c, w)
 
 	local inactive = grm:GetInactiveMembers(prefs.inactivityDays or 30, false)
 	if #inactive == 0 then
-		local okL = UI:CreateLabel(c, "|cff4ade80✓ Keine ungeschützten Mitglieder länger als " .. (prefs.inactivityDays or 30) .. " Tage inaktiv!|r", 1, 1, 1, "GameFontHighlightSmall")
+		local okL = UI:CreateLabel(c, "|cff4ade80[OK] Keine ungeschützten Mitglieder länger als " .. (prefs.inactivityDays or 30) .. " Tage inaktiv!|r", 1, 1, 1, "GameFontHighlightSmall")
 		okL:SetPoint("TOPLEFT", c, "TOPLEFT", 6, y)
 		y = y - 24
 	else
@@ -1715,7 +1744,8 @@ function PluribusHiveGRM:RefreshUI()
 
 	local c = f.bodyContent
 	UI:ClearContainer(c)
-	local w = 774
+	local w = math.max(660, math.floor((f:GetWidth() or 840) - 66))
+	c:SetWidth(w)
 	local endY = -100
 	if self.activeTab == "members" then endY = RenderMembersTab(c, w)
 	elseif self.activeTab == "alts" then endY = RenderAltsTab(c, w)
@@ -1726,16 +1756,88 @@ function PluribusHiveGRM:RefreshUI()
 	c:SetHeight(math.max(440, math.abs(endY) + 24))
 end
 
+function PluribusHiveGRM:AutoDetectAltsFromBlizzardAccount(broadcast)
+	local gdb = self:GetGuildDB()
+	if not gdb then return 0, nil end
+	local cm = _G.PluribusCharacterManager
+	if not cm then return 0, nil end
+
+	if cm.ScanBattleNetFriendCharacters then
+		pcall(function() cm:ScanBattleNetFriendCharacters() end)
+	end
+
+	local guildName = GetGuildInfo and GetGuildInfo("player") or nil
+	local bundle = cm.GetAccountBundle and cm:GetAccountBundle(guildName) or nil
+	if not bundle then return 0, nil end
+
+	local mainShort = bundle.mainName and ShortName(bundle.mainName) or nil
+	if not mainShort or mainShort == "" then return 0, bundle.accountTag end
+
+	-- Pick highest-level character that exists in current guild roster if mainShort isn't in guild
+	if not gdb.members[NormKey(mainShort)] then
+		local bestName, bestLvl = nil, -1
+		for _, ch in ipairs(bundle.characters or {}) do
+			local sn = ShortName(ch.name)
+			local rec = gdb.members[NormKey(sn)]
+			if rec and (rec.level or ch.level or 0) > bestLvl then
+				bestLvl = rec.level or ch.level or 0
+				bestName = rec.name
+			end
+		end
+		mainShort = bestName or mainShort
+	end
+
+	local linkedCount = 0
+	local charNames = {}
+	local mainRec = gdb.members[NormKey(mainShort)]
+	if mainRec then
+		mainRec.accountTag = bundle.accountTag
+		table.insert(charNames, mainRec.name)
+	end
+
+	for _, ch in ipairs(bundle.characters or {}) do
+		local sn = ShortName(ch.name)
+		local rec = gdb.members[NormKey(sn)]
+		if rec then
+			rec.accountTag = bundle.accountTag
+			if NormKey(sn) ~= NormKey(mainShort) then
+				table.insert(charNames, rec.name)
+				if not rec.mainManual and NormKey(rec.mainName or "") ~= NormKey(mainShort) then
+					if self:LinkAlt(rec.name, mainShort, false, true) then
+						linkedCount = linkedCount + 1
+					end
+				end
+			end
+		end
+	end
+
+	if broadcast and #charNames >= 2 and _G.PluribusHive and _G.PluribusHive.Send then
+		local payload = string.format("%s|%s|%s",
+			tostring(bundle.accountTag or "BNET"):gsub("|", ""),
+			tostring(mainShort):gsub("|", ""),
+			table.concat(charNames, ","))
+		_G.PluribusHive:Send("GRM_ACCT", payload, "GUILD")
+	end
+
+	return linkedCount, bundle.accountTag
+end
+
 function PluribusHiveGRM:Open(tabKey)
+	if not self.initialized and self.Initialize then self:Initialize() end
 	if tabKey then self.activeTab = tabKey end
 	local f = self:CreateFrame()
 	if not f then return end
 	f:Show()
+	if _G.PluribusUIFramework and _G.PluribusUIFramework.BringToFront then
+		_G.PluribusUIFramework:BringToFront(f)
+	end
 	self:ScanRoster(false)
+	self:AutoDetectAltsFromBlizzardAccount(false)
 	self:RefreshUI()
 end
 
 function PluribusHiveGRM:Toggle(tabKey)
+	if not self.initialized and self.Initialize then self:Initialize() end
 	local f = self:CreateFrame()
 	if not f then return end
 	if f:IsVisible() and (not tabKey or self.activeTab == tabKey) then
@@ -1812,6 +1914,29 @@ function PluribusHiveGRM:Initialize()
 			end
 			PluribusHiveGRM:RefreshUI()
 		end)
+
+		_G.PluribusHive:RegisterHandler("GRM_ACCT", function(sender, payload)
+			if sender == _G.PluribusHive:GetPlayerShortName() then return end
+			local gdb, prefs = PluribusHiveGRM:GetGuildDB()
+			if not gdb or not prefs or prefs.autoSyncGuild == false then return end
+			local acctTag, mainN, charCsv = tostring(payload or ""):match("^([^|]+)|([^|]+)|(.*)$")
+			if not mainN or not charCsv then return end
+			local mainShort = ShortName(mainN)
+			local changed = false
+			for cn in charCsv:gmatch("[^,]+") do
+				local sn = ShortName(cn)
+				local rec = gdb.members[NormKey(sn)]
+				if rec then
+					rec.accountTag = acctTag
+					if NormKey(sn) ~= NormKey(mainShort) and not rec.mainManual and NormKey(rec.mainName or "") ~= NormKey(mainShort) then
+						if PluribusHiveGRM:LinkAlt(rec.name, mainShort, false, true) then
+							changed = true
+						end
+					end
+				end
+			end
+			if changed then PluribusHiveGRM:RefreshUI() end
+		end)
 	end
 
 	local ev = CreateFrame("Frame")
@@ -1824,11 +1949,15 @@ function PluribusHiveGRM:Initialize()
 				if C_GuildInfo and C_GuildInfo.GuildRoster then pcall(C_GuildInfo.GuildRoster)
 				elseif GuildRoster then pcall(GuildRoster) end
 				if C_Timer and C_Timer.After then
-					C_Timer.After(2.5, function() PluribusHiveGRM:ScanRoster(false) end)
+					C_Timer.After(2.5, function()
+						PluribusHiveGRM:ScanRoster(false)
+						PluribusHiveGRM:AutoDetectAltsFromBlizzardAccount(true)
+					end)
 				end
 			end
 		elseif event == "GUILD_ROSTER_UPDATE" or event == "PLAYER_GUILD_UPDATE" then
 			PluribusHiveGRM:ScanRoster(false)
+			PluribusHiveGRM:AutoDetectAltsFromBlizzardAccount(false)
 		end
 	end)
 	self.eventFrame = ev

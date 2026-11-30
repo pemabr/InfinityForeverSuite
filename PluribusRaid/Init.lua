@@ -43,9 +43,16 @@ end
 local f = CreateFrame("Frame")
 f:RegisterEvent("ADDON_LOADED")
 f:RegisterEvent("PLAYER_LOGIN")
+f:RegisterEvent("PLAYER_ENTERING_WORLD")
 f:SetScript("OnEvent", function(self, event, name)
-	if (event == "ADDON_LOADED" and name == ADDON_NAME) or event == "PLAYER_LOGIN" then
+	if (event == "ADDON_LOADED" and (name == ADDON_NAME or name == "PluribusCore"))
+		or event == "PLAYER_LOGIN"
+		or event == "PLAYER_ENTERING_WORLD" then
 		InitModule()
+		if not initialized and C_Timer and C_Timer.After then
+			C_Timer.After(0.5, InitModule)
+			C_Timer.After(2.0, InitModule)
+		end
 		if initialized then
 			self:UnregisterAllEvents()
 		end

@@ -733,6 +733,145 @@ function PluribusUIFramework:CreateFrame(name, parent, width, height, titleText,
 	return frame
 end
 
+-- Attach a clean bottom-right resize handle to any Pluribus window with SavedVariables persistence
+function PluribusUIFramework:MakeResizable(frame, opts)
+	if not frame then return nil end
+	opts = opts or {}
+	local minW = opts.minWidth or 420
+	local minH = opts.minHeight or 320
+	local maxW = opts.maxWidth or 1400
+	local maxH = opts.maxHeight or 960
+	local key = opts.storageKey or (frame.GetName and frame:GetName()) or nil
+
+	frame:SetResizable(true)
+	if frame.SetResizeBounds then
+		pcall(frame.SetResizeBounds, frame, minW, minH, maxW, maxH)
+	else
+		if frame.SetMinResize then pcall(frame.SetMinResize, frame, minW, minH) end
+		if frame.SetMaxResize then pcall(frame.SetMaxResize, frame, maxW, maxH) end
+	end
+
+	-- Restore saved dimensions if present
+	if key and _G.PluribusCoreDB and type(_G.PluribusCoreDB.windowSizes) == "table" then
+		local saved = _G.PluribusCoreDB.windowSizes[key]
+		if type(saved) == "table" and tonumber(saved.w) and tonumber(saved.h) then
+			local rw = math.max(minW, math.min(maxW, math.floor(saved.w)))
+			local rh = math.max(minH, math.min(maxH, math.floor(saved.h)))
+			frame:SetSize(rw, rh)
+		end
+	end
+
+	if frame._plbResizeGrip then
+		frame._plbOnResize = opts.onResize
+		return frame._plbResizeGrip
+	end
+
+	local grip = CreateFrame("Button", nil, frame)
+	grip:SetSize(16, 16)
+	grip:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -2, 2)
+	grip:SetFrameLevel((frame:GetFrameLevel() or 10) + 25)
+	grip:EnableMouse(true)
+	grip._plbPreserve = true
+
+	-- Crisp 3-line diagonal grip texture (100% vector color textures, zero missing-font glyphs)
+	local lines = {}
+	local defs = {
+		{ w = 10, h = 1.5, x = -2, y = 2 },
+		{ w = 7,  h = 1.5, x = -2, y = 5 },
+		{ w = 4,  h = 1.5, x = -2, y = 8 },
+	}
+	for i, d in ipairs(defs) do
+		local t = grip:CreateTexture(nil, "OVERLAY")
+		t:SetSize(d.w, d.h)
+		t:SetPoint("BOTTOMRIGHT", grip, "BOTTOMRIGHT", d.x, d.y)
+		if t.SetColorTexture then
+			t:SetColorTexture(0.48, 0.58, 0.72, 0.80)
+		else
+			t:SetTexture("Interface\\Buttons\\WHITE8X8")
+			t:SetVertexColor(0.48, 0.58, 0.72, 0.80)
+		end
+		lines[i] = t
+	end
+
+	local function PaintGrip(r, g, b, a)
+		for _, t in ipairs(lines) do
+			if t.SetColorTexture then
+				t:SetColorTexture(r, g, b, a)
+			else
+				t:SetVertexColor(r, g, b, a)
+			end
+		end
+	end
+
+	grip:SetScript("OnEnter", function(selfG)
+		PaintGrip(0.22, 0.74, 0.97, 1)
+		if GameTooltip then
+			GameTooltip:SetOwner(selfG, "ANCHOR_TOPLEFT")
+			GameTooltip:AddLine("Fenstergröße anpassen (Ziehen)", 1, 1, 1)
+			GameTooltip:AddLine("Rechtsklick: Standardgröße", 0.68, 0.78, 0.88)
+			GameTooltip:Show()
+		end
+	end)
+	grip:SetScript("OnLeave", function()
+		PaintGrip(0.48, 0.58, 0.72, 0.80)
+		if GameTooltip then GameTooltip:Hide() end
+	end)
+
+	frame._plbOnResize = opts.onResize
+	frame._plbDefaultW = opts.defaultWidth or math.floor(frame:GetWidth() or minW)
+	frame._plbDefaultH = opts.defaultHeight or math.floor(frame:GetHeight() or minH)
+
+	local function SaveAndNotify(isFinal)
+		local w = math.max(minW, math.min(maxW, math.floor((frame:GetWidth() or minW) + 0.5)))
+		local h = math.max(minH, math.min(maxH, math.floor((frame:GetHeight() or minH) + 0.5)))
+		if isFinal and key then
+			_G.PluribusCoreDB = _G.PluribusCoreDB or {}
+			_G.PluribusCoreDB.windowSizes = _G.PluribusCoreDB.windowSizes or {}
+			_G.PluribusCoreDB.windowSizes[key] = { w = w, h = h }
+		end
+		if frame.subtitleText and frame.titleText then
+			frame.subtitleText:SetWidth(math.max(90, w - 440))
+		end
+		if frame._plbOnResize then
+			pcall(frame._plbOnResize, w, h, isFinal)
+		end
+	end
+
+	local sizing = false
+	local throttle = 0
+	grip:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	grip:SetScript("OnMouseDown", function(_, mouseBtn)
+		if mouseBtn == "RightButton" then
+			if InCombatLockdown and InCombatLockdown() and frame.IsProtected and frame:IsProtected() then return end
+			frame:SetSize(frame._plbDefaultW, frame._plbDefaultH)
+			SaveAndNotify(true)
+			return
+		end
+		if InCombatLockdown and InCombatLockdown() and frame.IsProtected and frame:IsProtected() then return end
+		PluribusUIFramework:BringToFront(frame)
+		sizing = true
+		throttle = 0
+		frame:StartSizing("BOTTOMRIGHT")
+	end)
+	grip:SetScript("OnMouseUp", function(_, mouseBtn)
+		if mouseBtn == "RightButton" or not sizing then return end
+		sizing = false
+		frame:StopMovingOrSizing()
+		SaveAndNotify(true)
+	end)
+	grip:SetScript("OnUpdate", function(_, elapsed)
+		if not sizing then return end
+		throttle = throttle + (elapsed or 0)
+		if throttle >= 0.08 then
+			throttle = 0
+			SaveAndNotify(false)
+		end
+	end)
+
+	frame._plbResizeGrip = grip
+	return grip
+end
+
 -- Create an elevated section card container
 function PluribusUIFramework:CreateCard(parent, width, height, titleText)
 	local p = self.palette
@@ -1406,9 +1545,9 @@ function PluribusUIFramework:SkinFlatItemSlot(btn, overlay)
 		end
 	end
 
-	-- Flat obsidian backing painted cleanly inside the non-interactive overlay (or btn BACKGROUND)
-	local bgHost = overlay or btn
-	local slotBg = bgHost:CreateTexture(nil, "BACKGROUND", nil, -6)
+	-- Flat obsidian backing painted cleanly on btn BACKGROUND (sublevel -8), NEVER on overlay
+	-- (overlay sits at a higher FrameLevel than btn, so painting slotBg on overlay would hide item icons!)
+	local slotBg = btn:CreateTexture(nil, "BACKGROUND", nil, -8)
 	slotBg:SetPoint("TOPLEFT", btn, "TOPLEFT", 1, -1)
 	slotBg:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -1, 1)
 	if slotBg.SetColorTexture then
@@ -1418,13 +1557,16 @@ function PluribusUIFramework:SkinFlatItemSlot(btn, overlay)
 		slotBg:SetVertexColor(p.bg[1] * 0.85, p.bg[2] * 0.85, p.bg[3] * 0.95, 0.94)
 	end
 
-	-- Crop & inset item icon so rounded Blizzard icon corners never peek out
+	-- Crop & inset item icon so rounded Blizzard icon corners never peek out, keeping icon cleanly above slotBg
 	local icon = btn.icon or btn.Icon or (btnName and _G[btnName .. "IconTexture"])
 	if icon then
+		pcall(icon.SetDrawLayer, icon, "ARTWORK", 1)
 		pcall(icon.SetTexCoord, icon, 0.08, 0.92, 0.08, 0.92)
 		pcall(icon.ClearAllPoints, icon)
 		pcall(icon.SetPoint, icon, "TOPLEFT", btn, "TOPLEFT", 2, -2)
 		pcall(icon.SetPoint, icon, "BOTTOMRIGHT", btn, "BOTTOMRIGHT", -2, 2)
+		pcall(icon.SetAlpha, icon, 1)
+		pcall(icon.Show, icon)
 	end
 
 	-- Replace classic golden highlight square with subtle flat cyan hover glow
@@ -2008,6 +2150,183 @@ function PluribusUIFramework:ShowNotification(message, duration)
 	end)
 	notif:Show()
 	return notif
+end
+
+-- Sleek visual gauge/meter with optional icon, tick marks, and rich hover tooltip for exact numbers
+-- opts = { pct, r, g, b, label, rightText, icon, tooltipTitle, tooltipLines, onClick }
+function PluribusUIFramework:CreateVisualGauge(parent, width, height, opts)
+	opts = opts or {}
+	local w = width or 240
+	local h = height or 22
+	local pct = math.max(0, math.min(100, tonumber(opts.pct) or 0))
+	local r, g, b = opts.r or 0.22, opts.g or 0.74, opts.b or 0.97
+
+	local f = CreateFrame(opts.onClick and "Button" or "Frame", nil, parent, BACKDROP_TEMPLATE)
+	f:SetSize(w, h)
+	self:ApplyBackdrop(f, 0.06, 0.08, 0.13, 0.96, 0.20, 0.27, 0.38, 0.88)
+
+	local padL = 2
+	if opts.icon then
+		local icSz = math.max(14, h - 4)
+		local ic = f:CreateTexture(nil, "ARTWORK")
+		ic:SetSize(icSz, icSz)
+		ic:SetPoint("LEFT", f, "LEFT", 2, 0)
+		ic:SetTexture(opts.icon)
+		ic:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+		f.iconTex = ic
+		padL = icSz + 5
+	end
+
+	local trackW = math.max(20, w - padL - 2)
+	local fillW = math.max(0, math.floor((trackW * pct / 100) + 0.5))
+
+	local fill = f:CreateTexture(nil, "BACKGROUND", nil, 1)
+	fill:SetPoint("TOPLEFT", f, "TOPLEFT", padL, -2)
+	fill:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", padL, 2)
+	fill:SetWidth(math.max(1, fillW))
+	fill:SetTexture("Interface\\Buttons\\WHITE8X8")
+	fill:SetVertexColor(r, g, b, pct > 0 and 0.78 or 0)
+	f.fillTex = fill
+
+	local shine = f:CreateTexture(nil, "BACKGROUND", nil, 2)
+	shine:SetPoint("TOPLEFT", fill, "TOPLEFT", 0, 0)
+	shine:SetPoint("TOPRIGHT", fill, "TOPRIGHT", 0, 0)
+	shine:SetHeight(math.max(2, math.floor(h * 0.35)))
+	shine:SetTexture("Interface\\Buttons\\WHITE8X8")
+	shine:SetVertexColor(1, 1, 1, pct > 0 and 0.14 or 0)
+
+	-- Subtle quartile tick marks (25%, 50%, 75%)
+	for _, q in ipairs({ 0.25, 0.50, 0.75 }) do
+		local tick = f:CreateTexture(nil, "ARTWORK")
+		tick:SetSize(1, math.max(4, h - 6))
+		tick:SetPoint("LEFT", f, "LEFT", padL + math.floor(trackW * q), 0)
+		tick:SetTexture("Interface\\Buttons\\WHITE8X8")
+		tick:SetVertexColor(1, 1, 1, 0.10)
+	end
+
+	local lbl = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	lbl:SetPoint("LEFT", f, "LEFT", padL + 6, 0)
+	lbl:SetJustifyH("LEFT")
+	lbl:SetText(opts.label or "")
+	f.label = lbl
+
+	local rLbl = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	rLbl:SetPoint("RIGHT", f, "RIGHT", -6, 0)
+	rLbl:SetJustifyH("RIGHT")
+	rLbl:SetText(opts.rightText or "")
+	f.rightLabel = rLbl
+
+	if opts.tooltipTitle or opts.tooltipLines then
+		f:EnableMouse(true)
+		f:SetScript("OnEnter", function(selfF)
+			selfF:SetBackdropBorderColor(r, g, b, 1)
+			if GameTooltip then
+				GameTooltip:SetOwner(selfF, "ANCHOR_TOP")
+				if opts.tooltipTitle then
+					GameTooltip:AddLine(opts.tooltipTitle, 1, 1, 1)
+				end
+				for _, ln in ipairs(opts.tooltipLines or {}) do
+					if type(ln) == "table" then
+						GameTooltip:AddDoubleLine(tostring(ln.left or ""), tostring(ln.right or ""), ln.lr or 0.75, ln.lg or 0.84, ln.lb or 0.94, ln.rr or 1, ln.rg or 1, ln.rb or 1)
+					elseif type(ln) == "string" then
+						GameTooltip:AddLine(ln, 0.86, 0.92, 0.98, true)
+					end
+				end
+				GameTooltip:Show()
+			end
+		end)
+		f:SetScript("OnLeave", function(selfF)
+			selfF:SetBackdropBorderColor(0.20, 0.27, 0.38, 0.88)
+			if GameTooltip then GameTooltip:Hide() end
+		end)
+	end
+
+	if opts.onClick and f.SetScript then
+		f:SetScript("OnClick", opts.onClick)
+	end
+
+	return f
+end
+
+-- Multi-segment proportional visual bar chart with hover tooltip (Talent split, Cashflow, Raid readiness)
+-- segments = { { value, r, g, b, label }, ... }
+function PluribusUIFramework:CreateSplitBar(parent, width, height, segments, tooltipTitle, tooltipLines)
+	local w = width or 320
+	local h = height or 18
+	local f = CreateFrame("Frame", nil, parent, BACKDROP_TEMPLATE)
+	f:SetSize(w, h)
+	self:ApplyBackdrop(f, 0.06, 0.08, 0.13, 0.96, 0.20, 0.27, 0.38, 0.88)
+
+	local total = 0
+	for _, seg in ipairs(segments or {}) do
+		total = total + math.max(0, tonumber(seg.value) or 0)
+	end
+
+	local innerW = math.max(10, w - 4)
+	local curX = 2
+	if total > 0 then
+		for idx, seg in ipairs(segments or {}) do
+			local val = math.max(0, tonumber(seg.value) or 0)
+			if val > 0 then
+				local segW = math.max(2, math.floor((val / total) * innerW + 0.5))
+				if idx == #segments or (curX + segW) > (w - 2) then
+					segW = math.max(1, (w - 2) - curX)
+				end
+				local tex = f:CreateTexture(nil, "BACKGROUND", nil, 1)
+				tex:SetPoint("TOPLEFT", f, "TOPLEFT", curX, -2)
+				tex:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", curX, 2)
+				tex:SetWidth(segW)
+				tex:SetTexture("Interface\\Buttons\\WHITE8X8")
+				tex:SetVertexColor(seg.r or 0.3, seg.g or 0.7, seg.b or 0.95, 0.85)
+
+				if seg.label and seg.label ~= "" and segW >= 34 then
+					local sLbl = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+					sLbl:SetPoint("CENTER", tex, "CENTER", 0, 0)
+					sLbl:SetText(seg.label)
+				end
+				curX = curX + segW
+			end
+		end
+	else
+		local emptyL = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		emptyL:SetPoint("CENTER", f, "CENTER", 0, 0)
+		emptyL:SetText("|cff64748b-|r")
+	end
+
+	if tooltipTitle or tooltipLines or (segments and #segments > 0) then
+		f:EnableMouse(true)
+		f:SetScript("OnEnter", function(selfF)
+			selfF:SetBackdropBorderColor(0.30, 0.78, 0.98, 1)
+			if GameTooltip then
+				GameTooltip:SetOwner(selfF, "ANCHOR_TOP")
+				if tooltipTitle then
+					GameTooltip:AddLine(tooltipTitle, 1, 1, 1)
+				end
+				if tooltipLines and #tooltipLines > 0 then
+					for _, ln in ipairs(tooltipLines) do
+						if type(ln) == "table" then
+							GameTooltip:AddDoubleLine(tostring(ln.left or ""), tostring(ln.right or ""), ln.lr or 0.78, ln.lg or 0.86, ln.lb or 0.95, ln.rr or 1, ln.rg or 1, ln.rb or 1)
+						elseif type(ln) == "string" then
+							GameTooltip:AddLine(ln, 0.86, 0.92, 0.98, true)
+						end
+					end
+				elseif total > 0 then
+					for _, seg in ipairs(segments or {}) do
+						local val = math.max(0, tonumber(seg.value) or 0)
+						local pct = (val / total) * 100
+						GameTooltip:AddDoubleLine(tostring(seg.title or seg.label or "Anteil"), string.format("%.0f%%", pct), seg.r or 0.8, seg.g or 0.85, seg.b or 0.95, 1, 1, 1)
+					end
+				end
+				GameTooltip:Show()
+			end
+		end)
+		f:SetScript("OnLeave", function(selfF)
+			selfF:SetBackdropBorderColor(0.20, 0.27, 0.38, 0.88)
+			if GameTooltip then GameTooltip:Hide() end
+		end)
+	end
+
+	return f
 end
 
 _G.PluribusUIFramework = PluribusUIFramework

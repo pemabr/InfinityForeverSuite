@@ -925,7 +925,7 @@ function PluribusHiveTooltips:_DoEnrichItemTooltip(tooltip, itemID, stackCount, 
 					table.insert(wNames, tostring(wl.name) .. noteStr)
 				end
 				table.insert(lines, {
-					left = "|cfffbbf24★ Wunschliste:|r",
+					left = "|cfffbbf24* Wunschliste:|r",
 					right = "|cfffef08a" .. table.concat(wNames, ", "):sub(1, 56) .. "|r",
 				})
 			end

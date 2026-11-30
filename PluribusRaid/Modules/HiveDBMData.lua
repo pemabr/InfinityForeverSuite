@@ -446,7 +446,7 @@ AddGroup("worldbosses", "Weltbosse (World Bosses)", "Azuregos · Lord Kazzak · 
 	},
 })
 
-AddGroup("dungeons", "5-Spieler Dungeons (Classic)", "Wichtige Dungeon-Endbosse", {
+AddGroup("dungeons", "5-Spieler Dungeons (Forever)", "Wichtige Dungeon-Endbosse", {
 	{
 		id = "dng_rivendare", name = "Baron Rivendare (Stratholme)", aliases = { "baron rivendare", "baron totenschwur" },
 		timers = {

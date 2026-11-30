@@ -29,87 +29,225 @@ local function GetPlayerRace()
 	return select(2, UnitRace("player"))
 end
 
+-- Stable Blizzard account fingerprint: uses BattleTag when Battle.net is available,
+-- and always persists an account-wide SavedVariables fingerprint (WoW SavedVariables are per-Blizzard-account!).
+local function ResolveBlizzardAccountTag()
+	local btag = nil
+	if _G.BNGetInfo then
+		local ok, _, tag = pcall(_G.BNGetInfo)
+		if ok and type(tag) == "string" and tag ~= "" then
+			btag = tag
+		end
+	end
+	if not btag and _G.PluribusCoreDB and type(_G.PluribusCoreDB.blizzardAccountTag) == "string" and _G.PluribusCoreDB.blizzardAccountTag ~= "" then
+		btag = _G.PluribusCoreDB.blizzardAccountTag
+	end
+	if not btag then
+		local seed = string.format("%s-%d-%d", tostring((GetRealmName and GetRealmName()) or "Forever"), time and time() or 0, math.random(100000, 999999))
+		btag = "ACCT_" .. seed:gsub("[^%w]", "")
+	end
+	if _G.PluribusCoreDB then
+		_G.PluribusCoreDB.blizzardAccountTag = btag
+	end
+	return btag
+end
+
+function PluribusCharacterManager:GetBlizzardAccountTag()
+	if not self.accountTag or self.accountTag == "" then
+		self.accountTag = ResolveBlizzardAccountTag()
+	end
+	return self.accountTag
+end
+
 function PluribusCharacterManager:Initialize()
-	local storageData = PluribusStorageManager:GetGlobal("characters", {})
+	local storageData = PluribusStorageManager and PluribusStorageManager:GetGlobal("characters", {}) or {}
 	self.characters = storageData or {}
-	
+	self.accountTag = ResolveBlizzardAccountTag()
+
+	local pName = (UnitName and UnitName("player")) or "Player"
+	local pRealm = (GetRealmName and GetRealmName()) or "Forever"
+	local pGuild = (IsInGuild and IsInGuild() and GetGuildInfo and GetGuildInfo("player")) or nil
+
 	-- Get current character info using compatibility layer
 	self.currentChar = {
-		name = UnitName("player"),
-		realm = GetRealmName(),
+		name = pName,
+		realm = pRealm,
 		class = GetPlayerClass(),
 		race = GetPlayerRace(),
 		level = GetPlayerLevel(),
+		guild = pGuild,
+		accountTag = self.accountTag,
 		isMain = false,
 		linkedTo = nil,
-		firstSeen = PluribusUtils:GetTimeStamp(),
+		firstSeen = PluribusUtils and PluribusUtils:GetTimeStamp() or time(),
+		lastSeen = PluribusUtils and PluribusUtils:GetTimeStamp() or time(),
 	}
-	
-	-- Check if this character already exists
-	local charKey = self.currentChar.name .. "-" .. self.currentChar.realm
-	
+
+	local charKey = pName .. "-" .. pRealm
 	if self.characters[charKey] then
-		-- Character exists, update info
-		self.characters[charKey].level = self.currentChar.level
-		self.characters[charKey].lastSeen = PluribusUtils:GetTimeStamp()
+		local c = self.characters[charKey]
+		c.level = self.currentChar.level
+		c.class = self.currentChar.class or c.class
+		c.guild = pGuild or c.guild
+		c.accountTag = self.accountTag
+		c.lastSeen = self.currentChar.lastSeen
+		self.currentChar = c
 	else
-		-- New character detected
 		self.characters[charKey] = self.currentChar
-		self:IdentifyCharacterType()
 	end
-	
+
+	-- Backfill accountTag on any earlier characters saved in the same Blizzard account SavedVariables
+	for _, existing in pairs(self.characters) do
+		if type(existing) == "table" and (not existing.accountTag or existing.accountTag == "") then
+			existing.accountTag = self.accountTag
+		end
+	end
+
+	self:IdentifyCharacterType()
 	self:SaveCharacters()
-	PluribusUtils:Info("Character Manager initialized for " .. self.currentChar.name, "CharacterManager")
+	if PluribusUtils and PluribusUtils.Info then
+		PluribusUtils:Info("Character Manager initialized for " .. pName .. " (Blizzard Account Sync aktiv)", "CharacterManager")
+	end
 end
 
 function PluribusCharacterManager:IdentifyCharacterType()
-	-- Auto-identify mains and twinks based on level and progression
-	local charKey = self.currentChar.name .. "-" .. self.currentChar.realm
-	local char = self.characters[charKey]
-	
-	if not char then return end
-	
-	-- Check if this is a high-level character (main indicator)
-	if char.level >= 60 then
-		-- Check if we already have a main
-		local hasMain = false
-		for _, existingChar in pairs(self.characters) do
-			if existingChar.isMain and existingChar.name ~= char.name then
-				hasMain = true
-				break
-			end
-		end
-		
-		-- If no main exists yet, or this is higher level, mark as main
-		if not hasMain or (char.level > 60) then
-			char.isMain = true
-			PluribusMessaging:Publish("character_marked_main", { character = char.name })
-		else
-			-- Link to main as twink
-			for key, existingChar in pairs(self.characters) do
-				if existingChar.isMain then
-					char.linkedTo = existingChar.name
-					PluribusMessaging:Publish("character_marked_twink", { 
-						character = char.name,
-						linkedTo = existingChar.name 
-					})
-					break
-				end
-			end
-		end
-	else
-		-- Lower level = likely a twink, link to any main
-		for key, existingChar in pairs(self.characters) do
-			if existingChar.isMain then
-				char.linkedTo = existingChar.name
-				PluribusMessaging:Publish("character_marked_twink", { 
-					character = char.name,
-					linkedTo = existingChar.name 
-				})
-				break
+	-- Auto-identify Main and Twinks across ALL characters on this Blizzard account (per realm/account)
+	local myTag = self:GetBlizzardAccountTag()
+	local acctChars = {}
+	local manualMain = nil
+
+	for _, existingChar in pairs(self.characters) do
+		if type(existingChar) == "table" and (existingChar.accountTag == myTag or not existingChar.accountTag) then
+			existingChar.accountTag = myTag
+			table.insert(acctChars, existingChar)
+			if existingChar.isMain and existingChar.manualMain then
+				manualMain = existingChar
 			end
 		end
 	end
+	if #acctChars == 0 then return end
+
+	local chosenMain = manualMain
+	if not chosenMain then
+		-- Preserve an already marked main if present, otherwise pick highest level (tie-break: earliest seen)
+		for _, c in ipairs(acctChars) do
+			if c.isMain then
+				if not chosenMain or (tonumber(c.level) or 0) > (tonumber(chosenMain.level) or 0) then
+					chosenMain = c
+				end
+			end
+		end
+	end
+	if not chosenMain then
+		table.sort(acctChars, function(a, b)
+			local la, lb = tonumber(a.level) or 0, tonumber(b.level) or 0
+			if la ~= lb then return la > lb end
+			return tostring(a.firstSeen or "") < tostring(b.firstSeen or "")
+		end)
+		chosenMain = acctChars[1]
+	end
+	if not chosenMain then return end
+
+	for _, c in ipairs(acctChars) do
+		if c == chosenMain then
+			c.isMain = true
+			c.linkedTo = nil
+		else
+			c.isMain = false
+			c.linkedTo = chosenMain.name
+		end
+	end
+
+	if PluribusMessaging and PluribusMessaging.Publish then
+		pcall(function()
+			PluribusMessaging:Publish("character_account_synced", {
+				accountTag = myTag,
+				main = chosenMain.name,
+				count = #acctChars,
+			})
+		end)
+	end
+end
+
+-- Returns all characters belonging to this Blizzard account (for automatic GRM/HiveMind guild sync)
+function PluribusCharacterManager:GetAccountBundle(filterGuild)
+	local myTag = self:GetBlizzardAccountTag()
+	local list = {}
+	local mainName = nil
+	for _, c in pairs(self.characters) do
+		if type(c) == "table" and (c.accountTag == myTag or not c.accountTag) then
+			if not filterGuild or not c.guild or c.guild == filterGuild then
+				table.insert(list, {
+					name = c.name,
+					realm = c.realm,
+					class = c.class,
+					level = c.level or 1,
+					guild = c.guild,
+					isMain = c.isMain == true,
+				})
+				if c.isMain then
+					mainName = c.name
+				end
+			end
+		end
+	end
+	table.sort(list, function(a, b)
+		if a.isMain ~= b.isMain then return a.isMain end
+		if (a.level or 0) ~= (b.level or 0) then return (a.level or 0) > (b.level or 0) end
+		return (a.name or "") < (b.name or "")
+	end)
+	if not mainName and list[1] then
+		mainName = list[1].name
+	end
+	return {
+		accountTag = myTag,
+		mainName = mainName,
+		characters = list,
+	}
+end
+
+-- Inspect Battle.net friends currently logged into WoW to auto-group Blizzard-account characters in the same guild
+function PluribusCharacterManager:ScanBattleNetFriendCharacters()
+	local byBnetAccount = {}
+	local function AddChar(acctKey, charName, btag)
+		if not acctKey or not charName or charName == "" then return end
+		local short = tostring(charName):gsub("%-.+$", "")
+		if short == "" then return end
+		byBnetAccount[acctKey] = byBnetAccount[acctKey] or { tag = btag or tostring(acctKey), chars = {} }
+		byBnetAccount[acctKey].chars[short:lower()] = short
+	end
+
+	if _G.C_BattleNet and _G.C_BattleNet.GetFriendAccountInfo then
+		local numFriends = (_G.BNGetNumFriends and select(1, _G.BNGetNumFriends())) or 0
+		for i = 1, numFriends do
+			local ok, acctInfo = pcall(_G.C_BattleNet.GetFriendAccountInfo, i)
+			if ok and acctInfo and acctInfo.bnetAccountID then
+				local acctKey = "BNET_" .. tostring(acctInfo.bnetAccountID)
+				local btag = acctInfo.battleTag
+				if acctInfo.gameAccountInfo and acctInfo.gameAccountInfo.characterName then
+					AddChar(acctKey, acctInfo.gameAccountInfo.characterName, btag)
+				end
+				if _G.C_BattleNet.GetFriendNumGameAccounts and _G.C_BattleNet.GetFriendGameAccountInfo then
+					local okN, nGame = pcall(_G.C_BattleNet.GetFriendNumGameAccounts, i)
+					for g = 1, (okN and tonumber(nGame) or 0) do
+						local okG, gInfo = pcall(_G.C_BattleNet.GetFriendGameAccountInfo, i, g)
+						if okG and gInfo and gInfo.characterName and gInfo.characterName ~= "" then
+							AddChar(acctKey, gInfo.characterName, btag)
+						end
+					end
+				end
+			end
+		end
+	elseif _G.BNGetNumFriends and _G.BNGetFriendInfo then
+		local numFriends = select(1, _G.BNGetNumFriends()) or 0
+		for i = 1, numFriends do
+			local ok, bnetID, _, battleTag, _, toonName = pcall(_G.BNGetFriendInfo, i)
+			if ok and bnetID and toonName and toonName ~= "" then
+				AddChar("BNET_" .. tostring(bnetID), toonName, battleTag)
+			end
+		end
+	end
+	return byBnetAccount
 end
 
 function PluribusCharacterManager:GetCurrentCharacter()

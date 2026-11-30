@@ -262,7 +262,7 @@ function PluribusHiveAtlasLoot:ToggleWishlistItem(itemID, listId, meta)
 			sourceText = (meta and meta.sourceText) or self:FormatPrimarySource(itemID) or "",
 		}
 		if _G.PluribusUIFramework and _G.PluribusUIFramework.ShowNotification then
-			_G.PluribusUIFramework:ShowNotification("|cfffbbf24★ Zu '" .. list.name .. "' hinzugefügt:|r " .. displayName, 2.2)
+			_G.PluribusUIFramework:ShowNotification("|cfffbbf24* Zu '" .. list.name .. "' hinzugefügt:|r " .. displayName, 2.2)
 		end
 		self:RefreshUI()
 		return true
@@ -609,7 +609,7 @@ function PluribusHiveAtlasLoot:NotifyWishlistDrop(itemID, contextLabel)
 	local listNames = {}
 	for _, l in ipairs(lists) do table.insert(listNames, l.name) end
 	local name, _, q = GetItemDisplayData(itemID)
-	local msg = string.format("|cfffbbf24★ AtlasLoot Wunschliste (%s):|r %s%s|r %s",
+	local msg = string.format("|cfffbbf24* AtlasLoot Wunschliste (%s):|r %s%s|r %s",
 		table.concat(listNames, ", "), GetQualityHex(q), name, contextLabel or "ist gedroppt!")
 	if _G.PluribusUIFramework and _G.PluribusUIFramework.ShowNotification then
 		_G.PluribusUIFramework:ShowNotification(msg, 5.5)
@@ -775,7 +775,7 @@ function PluribusHiveAtlasLoot:CreateFrame()
 		{ key = "pvp",         label = "PvP",        w = 62 },
 		{ key = "factions",    label = "Fraktionen", w = 92 },
 		{ key = "crafting",    label = "Berufe",     w = 76 },
-		{ key = "wishlist",    label = "★ Wunschliste", w = 128 },
+		{ key = "wishlist",    label = "* Wunschliste", w = 128 },
 	}
 	local tx = 0
 	for _, td in ipairs(tabDefs) do
@@ -897,13 +897,13 @@ function PluribusHiveAtlasLoot:CreateFrame()
 	if pageSub.SetJustifyH then pageSub:SetJustifyH("LEFT") end
 	f.pageSub = pageSub
 
-	local nextBtn = UI:CreateButton(pageHdr, "Weiter ▶", 76, 22, function()
+	local nextBtn = UI:CreateButton(pageHdr, "Weiter >", 76, 22, function()
 		PluribusHiveAtlasLoot:StepPage(1)
 	end)
 	nextBtn:SetPoint("TOPRIGHT", pageHdr, "TOPRIGHT", 0, -4)
 	f.nextBtn = nextBtn
 
-	local prevBtn = UI:CreateButton(pageHdr, "◀ Zurück", 76, 22, function()
+	local prevBtn = UI:CreateButton(pageHdr, "< Zurück", 76, 22, function()
 		PluribusHiveAtlasLoot:StepPage(-1)
 	end)
 	prevBtn:SetPoint("RIGHT", nextBtn, "LEFT", -4, 0)
@@ -969,7 +969,7 @@ function PluribusHiveAtlasLoot:RenderCompareBar()
 
 	if not self.compareItemA and not self.compareItemB then
 		local hint = UI:CreateLabel(bar,
-			"|cff38bdf8Klick-Tipps:|r  |cffcbd5e1Hover|r Tooltip  ·  |cffcbd5e1Shift+Klick|r Chat-Link  ·  |cffcbd5e1Strg+Klick|r Anprobe (Dressing Room)  ·  |cffcbd5e1Alt+Klick|r ★ Wunschliste  ·  |cffcbd5e1[Vgl]|r Vergleich",
+			"|cff38bdf8Klick-Tipps:|r  |cffcbd5e1Hover|r Tooltip  ·  |cffcbd5e1Shift+Klick|r Chat-Link  ·  |cffcbd5e1Strg+Klick|r Anprobe (Dressing Room)  ·  |cffcbd5e1Alt+Klick|r * Wunschliste  ·  |cffcbd5e1[Vgl]|r Vergleich",
 			0.74, 0.82, 0.92, "GameFontHighlightSmall")
 		hint:SetPoint("LEFT", bar, "LEFT", 10, 0)
 		hint:SetWidth(548)
@@ -1103,7 +1103,7 @@ function PluribusHiveAtlasLoot:RenderLootRow(parent, y, rowW, idx, entry, isWish
 	local rightAnchor = row
 	local rightX = -6
 
-	local starBtn = UI:CreateButton(row, isWish and "|cfffbbf24★|r" or "☆", 26, 24, function()
+	local starBtn = UI:CreateButton(row, isWish and "|cfffbbf24*|r" or "-", 26, 24, function()
 		PluribusHiveAtlasLoot:ToggleWishlistItem(itemID, nil, {
 			fallbackName = name,
 			quality = quality,
@@ -1230,7 +1230,7 @@ function PluribusHiveAtlasLoot:RefreshUI()
 	for key, btn in pairs(f.modTabs or {}) do
 		local active = (not isSearch) and (self.activeModule == key)
 		if key == "wishlist" then
-			btn:SetText("★ Wunschliste (" .. tostring(totalWish) .. ")")
+			btn:SetText("* Wunschliste (" .. tostring(totalWish) .. ")")
 		end
 		if active then
 			UI:ApplyBackdrop(btn, 0.14, 0.42, 0.66, 1, 0.30, 0.78, 0.98, 1)
@@ -1306,7 +1306,7 @@ function PluribusHiveAtlasLoot:RefreshUI()
 		f.prevBtn:Hide()
 		f.nextBtn:Hide()
 		local activeWL = self:GetActiveWishlist()
-		f.pageTitle:SetText("|cfffbbf24★ " .. tostring(activeWL and activeWL.name or "Wunschliste") .. "|r")
+		f.pageTitle:SetText("|cfffbbf24* " .. tostring(activeWL and activeWL.name or "Wunschliste") .. "|r")
 		f.pageSub:SetText("Rechtsklick springt direkt zum Boss · Notizen & Import/Export im linken Menü")
 
 		-- Left nav: Wishlist manager
@@ -1385,7 +1385,7 @@ function PluribusHiveAtlasLoot:RefreshUI()
 		table.sort(wlEntries, function(a, b) return (a.quality or 0) > (b.quality or 0) end)
 
 		if #wlEntries == 0 then
-			local empty = UI:CreateLabel(f.lootContent, "Diese Wunschliste ist leer.\nKlicke auf ☆ oder nutze Alt+Klick bei jedem AtlasLoot-Item, um es hier zu speichern — du wirst automatisch benachrichtigt, sobald es im Raid/Dungeon droppt!", 0.72, 0.80, 0.90)
+			local empty = UI:CreateLabel(f.lootContent, "Diese Wunschliste ist leer.\nKlicke auf - oder nutze Alt+Klick bei jedem AtlasLoot-Item, um es hier zu speichern — du wirst automatisch benachrichtigt, sobald es im Raid/Dungeon droppt!", 0.72, 0.80, 0.90)
 			empty:SetPoint("TOPLEFT", f.lootContent, "TOPLEFT", 10, -14)
 			empty:SetWidth(lootW - 20)
 		else
@@ -1428,7 +1428,7 @@ function PluribusHiveAtlasLoot:RefreshUI()
 				if isSelInst and #(inst.pages or {}) > 0 then
 					for pIdx, p in ipairs(inst.pages) do
 						local isSelPage = (pIdx == self.activePageIdx)
-						local pBtn = UI:CreateButton(f.navContent, (isSelPage and "▸ " or "  ") .. tostring(p.name):sub(1, 23), navW - 18, 20, function()
+						local pBtn = UI:CreateButton(f.navContent, (isSelPage and "> " or "  ") .. tostring(p.name):sub(1, 23), navW - 18, 20, function()
 							PluribusHiveAtlasLoot.activePageIdx = pIdx
 							PluribusHiveAtlasLoot:RefreshUI()
 						end)

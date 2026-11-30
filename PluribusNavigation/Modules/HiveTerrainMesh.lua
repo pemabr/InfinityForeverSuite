@@ -281,7 +281,7 @@ local EXTRA_ZONE_ROADS = {
 		nodes = {
 			dusk_pass   = { x = 14.0, y = 52.0, label = "Dämmerwald-Pass" },
 			mid_road    = { x = 44.0, y = 58.0, label = "Passstraße Totenwinde" },
-			karazhan_j  = { x = 47.0, y = 72.0, label = "Karazhan-Zufahrt" },
+			karazhan_j  = { x = 47.0, y = 72.0, label = "Turm-Zufahrt (Totenwinde)" },
 			swamp_pass  = { x = 75.0, y = 56.0, label = "Sumpf-des-Elends-Pass" },
 		},
 		edges = {
@@ -1416,6 +1416,9 @@ end
 -- TURN-BY-TURN NATIVE WOW WAYPOINT SYNC (C_Map.SetUserWaypoint + C_SuperTrack)
 -- ============================================================================
 function PluribusHiveTerrainMesh:SyncNativeWaypointToActiveLeg(leg)
+	-- Never overwrite Blizzard's native group-visible UserWaypoint unless user explicitly opts in!
+	local cfg = (_G.PluribusHive and _G.PluribusHive.GetConfig and _G.PluribusHive:GetConfig()) or nil
+	if not (cfg and cfg.syncNativeBlizzardWaypoint == true) then return false end
 	if not leg or not leg.x or not leg.y then return false end
 	if not (C_Map and C_Map.SetUserWaypoint and UiMapPoint and UiMapPoint.CreateFromCoordinates) then
 		return false

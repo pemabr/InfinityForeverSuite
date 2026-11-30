@@ -235,109 +235,404 @@ local SPEC_PROFILES = {
 	},
 }
 
-local ROADMAP_SOURCES = {
-	{ name = "Ragefire Chasm",       zone = "Orgrimmar",           x = 52.8, y = 49.0, minL = 13, maxL = 18, tier = "Dungeon", faction = "Horde",    highlights = { "Chasm Belt", "Cursed Felblade", "Subterranean Cape" }, ilvl = 17 },
-	{ name = "Deadmines",            zone = "Westfall",            x = 42.6, y = 71.7, minL = 17, maxL = 24, tier = "Dungeon", faction = "Both",     highlights = { "Cruel Barb", "Defias Chest", "Smite's Hammer", "Emberstone Staff" }, ilvl = 22 },
-	{ name = "Wailing Caverns",      zone = "The Barrens",         x = 46.0, y = 35.7, minL = 17, maxL = 24, tier = "Dungeon", faction = "Both",     highlights = { "Fang Set", "Crescent Staff", "Wingblade", "Living Root" }, ilvl = 22 },
-	{ name = "Shadowfang Keep",      zone = "Silverpine Forest",   x = 44.8, y = 67.8, minL = 22, maxL = 30, tier = "Dungeon", faction = "Both",     highlights = { "Robes of Arugal", "Meteor Shard", "Shadowfang", "Assassin's Blade" }, ilvl = 27 },
-	{ name = "Blackfathom Deeps",    zone = "Ashenvale",           x = 14.5, y = 13.9, minL = 24, maxL = 32, tier = "Dungeon", faction = "Both",     highlights = { "Strike of the Hydra", "Rod of the Sleepwalker", "Gravestone Scepter" }, ilvl = 29 },
-	{ name = "The Stockade",         zone = "Stormwind City",      x = 40.6, y = 55.8, minL = 24, maxL = 31, tier = "Dungeon", faction = "Alliance", highlights = { "Quest Rewards", "Kam's Walking Stick", "Bruegal's Knuckles" }, ilvl = 28 },
-	{ name = "Gnomeregan",           zone = "Dun Morogh",          x = 24.0, y = 39.8, minL = 29, maxL = 38, tier = "Dungeon", faction = "Both",     highlights = { "Triprunner Dungarees", "Hydrocane", "Electrocutioner Leg", "Thermaplugg's Left Arm" }, ilvl = 35 },
-	{ name = "Razorfen Kraul",       zone = "The Barrens",         x = 42.2, y = 89.6, minL = 29, maxL = 38, tier = "Dungeon", faction = "Both",     highlights = { "Corpsemaker", "Quillward Harness", "Heart of Agamaggan", "Swinetusk Shank" }, ilvl = 35 },
-	{ name = "Scarlet Monastery",    zone = "Tirisfal Glades",     x = 85.3, y = 32.2, minL = 32, maxL = 42, tier = "Dungeon", faction = "Both",     highlights = { "Herod's Shoulder", "Ravager", "Whitemane's Chapeau", "Hypnotic Blade", "Illusionary Rod" }, ilvl = 40 },
-	{ name = "Razorfen Downs",       zone = "The Barrens",         x = 49.0, y = 94.0, minL = 36, maxL = 45, tier = "Dungeon", faction = "Both",     highlights = { "Vanquisher's Sword", "Coldrage Dagger", "Icemetal Barbute", "Robes of the Lich" }, ilvl = 43 },
-	{ name = "Uldaman",              zone = "Badlands",            x = 42.5, y = 13.4, minL = 39, maxL = 47, tier = "Dungeon", faction = "Both",     highlights = { "Stoneslayer", "Grimlok's Charge", "Galgann's Firehammer", "Archaedic Stone" }, ilvl = 46 },
-	{ name = "Zul'Farrak",           zone = "Tanaris",             x = 38.7, y = 20.0, minL = 42, maxL = 50, tier = "Dungeon", faction = "Both",     highlights = { "Jang'thraze", "Carrot on a Stick", "Big Bad Pauldrons", "Zum'rah's Vexing Cane" }, ilvl = 49 },
-	{ name = "Maraudon",             zone = "Desolace",            x = 29.1, y = 62.5, minL = 45, maxL = 53, tier = "Dungeon", faction = "Both",     highlights = { "Blackstone Ring", "Thrash Blade", "Princess's Ring", "Satyr's Bow", "Gatorbite Axe" }, ilvl = 52 },
-	{ name = "Sunken Temple",        zone = "Swamp of Sorrows",    x = 70.0, y = 53.2, minL = 49, maxL = 56, tier = "Dungeon", faction = "Both",     highlights = { "Dragon's Call", "Featherskin Cape", "Atal'ai Spaulders", "Class Quest Rewards" }, ilvl = 55 },
-	{ name = "Blackrock Depths",     zone = "Burning Steppes",     x = 29.4, y = 38.3, minL = 52, maxL = 60, tier = "Dungeon", faction = "Both",     highlights = { "Hand of Justice", "Savage Gladiator Chain", "Ironfoe", "Briarwood Reed", "Ban'thok Sash" }, ilvl = 58 },
-	{ name = "Dire Maul",            zone = "Feralas",             x = 59.1, y = 44.3, minL = 56, maxL = 60, tier = "Dungeon", faction = "Both",     highlights = { "Tribute Buffs & Loot", "Mindtap Talisman", "Tarnished Elven Ring", "Quel'Serrar" }, ilvl = 61 },
-	{ name = "Stratholme",           zone = "Eastern Plaguelands", x = 31.3, y = 15.7, minL = 57, maxL = 60, tier = "Dungeon", faction = "Both",     highlights = { "Cape of the Black Baron", "Mask of the Unforgiven", "Truefaith Patterns", "Diana's Pearl" }, ilvl = 61 },
-	{ name = "Scholomance",          zone = "Western Plaguelands", x = 69.4, y = 72.9, minL = 57, maxL = 60, tier = "Dungeon", faction = "Both",     highlights = { "Cadaverous Armor", "Shadowcraft / Valor", "Ancient Bone Bow", "Dark Runes" }, ilvl = 61 },
-	{ name = "Upper Blackrock Spire", zone = "Burning Steppes",    x = 29.4, y = 38.3, minL = 58, maxL = 60, tier = "Dungeon", faction = "Both",     highlights = { "Dal'Rend's Set", "Truestrike Shoulders", "Blackhand's Breadth", "Briarwood Reed" }, ilvl = 63 },
-	{ name = "Zul'Gurub (20er)",     zone = "Stranglethorn Vale",  x = 53.8, y = 17.6, minL = 60, maxL = 60, tier = "Raid",    faction = "Both",     minIlvlRec = 54, highlights = { "Bloodvine / ZG Enchants", "Jin'do's Hexxer", "Cloak of Consumption", "Zandalar Gear" }, ilvl = 66 },
-	{ name = "Ruins of AQ (AQ20)",   zone = "Silithus",            x = 28.6, y = 92.4, minL = 60, maxL = 60, tier = "Raid",    faction = "Both",     minIlvlRec = 56, highlights = { "Cenarion Circle Sets", "Crossbow of Imminent Doom", "Bracers of Brutality", "Spellbooks" }, ilvl = 68 },
-	{ name = "Molten Core",          zone = "Blackrock Mountain",  x = 29.4, y = 38.3, minL = 60, maxL = 60, tier = "Raid",    faction = "Both",     minIlvlRec = 56, highlights = { "Tier 1 Sets", "Onslaught Girdle", "Choker of the Fire Lord", "Perdition's Blade" }, ilvl = 69 },
-	{ name = "Onyxia's Lair",        zone = "Dustwallow Marsh",    x = 52.2, y = 76.1, minL = 60, maxL = 60, tier = "Raid",    faction = "Both",     minIlvlRec = 56, highlights = { "Tier 2 Helms", "Onyxia Tooth Pendant", "Vis'kag the Bloodletter", "18-Slot Bag" }, ilvl = 71 },
-	{ name = "Blackwing Lair",       zone = "Blackrock Mountain",  x = 29.4, y = 38.3, minL = 60, maxL = 60, tier = "Raid",    faction = "Both",     minIlvlRec = 63, highlights = { "Tier 2 Sets", "Drake Fang Talisman", "Neltharion's Tear", "Ashkandi" }, ilvl = 76 },
-	{ name = "Ahn'Qiraj (AQ40)",     zone = "Silithus",            x = 28.6, y = 92.4, minL = 60, maxL = 60, tier = "Raid",    faction = "Both",     minIlvlRec = 69, highlights = { "Tier 2.5 Sets", "Dark Edge of Insanity", "Death's Sting", "Eye of C'Thun" }, ilvl = 82 },
-	{ name = "Naxxramas",            zone = "Eastern Plaguelands", x = 39.8, y = 26.2, minL = 60, maxL = 60, tier = "Raid",    faction = "Both",     minIlvlRec = 74, highlights = { "Tier 3 Sets", "Hungering Cold", "Atiesh", "Slayer's Crest" }, ilvl = 89 },
+-- Talent Tree Index -> Spec mapping (100% locale-independent: works identically on deDE & enUS!)
+local CLASS_TREE_SPEC_MAP = {
+	WARRIOR = { "Arms", "Fury", "Protection" },
+	PALADIN = { "Holy", "Protection", "Retribution" },
+	HUNTER  = { "BeastMastery", "Marksmanship", "Marksmanship" },
+	ROGUE   = { "Daggers", "Combat", "Daggers" },
+	PRIEST  = { "Holy", "Holy", "Shadow" },
+	SHAMAN  = { "Elemental", "Enhancement", "Restoration" },
+	MAGE    = { "Frost", "Fire", "Frost" },
+	WARLOCK = { "Affliction", "Affliction", "Destruction" },
+	DRUID   = { "Balance", "FeralCat", "Restoration" },
 }
 
--- Strict level-aware & progression-aware Upgrade Roadmap planner:
--- Never recommends Raids (Naxxramas, AQ40, BWL, MC, ZG...) to leveling characters (< Lv 58),
--- and at Lv 60 orders Pre-BiS dungeons & entry raids before T2/T2.5/T3 based on equipped avg iLvl!
+local CLASS_TREE_COLORS = {
+	{ 0.92, 0.42, 0.28 }, -- Tree 1
+	{ 0.22, 0.78, 0.96 }, -- Tree 2
+	{ 0.30, 0.86, 0.50 }, -- Tree 3
+}
+
+local ROADMAP_SOURCES = {
+	{ name = "Ragefire Chasm",       zone = "Orgrimmar",           x = 52.8, y = 49.0, minL = 13, maxL = 18, tier = "Dungeon", faction = "Horde",    atlasMod = "dungeons", atlasKeys = { "rfc" }, highlights = { "Chasm Belt", "Cursed Felblade", "Subterranean Cape" }, ilvl = 17 },
+	{ name = "Deadmines",            zone = "Westfall",            x = 42.6, y = 71.7, minL = 17, maxL = 24, tier = "Dungeon", faction = "Both",     atlasMod = "dungeons", atlasKeys = { "dm_vc" }, highlights = { "Cruel Barb", "Defias Chest", "Smite's Hammer", "Emberstone Staff" }, ilvl = 22 },
+	{ name = "Wailing Caverns",      zone = "The Barrens",         x = 46.0, y = 35.7, minL = 17, maxL = 24, tier = "Dungeon", faction = "Both",     atlasMod = "dungeons", atlasKeys = { "wc" }, highlights = { "Fang Set", "Crescent Staff", "Wingblade", "Living Root" }, ilvl = 22 },
+	{ name = "Shadowfang Keep",      zone = "Silverpine Forest",   x = 44.8, y = 67.8, minL = 22, maxL = 30, tier = "Dungeon", faction = "Both",     atlasMod = "dungeons", atlasKeys = { "sfk" }, highlights = { "Robes of Arugal", "Meteor Shard", "Shadowfang", "Assassin's Blade" }, ilvl = 27 },
+	{ name = "Blackfathom Deeps",    zone = "Ashenvale",           x = 14.5, y = 13.9, minL = 24, maxL = 32, tier = "Dungeon", faction = "Both",     atlasMod = "dungeons", atlasKeys = { "bfd" }, highlights = { "Strike of the Hydra", "Rod of the Sleepwalker", "Gravestone Scepter" }, ilvl = 29 },
+	{ name = "The Stockade",         zone = "Stormwind City",      x = 40.6, y = 55.8, minL = 24, maxL = 31, tier = "Dungeon", faction = "Alliance", atlasMod = "dungeons", atlasKeys = { "stockade" }, highlights = { "Quest Rewards", "Kam's Walking Stick", "Bruegal's Knuckles" }, ilvl = 28 },
+	{ name = "Gnomeregan",           zone = "Dun Morogh",          x = 24.0, y = 39.8, minL = 29, maxL = 38, tier = "Dungeon", faction = "Both",     atlasMod = "dungeons", atlasKeys = { "gnomeregan" }, highlights = { "Triprunner Dungarees", "Hydrocane", "Electrocutioner Leg", "Thermaplugg's Left Arm" }, ilvl = 35 },
+	{ name = "Razorfen Kraul",       zone = "The Barrens",         x = 42.2, y = 89.6, minL = 29, maxL = 38, tier = "Dungeon", faction = "Both",     atlasMod = "dungeons", atlasKeys = { "rfk" }, highlights = { "Corpsemaker", "Quillward Harness", "Heart of Agamaggan", "Swinetusk Shank" }, ilvl = 35 },
+	{ name = "Scarlet Monastery",    zone = "Tirisfal Glades",     x = 85.3, y = 32.2, minL = 30, maxL = 44, tier = "Dungeon", faction = "Both",     atlasMod = "dungeons", atlasKeys = { "sm_gy", "sm_lib", "sm_arm", "sm_cath" }, highlights = { "Herod's Shoulder", "Ravager", "Whitemane's Chapeau", "Hypnotic Blade", "Illusionary Rod" }, ilvl = 40 },
+	{ name = "Razorfen Downs",       zone = "The Barrens",         x = 49.0, y = 94.0, minL = 36, maxL = 45, tier = "Dungeon", faction = "Both",     atlasMod = "dungeons", atlasKeys = { "rfd" }, highlights = { "Vanquisher's Sword", "Coldrage Dagger", "Icemetal Barbute", "Robes of the Lich" }, ilvl = 43 },
+	{ name = "Uldaman",              zone = "Badlands",            x = 42.5, y = 13.4, minL = 39, maxL = 47, tier = "Dungeon", faction = "Both",     atlasMod = "dungeons", atlasKeys = { "uldaman" }, highlights = { "Stoneslayer", "Grimlok's Charge", "Galgann's Firehammer", "Archaedic Stone" }, ilvl = 46 },
+	{ name = "Zul'Farrak",           zone = "Tanaris",             x = 38.7, y = 20.0, minL = 42, maxL = 52, tier = "Dungeon", faction = "Both",     atlasMod = "dungeons", atlasKeys = { "zf" }, highlights = { "Jang'thraze", "Carrot on a Stick", "Big Bad Pauldrons", "Zum'rah's Vexing Cane" }, ilvl = 49 },
+	{ name = "Maraudon",             zone = "Desolace",            x = 29.1, y = 62.5, minL = 45, maxL = 54, tier = "Dungeon", faction = "Both",     atlasMod = "dungeons", atlasKeys = { "maraudon" }, highlights = { "Blackstone Ring", "Thrash Blade", "Princess's Ring", "Satyr's Bow", "Gatorbite Axe" }, ilvl = 52 },
+	{ name = "Sunken Temple",        zone = "Swamp of Sorrows",    x = 70.0, y = 53.2, minL = 49, maxL = 56, tier = "Dungeon", faction = "Both",     atlasMod = "dungeons", atlasKeys = { "st" }, highlights = { "Dragon's Call", "Featherskin Cape", "Atal'ai Spaulders", "Class Quest Rewards" }, ilvl = 55 },
+	{ name = "Blackrock Depths",     zone = "Burning Steppes",     x = 29.4, y = 38.3, minL = 52, maxL = 60, tier = "Dungeon", faction = "Both",     atlasMod = "dungeons", atlasKeys = { "brd" }, highlights = { "Hand of Justice", "Savage Gladiator Chain", "Ironfoe", "Briarwood Reed", "Ban'thok Sash" }, ilvl = 58 },
+	{ name = "Lower Blackrock Spire", zone = "Burning Steppes",    x = 29.4, y = 38.3, minL = 55, maxL = 60, tier = "Dungeon", faction = "Both",     atlasMod = "dungeons", atlasKeys = { "lbrs" }, highlights = { "Omokk's Girth", "Voone's Vice Grips", "Skyshroud Leggings" }, ilvl = 59 },
+	{ name = "Dire Maul",            zone = "Feralas",             x = 59.1, y = 44.3, minL = 55, maxL = 60, tier = "Dungeon", faction = "Both",     atlasMod = "dungeons", atlasKeys = { "dm_east", "dm_west", "dm_north" }, highlights = { "Tribute Buffs & Loot", "Mindtap Talisman", "Tarnished Elven Ring", "Quel'Serrar" }, ilvl = 61 },
+	{ name = "Stratholme",           zone = "Eastern Plaguelands", x = 31.3, y = 15.7, minL = 57, maxL = 60, tier = "Dungeon", faction = "Both",     atlasMod = "dungeons", atlasKeys = { "stratholme" }, highlights = { "Cape of the Black Baron", "Mask of the Unforgiven", "Truefaith Patterns", "Diana's Pearl" }, ilvl = 61 },
+	{ name = "Scholomance",          zone = "Western Plaguelands", x = 69.4, y = 72.9, minL = 57, maxL = 60, tier = "Dungeon", faction = "Both",     atlasMod = "dungeons", atlasKeys = { "scholomance" }, highlights = { "Cadaverous Armor", "Shadowcraft / Valor", "Ancient Bone Bow", "Dark Runes" }, ilvl = 61 },
+	{ name = "Upper Blackrock Spire", zone = "Burning Steppes",    x = 29.4, y = 38.3, minL = 58, maxL = 60, tier = "Dungeon", faction = "Both",     atlasMod = "dungeons", atlasKeys = { "ubrs" }, highlights = { "Dal'Rend's Set", "Truestrike Shoulders", "Blackhand's Breadth", "Briarwood Reed" }, ilvl = 63 },
+	{ name = "Zul'Gurub (20er)",     zone = "Stranglethorn Vale",  x = 53.8, y = 17.6, minL = 60, maxL = 60, tier = "Raid",    faction = "Both",     atlasMod = "raids",    atlasKeys = { "zg" }, minIlvlRec = 54, highlights = { "Bloodvine / ZG Enchants", "Jin'do's Hexxer", "Cloak of Consumption", "Zandalar Gear" }, ilvl = 66 },
+	{ name = "Ruins of AQ (AQ20)",   zone = "Silithus",            x = 28.6, y = 92.4, minL = 60, maxL = 60, tier = "Raid",    faction = "Both",     atlasMod = "raids",    atlasKeys = { "aq20" }, minIlvlRec = 56, highlights = { "Cenarion Circle Sets", "Crossbow of Imminent Doom", "Bracers of Brutality", "Spellbooks" }, ilvl = 68 },
+	{ name = "Molten Core",          zone = "Blackrock Mountain",  x = 29.4, y = 38.3, minL = 60, maxL = 60, tier = "Raid",    faction = "Both",     atlasMod = "raids",    atlasKeys = { "mc" }, minIlvlRec = 56, highlights = { "Tier 1 Sets", "Onslaught Girdle", "Choker of the Fire Lord", "Perdition's Blade" }, ilvl = 69 },
+	{ name = "Onyxia's Lair",        zone = "Dustwallow Marsh",    x = 52.2, y = 76.1, minL = 60, maxL = 60, tier = "Raid",    faction = "Both",     atlasMod = "raids",    atlasKeys = { "onyxia" }, minIlvlRec = 56, highlights = { "Tier 2 Helms", "Onyxia Tooth Pendant", "Vis'kag the Bloodletter", "18-Slot Bag" }, ilvl = 71 },
+	{ name = "Blackwing Lair",       zone = "Blackrock Mountain",  x = 29.4, y = 38.3, minL = 60, maxL = 60, tier = "Raid",    faction = "Both",     atlasMod = "raids",    atlasKeys = { "bwl" }, minIlvlRec = 63, highlights = { "Tier 2 Sets", "Drake Fang Talisman", "Neltharion's Tear", "Ashkandi" }, ilvl = 76 },
+	{ name = "Ahn'Qiraj (AQ40)",     zone = "Silithus",            x = 28.6, y = 92.4, minL = 60, maxL = 60, tier = "Raid",    faction = "Both",     atlasMod = "raids",    atlasKeys = { "aq40" }, minIlvlRec = 69, highlights = { "Tier 2.5 Sets", "Dark Edge of Insanity", "Death's Sting", "Eye of C'Thun" }, ilvl = 82 },
+	{ name = "Naxxramas",            zone = "Eastern Plaguelands", x = 39.8, y = 26.2, minL = 60, maxL = 60, tier = "Raid",    faction = "Both",     atlasMod = "raids",    atlasKeys = { "naxx" }, minIlvlRec = 74, highlights = { "Tier 3 Sets", "Hungering Cold", "Atiesh", "Slayer's Crest" }, ilvl = 89 },
+}
+
+-- ============================================================================
+-- SHARPIE-STYLE LIVE TALENT DISTRIBUTION & CLASS USABILITY ENGINE
+-- ============================================================================
+function PluribusGearAdvisor:GetLiveTalentDistribution(cls)
+	cls = cls or (PluribusHive and PluribusHive:GetPlayerClass()) or "WARRIOR"
+	local map = CLASS_TREE_SPEC_MAP[cls] or { "Arms", "Fury", "Protection" }
+	local pts = { 0, 0, 0 }
+	local names = { map[1], map[2], map[3] }
+	local total = 0
+
+	if GetTalentTabInfo then
+		for tab = 1, 3 do
+			local ok, tName, _, tPts = pcall(GetTalentTabInfo, tab)
+			if ok then
+				if type(tName) == "string" and tName ~= "" then names[tab] = tName end
+				local p = tonumber(tPts) or 0
+				pts[tab] = p
+				total = total + p
+			end
+		end
+	end
+
+	-- Determine dominant tree index
+	local domTab, domPts = 1, -1
+	for i = 1, 3 do
+		if pts[i] > domPts then
+			domPts = pts[i]
+			domTab = i
+		end
+	end
+
+	local domSpec = map[domTab] or map[1]
+	-- Refine Feral Druid: Bear Tank vs Cat DPS based on invested tank talents or active Bear form
+	if cls == "DRUID" and domTab == 2 then
+		local bearScore, catScore = 0, 0
+		if GetTalentInfo and GetNumTalents then
+			local okN, numT = pcall(GetNumTalents, 2)
+			if okN and numT and numT > 0 then
+				for i = 1, numT do
+					local okT, tName, _, _, _, rank = pcall(GetTalentInfo, 2, i)
+					if okT and tName and (tonumber(rank) or 0) > 0 then
+						local low = tostring(tName):lower()
+						if low:find("thick hide", 1, true) or low:find("dickes fell", 1, true)
+							or low:find("feral instinct", 1, true) or low:find("instinkt der wildnis", 1, true)
+							or low:find("primal fury", 1, true) then
+							bearScore = bearScore + (tonumber(rank) or 0)
+						elseif low:find("feral swiftness", 1, true) or low:find("schnelligkeit der wildnis", 1, true)
+							or low:find("blood frenzy", 1, true) or low:find("blutraserei", 1, true)
+							or low:find("savage fury", 1, true) or low:find("wilde wut", 1, true) then
+							catScore = catScore + (tonumber(rank) or 0)
+						end
+					end
+				end
+			end
+		end
+		-- Bear form (form 1) hints Bear Tank if talents are tied
+		if GetShapeshiftForm and GetShapeshiftForm() == 1 then bearScore = bearScore + 2 end
+		if bearScore > catScore + 1 then
+			domSpec = "FeralBear"
+		else
+			domSpec = "FeralCat"
+		end
+	end
+
+	return {
+		cls = cls,
+		pts = pts,
+		names = names,
+		total = total,
+		splitStr = string.format("%d/%d/%d", pts[1], pts[2], pts[3]),
+		dominantTab = domTab,
+		dominantSpec = domSpec,
+		treeSpecs = {
+			map[1],
+			(cls == "DRUID" and domSpec == "FeralBear") and "FeralBear" or map[2],
+			map[3],
+		},
+	}
+end
+
+-- Strict Armor & Weapon Usability Check (EN + DE) so Upgrade Plan NEVER scores unusable drops!
+local ARMOR_RANK = {
+	cloth = 1, stoff = 1,
+	leather = 2, leder = 2,
+	mail = 3, kette = 3, schwere = 3,
+	plate = 4, platte = 4,
+}
+
+local function GetClassMaxArmorRank(cls, lvl)
+	lvl = lvl or 60
+	if cls == "WARRIOR" or cls == "PALADIN" then
+		return (lvl >= 40) and 4 or 3
+	elseif cls == "HUNTER" or cls == "SHAMAN" then
+		return (lvl >= 40) and 3 or 2
+	elseif cls == "DRUID" or cls == "ROGUE" then
+		return 2
+	end
+	return 1 -- MAGE, PRIEST, WARLOCK
+end
+
+local CLASS_FORBIDDEN_WEAPONS = {
+	DRUID   = { sword = true, schwert = true, axe = true, axt = true, bow = true, bogen = true, gun = true, schusswaffe = true, crossbow = true, armbrust = true, wand = true, zauberstab = true, shield = true, schild = true, thrown = true, wurfwaffe = true },
+	PRIEST  = { sword = true, schwert = true, axe = true, axt = true, bow = true, bogen = true, gun = true, schusswaffe = true, crossbow = true, armbrust = true, polearm = true, stangenwaffe = true, fist = true, faustwaffe = true, shield = true, schild = true, thrown = true, wurfwaffe = true },
+	MAGE    = { axe = true, axt = true, mace = true, streitkolben = true, bow = true, bogen = true, gun = true, schusswaffe = true, crossbow = true, armbrust = true, polearm = true, stangenwaffe = true, fist = true, faustwaffe = true, shield = true, schild = true, thrown = true, wurfwaffe = true },
+	WARLOCK = { axe = true, axt = true, mace = true, streitkolben = true, bow = true, bogen = true, gun = true, schusswaffe = true, crossbow = true, armbrust = true, polearm = true, stangenwaffe = true, fist = true, faustwaffe = true, shield = true, schild = true, thrown = true, wurfwaffe = true },
+	ROGUE   = { polearm = true, stangenwaffe = true, staff = true, stab = true, wand = true, zauberstab = true, shield = true, schild = true, ["2h"] = true, zweihand = true },
+	WARRIOR = { wand = true, zauberstab = true },
+	PALADIN = { dagger = true, dolch = true, staff = true, stab = true, bow = true, bogen = true, gun = true, schusswaffe = true, crossbow = true, armbrust = true, wand = true, zauberstab = true, fist = true, faustwaffe = true, thrown = true, wurfwaffe = true },
+	SHAMAN  = { sword = true, schwert = true, polearm = true, stangenwaffe = true, bow = true, bogen = true, gun = true, schusswaffe = true, crossbow = true, armbrust = true, wand = true, zauberstab = true, thrown = true, wurfwaffe = true },
+	HUNTER  = { mace = true, streitkolben = true, wand = true, zauberstab = true, shield = true, schild = true },
+}
+
+function PluribusGearAdvisor:CanClassUseItem(itemLinkOrID, cls, playerLevel, slotTagHint, classTokenHint)
+	cls = cls or (PluribusHive and PluribusHive:GetPlayerClass()) or "WARRIOR"
+	playerLevel = playerLevel or (UnitLevel and UnitLevel("player")) or 60
+
+	if classTokenHint and classTokenHint ~= "" and classTokenHint ~= cls then
+		return false
+	end
+
+	local maxArmor = GetClassMaxArmorRank(cls, playerLevel)
+	local forbidden = CLASS_FORBIDDEN_WEAPONS[cls] or {}
+
+	-- Quick check on AtlasLoot slotTag hint (works even before client caches item!)
+	if type(slotTagHint) == "string" and slotTagHint ~= "" then
+		local low = slotTagHint:lower()
+		for k, rank in pairs(ARMOR_RANK) do
+			if low:find(k, 1, true) and rank > maxArmor then
+				return false
+			end
+		end
+		for fk in pairs(forbidden) do
+			if low:find(fk, 1, true) then
+				return false
+			end
+		end
+	end
+
+	-- Full WoW GetItemInfo check when cached
+	if itemLinkOrID then
+		local _, _, _, _, reqLvl, itemType, itemSubType, _, equipLoc = PluribusUtils:GetItemInfo(itemLinkOrID)
+		if equipLoc and equipLoc ~= "" then
+			if equipLoc == "INVTYPE_SHIELD" and forbidden.shield then return false end
+			if equipLoc == "INVTYPE_2HWEAPON" and forbidden["2h"] then return false end
+			if equipLoc == "INVTYPE_RANGEDRIGHT" and forbidden.wand and itemSubType and tostring(itemSubType):lower():find("wand") or (itemSubType and tostring(itemSubType):lower():find("zauberstab")) then
+				if forbidden.wand then return false end
+			end
+			if equipLoc == "INVTYPE_CLOAK" then
+				return true -- Everyone can wear cloaks
+			end
+		end
+		if type(itemSubType) == "string" and itemSubType ~= "" then
+			local subLow = itemSubType:lower()
+			-- Armor tier check (skip cloaks/rings/necks/trinkets)
+			if equipLoc ~= "INVTYPE_CLOAK" and equipLoc ~= "INVTYPE_NECK" and equipLoc ~= "INVTYPE_FINGER" and equipLoc ~= "INVTYPE_TRINKET" then
+				for k, rank in pairs(ARMOR_RANK) do
+					if subLow:find(k, 1, true) and rank > maxArmor then
+						return false
+					end
+				end
+			end
+			for fk in pairs(forbidden) do
+				if subLow:find(fk, 1, true) then
+					return false
+				end
+			end
+		end
+		if reqLvl and tonumber(reqLvl) and tonumber(reqLvl) > (playerLevel + 6) then
+			return false
+		end
+	end
+
+	return true
+end
+
+-- Sharpie-style Weighted-Stat Upgrade Roadmap Planner:
+-- Scans REAL boss drop tables from AtlasLootData, filters by class & level usability,
+-- evaluates every drop against your currently equipped gear using your LIVE talent-blended stat weights,
+-- and ranks instances by actual weighted-stat upgrade gain — NEVER blindly by item level!
 function PluribusGearAdvisor:BuildUpgradeRoadmap(playerLevel, avgIlvl, playerFaction)
 	local myLvl = math.max(1, math.min(60, tonumber(playerLevel) or (UnitLevel and UnitLevel("player")) or 60))
 	local myIlvl = tonumber(avgIlvl) or 0
 	if myIlvl <= 0 then myIlvl = math.max(10, myLvl) end
+	local cls = (PluribusHive and PluribusHive:GetPlayerClass()) or "WARRIOR"
+	local specKey, profile = self:GetActiveProfile()
+	local capTotals = self:GetCurrentCapTotals()
+
 	local fac = playerFaction
 	if not fac and UnitFactionGroup then
 		local ok, f = pcall(UnitFactionGroup, "player")
 		if ok then fac = f end
 	end
 
+	local atlasData = _G.PluribusHiveAtlasLootData
+	local requestedCache = 0
+
+	local function ScanInstanceDrops(src)
+		local upgrades = {}
+		local usableCount = 0
+		local uncachedCount = 0
+		if not (atlasData and atlasData.MODULES and src.atlasMod and src.atlasKeys) then
+			return upgrades, usableCount, uncachedCount
+		end
+		local mod = atlasData.MODULES[src.atlasMod]
+		if not mod or not mod.instances then return upgrades, usableCount, uncachedCount end
+
+		local seenIds = {}
+		for _, instKey in ipairs(src.atlasKeys) do
+			local inst = mod.instances[instKey]
+			if inst and inst.pages then
+				for _, page in ipairs(inst.pages) do
+					for _, tuple in ipairs(page.items or {}) do
+						local itemID = tonumber(tuple[1])
+						local fallbackName = tuple[2]
+						local quality = tonumber(tuple[3]) or 3
+						local slotTag = tuple[4] or ""
+						local classToken = tuple[6]
+						if itemID and not seenIds[itemID] then
+							seenIds[itemID] = true
+							if self:CanClassUseItem(itemID, cls, myLvl, slotTag, classToken) then
+								usableCount = usableCount + 1
+								local iName, iLink = PluribusUtils:GetItemInfo(itemID)
+								if iName and iLink then
+									local ev = self:EvaluateItem(iLink)
+									if ev and ev.equippable and ev.candidate then
+										local reqL = ev.candidate.reqLevel or 0
+										if reqL <= (myLvl + 5) and (ev.pct or 0) >= 1.0 then
+											table.insert(upgrades, {
+												itemID = itemID,
+												link = iLink,
+												name = iName or fallbackName or ("Item #" .. itemID),
+												quality = ev.candidate.quality or quality,
+												boss = page.name or src.name,
+												slotTag = slotTag,
+												equipLoc = ev.candidate.equipLoc,
+												pct = ev.pct or 0,
+												delta = ev.delta or 0,
+												score = ev.candidate.score or 0,
+												ilvl = ev.candidate.ilvl or src.ilvl,
+												capWarning = ev.capWarning,
+											})
+										end
+									end
+								else
+									uncachedCount = uncachedCount + 1
+									if requestedCache < 45 and C_Item and C_Item.RequestLoadItemDataByID then
+										pcall(C_Item.RequestLoadItemDataByID, itemID)
+										requestedCache = requestedCache + 1
+									end
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+
+		table.sort(upgrades, function(a, b)
+			if a.pct ~= b.pct then return a.pct > b.pct end
+			return a.delta > b.delta
+		end)
+		return upgrades, usableCount, uncachedCount
+	end
+
 	local current, upcoming = {}, {}
+	local totalPendingCache = 0
+
 	for _, src in ipairs(ROADMAP_SOURCES) do
 		local factionOk = (not src.faction) or src.faction == "Both" or (not fac) or (src.faction == fac)
 		if factionOk then
 			local isRaid = (src.tier == "Raid")
-			-- Hard gate: Raids are strictly Endgame (Lv 58-60) — never shown to Lv 44!
 			if (not isRaid) or myLvl >= 58 then
-				local ilvlDelta = src.ilvl - myIlvl
+				local inCurrent = false
+				local inUpcoming = false
+				local fitTag = "Ideal"
+
 				if myLvl >= 58 then
-					-- Level 58-60 endgame progression: exclude low-level leveling dungeons (< 52)
 					if src.maxL >= 58 then
 						local minRec = src.minIlvlRec or 0
 						if isRaid and myLvl < 60 then
-							-- Lv 58-59: show entry raids only as upcoming, never as immediate #1
-							if minRec <= 58 then
-								table.insert(upcoming, { src = src, score = 20, ilvlDelta = ilvlDelta, fitTag = "Ab Lv 60" })
-							end
-						elseif isRaid and myIlvl < (minRec - 8) then
-							-- Fresh Lv 60 (e.g. iLvl 52): put BWL/AQ40/Naxxramas in upcoming until geared
-							if myIlvl >= (minRec - 18) then
-								table.insert(upcoming, { src = src, score = math.max(5, 40 - (minRec - myIlvl)), ilvlDelta = ilvlDelta, fitTag = "Erst ab Ø iLvl " .. minRec })
-							end
+							if minRec <= 58 then inUpcoming = true; fitTag = "Ab Lv 60" end
+						elseif isRaid and myIlvl < (minRec - 10) then
+							if myIlvl >= (minRec - 20) then inUpcoming = true; fitTag = "Erst ab Ø iLvl " .. minRec end
 						else
-							-- Ideal progression step: peak score when ilvlDelta is +4..+14
-							local stepScore
-							if ilvlDelta <= -4 then
-								stepScore = math.max(1, 12 + ilvlDelta)
-							elseif ilvlDelta <= 14 then
-								stepScore = 60 + ilvlDelta * 2.5
-							else
-								stepScore = math.max(15, 95 - (ilvlDelta - 14) * 3.2)
-							end
-							if isRaid and myIlvl < minRec then
-								stepScore = stepScore - ((minRec - myIlvl) * 4)
-							end
-							local fitTag = (ilvlDelta >= 3 and ilvlDelta <= 14) and "Ideal" or (ilvlDelta > 14 and "Schwer" or "Farm / BiS")
-							table.insert(current, { src = src, score = math.floor(stepScore * 10 + 0.5) / 10, ilvlDelta = ilvlDelta, fitTag = fitTag })
+							inCurrent = true
+							fitTag = isRaid and "Raid" or "Dungeon"
 						end
 					end
 				else
-					-- Leveling character (Lv 1-57): ONLY level-appropriate dungeons!
-					local inCurrentRange = (myLvl >= src.minL - 2) and (myLvl <= src.maxL + 4)
-					local inUpcomingRange = (not inCurrentRange) and (src.minL > myLvl + 2) and (src.minL <= myLvl + 8)
-					if inCurrentRange then
-						local midL = (src.minL + src.maxL) * 0.5
-						local distFromMid = math.abs(myLvl - midL)
-						local lvlScore = math.max(10, 65 - distFromMid * 6.5)
-						local gainBonus = math.max(-10, math.min(25, (ilvlDelta + 4) * 2.0))
-						local totalScore = math.floor((lvlScore + gainBonus) * 10 + 0.5) / 10
-						local fitTag
-						if myLvl >= src.minL and myLvl <= src.maxL then
-							fitTag = "Ideal"
-						elseif myLvl < src.minL then
-							fitTag = "Knapp (+" .. (src.minL - myLvl) .. " Lv)"
-						else
-							fitTag = "Leicht"
-						end
-						table.insert(current, { src = src, score = totalScore, ilvlDelta = ilvlDelta, fitTag = fitTag })
-					elseif inUpcomingRange then
-						local lvlsAway = src.minL - myLvl
-						table.insert(upcoming, { src = src, score = math.max(1, 30 - lvlsAway * 3), ilvlDelta = ilvlDelta, fitTag = "In " .. lvlsAway .. " Lv" })
+					if (myLvl >= src.minL - 2) and (myLvl <= src.maxL + 5) then
+						inCurrent = true
+						if myLvl >= src.minL and myLvl <= src.maxL then fitTag = "Ideal"
+						elseif myLvl < src.minL then fitTag = "Knapp (+" .. (src.minL - myLvl) .. " Lv)"
+						else fitTag = "Leicht" end
+					elseif (src.minL > myLvl + 2) and (src.minL <= myLvl + 8) then
+						inUpcoming = true
+						fitTag = "In " .. (src.minL - myLvl) .. " Lv"
+					end
+				end
+
+				if inCurrent or inUpcoming then
+					local upgrades, usableCount, uncachedCount = ScanInstanceDrops(src)
+					totalPendingCache = totalPendingCache + uncachedCount
+
+					-- True Sharpie-style Weighted Upgrade Score: sum of top 4 real stat-weighted upgrades!
+					local topGainSum = 0
+					local topDeltaSum = 0
+					for i = 1, math.min(4, #upgrades) do
+						topGainSum = topGainSum + math.min(120, upgrades[i].pct or 0)
+						topDeltaSum = topDeltaSum + (upgrades[i].delta or 0)
+					end
+					local bestPct = (upgrades[1] and upgrades[1].pct) or 0
+					local midL = (src.minL + src.maxL) * 0.5
+					local lvlBonus = math.max(0, 18 - math.abs(myLvl - midL) * 2.2)
+
+					-- Real weighted score drives the ranking; usable drop count only acts as tie-breaker while items cache
+					local weightedScore = (topGainSum * 1.1) + (#upgrades * 14) + (bestPct * 0.8) + lvlBonus
+					if #upgrades == 0 and uncachedCount > 0 then
+						weightedScore = (usableCount * 4.5) + lvlBonus
+					elseif #upgrades == 0 then
+						weightedScore = math.max(1, (usableCount * 1.5) + (lvlBonus * 0.5))
+					end
+
+					if #upgrades > 0 and bestPct >= 15 then
+						fitTag = "Top-Upgrade"
+					elseif #upgrades > 0 then
+						fitTag = #upgrades .. " Upgrades"
+					elseif uncachedCount > 0 then
+						fitTag = "Lade Stats..."
+					end
+
+					local entry = {
+						src = src,
+						score = math.floor(weightedScore * 10 + 0.5) / 10,
+						upgrades = upgrades,
+						upgradeCount = #upgrades,
+						usableCount = usableCount,
+						uncachedCount = uncachedCount,
+						bestPct = math.floor(bestPct * 10 + 0.5) / 10,
+						totalGainPct = math.floor(topGainSum * 10 + 0.5) / 10,
+						totalDelta = math.floor(topDeltaSum * 10 + 0.5) / 10,
+						ilvlDelta = src.ilvl - myIlvl,
+						fitTag = fitTag,
+						specKey = specKey,
+					}
+					if inCurrent then
+						table.insert(current, entry)
+					else
+						table.insert(upcoming, entry)
 					end
 				end
 			end
@@ -346,13 +641,16 @@ function PluribusGearAdvisor:BuildUpgradeRoadmap(playerLevel, avgIlvl, playerFac
 
 	table.sort(current, function(a, b)
 		if a.score ~= b.score then return a.score > b.score end
+		if a.upgradeCount ~= b.upgradeCount then return a.upgradeCount > b.upgradeCount end
 		return a.src.minL < b.src.minL
 	end)
 	table.sort(upcoming, function(a, b)
 		if a.src.minL ~= b.src.minL then return a.src.minL < b.src.minL end
-		return a.src.ilvl < b.src.ilvl
+		return a.score > b.score
 	end)
-	return current, upcoming
+
+	self._roadmapPendingCache = totalPendingCache
+	return current, upcoming, profile, capTotals
 end
 
 -- ============================================================================
@@ -378,28 +676,18 @@ function PluribusGearAdvisor:GetActiveProfile(classOverride, specOverride)
 	local gdb = self:GetGearDB()
 	local me = PluribusHive and PluribusHive:GetPlayerShortName() or "Player"
 	local chosenSpec = specOverride or (not classOverride and gdb.specOverride[me])
+	local myLvl = (not classOverride and UnitLevel and UnitLevel("player")) or 60
+
+	local talentInfo = (not classOverride) and self:GetLiveTalentDistribution(cls) or nil
+	local isAutoTalent = false
 
 	local baseKey, baseProf
 	if chosenSpec and classTable[chosenSpec] then
 		baseKey, baseProf = chosenSpec, classTable[chosenSpec]
-	elseif not classOverride and GetTalentTabInfo then
-		local bestTab, bestPts = nil, -1
-		for tab = 1, 3 do
-			local ok, name, _, pts = pcall(GetTalentTabInfo, tab)
-			if ok and name and (tonumber(pts) or 0) > bestPts then
-				bestPts = tonumber(pts) or 0
-				bestTab = name
-			end
-		end
-		if bestTab and bestPts > 0 then
-			local low = bestTab:lower()
-			for k, v in pairs(classTable) do
-				if low:find(k:lower(), 1, true) then
-					baseKey, baseProf = k, v
-					break
-				end
-			end
-		end
+	elseif talentInfo and talentInfo.total > 0 and classTable[talentInfo.dominantSpec] then
+		baseKey = talentInfo.dominantSpec
+		baseProf = classTable[baseKey]
+		isAutoTalent = true
 	end
 	if not baseProf then
 		for k, v in pairs(classTable) do
@@ -408,22 +696,61 @@ function PluribusGearAdvisor:GetActiveProfile(classOverride, specOverride)
 		end
 	end
 
-	-- Apply user-edited custom weights cleanly without mutating defaults
+	-- Clone weights so we can apply talent-distribution blending, level scaling, and user custom weights cleanly
+	local merged = {}
+	for k, v in pairs(baseProf.weights or {}) do merged[k] = v end
+
+	-- Sharpie-style Talent-Distribution Hybrid Blending (when auto-detecting from real talents!)
+	if isAutoTalent and talentInfo and talentInfo.total >= 5 then
+		local blend = {}
+		for treeIdx = 1, 3 do
+			local frac = (talentInfo.pts[treeIdx] or 0) / talentInfo.total
+			if frac >= 0.15 then
+				local tSpec = talentInfo.treeSpecs[treeIdx]
+				local tProf = tSpec and classTable[tSpec]
+				if tProf and tProf.weights then
+					for statK, statW in pairs(tProf.weights) do
+						blend[statK] = (blend[statK] or 0) + (statW * frac)
+					end
+				end
+			end
+		end
+		if next(blend) then
+			for statK, blendedW in pairs(blend) do
+				-- Keep 70% primary profile identity + 30% hybrid talent-split weighting
+				local primaryW = merged[statK] or 0
+				merged[statK] = math.floor(((primaryW * 0.70) + (blendedW * 0.30)) * 10 + 0.5) / 10
+			end
+		end
+	end
+
+	-- Sharpie-style Leveling Curve Scaling (Lv 1-57: Stamina/Spirit matter more, Raid Boss Hit Cap scales smoothly!)
+	if myLvl < 58 then
+		local lvlRatio = math.max(0.25, myLvl / 60)
+		if merged.HIT then merged.HIT = math.floor((merged.HIT * (0.45 + 0.55 * lvlRatio)) * 10 + 0.5) / 10 end
+		if merged.SPELLHIT then merged.SPELLHIT = math.floor((merged.SPELLHIT * (0.40 + 0.60 * lvlRatio)) * 10 + 0.5) / 10 end
+		if merged.STA then merged.STA = math.floor((merged.STA * 1.35) * 10 + 0.5) / 10 end
+		if merged.SPI and (merged.INT or merged.HEAL or merged.SP) then
+			merged.SPI = math.floor((math.max(merged.SPI, 0.8) * 1.35) * 10 + 0.5) / 10
+		end
+	end
+
+	-- Apply user-edited custom weights on top
 	local wKey = cls .. ":" .. tostring(baseKey)
 	local custom = gdb.customWeights[wKey]
 	if custom then
-		local merged = {}
-		for k, v in pairs(baseProf.weights or {}) do merged[k] = v end
 		for k, v in pairs(custom) do merged[k] = v end
-		return baseKey, {
-			label = baseProf.label,
-			caps = baseProf.caps,
-			preferSlowMH = baseProf.preferSlowMH,
-			talents = baseProf.talents,
-			weights = merged,
-		}
 	end
-	return baseKey, baseProf
+
+	return baseKey, {
+		label = baseProf.label,
+		caps = baseProf.caps,
+		preferSlowMH = baseProf.preferSlowMH,
+		talents = baseProf.talents,
+		weights = merged,
+		talentInfo = talentInfo,
+		isAutoTalent = isAutoTalent,
+	}
 end
 
 function PluribusGearAdvisor:AdjustCustomWeight(statKey, delta)
@@ -1083,25 +1410,41 @@ function PluribusGearAdvisor:RenderPanel(parent, width, height, onRefresh)
 	local y = -2
 
 	if self.subTab == "overview" then
-		-- 1. Cap Guardian bars
+		-- 1. Visual Cap Guardian Gauges (hover tooltip shows exact stats & cap info!)
 		local pCaps = profile.caps or {}
 		local capBars = {}
 		if (pCaps.hit or 0) > 0 then
-			table.insert(capBars, { label = "Melee / Ranged Hit Cap", cur = caps.hit, target = pCaps.hit, unit = "%" })
+			table.insert(capBars, { label = "Trefferchance (Hit Cap)", cur = caps.hit, target = pCaps.hit, unit = "%" })
 		end
 		if (pCaps.spellHit or 0) > 0 then
-			table.insert(capBars, { label = "Spell Hit Cap (Raid Boss)", cur = caps.spellHit, target = pCaps.spellHit, unit = "%" })
+			table.insert(capBars, { label = "Zaubertrefferchance (Spell Hit)", cur = caps.spellHit, target = pCaps.spellHit, unit = "%" })
 		end
 		if (pCaps.defense or 0) > 0 then
-			table.insert(capBars, { label = "Crit-Immunity Defense Cap", cur = caps.defense, target = pCaps.defense, unit = " Def" })
+			table.insert(capBars, { label = "Verteidigung (Crit-Immunität)", cur = caps.defense, target = pCaps.defense, unit = " Def" })
 		end
 		for _, cb in ipairs(capBars) do
 			local pct = math.min(100, math.floor((cb.cur / math.max(1, cb.target)) * 100))
 			local capped = cb.cur >= cb.target
-			local bar = UI:CreateStatusBar(scroll.content, w - 28, 24, capped and 0.22 or 0.92, capped and 0.78 or 0.64, capped and 0.44 or 0.16)
-			bar:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 2, y)
-			bar:SetBarData(pct, cb.label, string.format("%d / %d%s %s", cb.cur, cb.target, cb.unit, capped and "(CAPPED)" or "(Need More)"))
-			y = y - 28
+			if UI.CreateVisualGauge then
+				local g = UI:CreateVisualGauge(scroll.content, w - 28, 22, {
+					pct = pct,
+					r = capped and 0.22 or 0.92, g = capped and 0.80 or 0.62, b = capped and 0.45 or 0.16,
+					label = cb.label,
+					rightText = capped and "|cff4ade80Erreicht|r" or (pct .. "%"),
+					tooltipTitle = cb.label,
+					tooltipLines = {
+						{ left = "Aktuell:", right = tostring(cb.cur) .. cb.unit },
+						{ left = "Ziel-Cap:", right = tostring(cb.target) .. cb.unit },
+						capped and "|cff4ade80Cap erreicht! Überschüssiges Hit wird automatisch abgewertet.|r" or "|cfffbbf24Noch unter dem Cap — Trefferwertung hat volle Gewichtung.|r",
+					},
+				})
+				g:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 2, y)
+			else
+				local bar = UI:CreateStatusBar(scroll.content, w - 28, 22, capped and 0.22 or 0.92, capped and 0.78 or 0.64, capped and 0.44 or 0.16)
+				bar:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 2, y)
+				bar:SetBarData(pct, cb.label, string.format("%d / %d%s", cb.cur, cb.target, cb.unit))
+			end
+			y = y - 26
 		end
 
 		-- 2. Equippable Bag Upgrades right here with 1-Click Equip!
@@ -1141,8 +1484,9 @@ function PluribusGearAdvisor:RenderPanel(parent, width, height, onRefresh)
 			y = y - 6
 		end
 
-		-- 3. Equipped Priority Upgrade Slots (Weakest First)
+		-- 3. Visual Equipped Slot Strength Bars (Weakest First — exact numbers in hover tooltip!)
 		local eqList = {}
+		local maxSlotScore = 1
 		if GetInventoryItemLink then
 			for slot = 1, 18 do
 				if slot ~= 4 then
@@ -1150,6 +1494,7 @@ function PluribusGearAdvisor:RenderPanel(parent, width, height, onRefresh)
 					if link then
 						local ev = self:ScoreItem(link, profile, caps)
 						if ev then
+							if ev.score > maxSlotScore then maxSlotScore = ev.score end
 							table.insert(eqList, { slot = slot, link = link, ev = ev })
 						end
 					end
@@ -1158,12 +1503,18 @@ function PluribusGearAdvisor:RenderPanel(parent, width, height, onRefresh)
 		end
 		table.sort(eqList, function(a, b) return a.ev.score < b.ev.score end)
 
-		local sHdr = UI:CreateLabel(scroll.content, "|cfffbbf24Weakest Equipped Slots (Click -> Stat Laboratory):|r")
+		local sHdr = UI:CreateLabel(scroll.content, "|cfffbbf24Ausrüstungs-Stärke nach Slot (schwächste zuerst — Mauszeiger für genaue Werte):|r")
 		sHdr:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 4, y - 2)
 		y = y - 22
 
 		for idx, item in ipairs(eqList) do
-			local row = UI:CreateListRow(scroll.content, w - 28, 34, idx, function()
+			local relPct = math.min(100, math.floor((item.ev.score / maxSlotScore) * 100 + 0.5))
+			local gr, gg, gb = 0.22, 0.78, 0.96
+			if relPct < 45 then gr, gg, gb = 0.94, 0.36, 0.36
+			elseif relPct < 75 then gr, gg, gb = 0.94, 0.68, 0.20
+			else gr, gg, gb = 0.24, 0.84, 0.48 end
+
+			local row = UI:CreateListRow(scroll.content, w - 28, 32, idx, function()
 				PluribusGearAdvisor.labSlot = item.ev.equipLoc
 				PluribusGearAdvisor.subTab = "lab"
 				if onRefresh then onRefresh() end
@@ -1171,19 +1522,46 @@ function PluribusGearAdvisor:RenderPanel(parent, width, height, onRefresh)
 			row:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 2, y)
 
 			local itemID = PluribusUtils:GetItemIDFromHyperlink(item.link)
-			local slotIcon = UI:CreateItemSlot(row, 26, { itemID = itemID, link = item.link, quality = item.ev.quality })
+			local slotIcon = UI:CreateItemSlot(row, 24, { itemID = itemID, link = item.link, quality = item.ev.quality })
 			slotIcon:SetPoint("LEFT", row, "LEFT", 6, 0)
 
-			local l1 = UI:CreateLabel(row, string.format("%s  |cff94a3b8(%s · iLvl %d)|r", item.link or item.ev.name or "Slot", SLOT_LABELS[item.ev.equipLoc] or item.ev.equipLoc, item.ev.ilvl))
-			l1:SetPoint("LEFT", slotIcon, "RIGHT", 8, 0)
+			local slotLbl = UI:CreateLabel(row, SLOT_LABELS[item.ev.equipLoc] or item.ev.equipLoc, 0.85, 0.91, 0.98, "GameFontHighlightSmall")
+			slotLbl:SetPoint("LEFT", slotIcon, "RIGHT", 8, 0)
+			slotLbl:SetWidth(120)
 
-			local scLbl = UI:CreateLabel(row, string.format("|cff38bdf8Score: %.1f|r", item.ev.score))
-			scLbl:SetPoint("RIGHT", row, "RIGHT", -10, 0)
-			y = y - 36
+			local gaugeW = math.max(180, (w - 28) - 180)
+			if UI.CreateVisualGauge then
+				local st = item.ev.stats or {}
+				local ttLines = {
+					{ left = "Gewichteter Score:", right = string.format("%.1f Pkt (%d%%)", item.ev.score, relPct) },
+					{ left = "Item-Level:", right = tostring(item.ev.ilvl or 0) },
+				}
+				for sk, sw in pairs(profile.weights or {}) do
+					if (st[sk] or 0) > 0 and sw > 0 then
+						table.insert(ttLines, { left = "  " .. sk .. " (" .. tostring(st[sk]) .. "):", right = string.format("+%.1f Pkt", st[sk] * sw) })
+					end
+				end
+				table.insert(ttLines, "|cff38bdf8Klicken -> Im Stat-Labor vergleichen|r")
+
+				local g = UI:CreateVisualGauge(row, gaugeW, 20, {
+					pct = relPct, r = gr, g = gg, b = gb,
+					label = item.ev.name or "Item",
+					rightText = "",
+					tooltipTitle = item.link or item.ev.name or "Slot",
+					tooltipLines = ttLines,
+					onClick = function()
+						PluribusGearAdvisor.labSlot = item.ev.equipLoc
+						PluribusGearAdvisor.subTab = "lab"
+						if onRefresh then onRefresh() end
+					end,
+				})
+				g:SetPoint("RIGHT", row, "RIGHT", -8, 0)
+			end
+			y = y - 34
 		end
 
 	elseif self.subTab == "lab" then
-		-- STAT LABORATORY: Side-by-Side Comparison + Editable Custom Stat Weights!
+		-- STAT LABORATORY: Side-by-Side Comparison + Visual Editable Custom Stat Weights!
 		local slotOpts = {}
 		for k, lbl in pairs(SLOT_LABELS) do
 			table.insert(slotOpts, { value = k, label = lbl })
@@ -1215,13 +1593,13 @@ function PluribusGearAdvisor:RenderPanel(parent, width, height, onRefresh)
 		end
 
 		local cDrop = UI:CreateFlatDropdown(scroll.content, 280, 24,
-			#bagCands > 0 and bagCands or { { value = "", label = "No matching items in bags" } },
+			#bagCands > 0 and bagCands or { { value = "", label = "Keine passenden Items in Taschen" } },
 			self.labCandidateLink or "",
 			function(v)
 				PluribusGearAdvisor.labCandidateLink = v ~= "" and v or nil
 				if onRefresh then onRefresh() end
 			end,
-			"Bag Item...")
+			"Taschen-Item...")
 		cDrop:SetPoint("LEFT", sDrop, "RIGHT", 8, 0)
 		y = y - 34
 
@@ -1231,34 +1609,57 @@ function PluribusGearAdvisor:RenderPanel(parent, width, height, onRefresh)
 		local candEval = self.labCandidateLink and self:EvaluateItem(self.labCandidateLink) or nil
 
 		local halfW = math.floor((w - 36) / 2)
-		local leftCard = UI:CreateCard(scroll.content, halfW, 174, "Equipped")
+		local leftCard = UI:CreateCard(scroll.content, halfW, 134, "Angelegt")
 		leftCard:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 2, y)
 		local lTxt = eqEval
-			and string.format("%s\n\n|cff38bdf8Score: %.1f|r  (iLvl %d)\nStr %d · Agi %d · Sta %d · Int %d · Spi %d\nSP %d · Heal %d · AP %d · Hit %d%% · Crit %d%% · DPS %.1f",
-				eqLink or "", eqEval.score, eqEval.ilvl, eqEval.stats.STR, eqEval.stats.AGI, eqEval.stats.STA, eqEval.stats.INT, eqEval.stats.SPI, eqEval.stats.SP, eqEval.stats.HEAL, eqEval.stats.AP, eqEval.stats.HIT, eqEval.stats.CRIT, eqEval.stats.DPS)
-			or "Empty Slot (Score: 0)"
+			and string.format("%s\n|cff38bdf8Gewichteter Score: %.1f|r  (iLvl %d)", eqLink or "", eqEval.score, eqEval.ilvl)
+			or "Leerer Slot (Score: 0)"
 		local lLbl = UI:CreateLabel(leftCard, lTxt, 0.88, 0.93, 0.98)
 		lLbl:SetPoint("TOPLEFT", leftCard, "TOPLEFT", 10, -28)
 		lLbl:SetWidth(halfW - 20)
 
-		local rightCard = UI:CreateCard(scroll.content, halfW, 174, "Candidate")
+		local rightCard = UI:CreateCard(scroll.content, halfW, 134, "Kandidat")
 		rightCard:SetPoint("TOPLEFT", leftCard, "TOPRIGHT", 8, 0)
 		local rTxt
 		if candEval and candEval.candidate then
 			local c = candEval.candidate
 			local vCol = candEval.pct >= 0 and "|cff4ade80+" or "|cfff87171"
-			local warn = candEval.capWarning and ("\n|cfffbbf24WARN: " .. candEval.capWarning .. "|r") or ""
-			rTxt = string.format("%s\n\n%s%.1f%% (%+.1f)|r%s  (iLvl %d)\nStr %d · Agi %d · Sta %d · Int %d · Spi %d\nSP %d · Heal %d · AP %d · Hit %d%% · Crit %d%% · DPS %.1f",
-				c.link or c.name or "", vCol, candEval.pct, candEval.delta, warn, c.ilvl, c.stats.STR, c.stats.AGI, c.stats.STA, c.stats.INT, c.stats.SPI, c.stats.SP, c.stats.HEAL, c.stats.AP, c.stats.HIT, c.stats.CRIT, c.stats.DPS)
+			local warn = candEval.capWarning and ("\n|cfffbbf24WARNUNG: " .. candEval.capWarning .. "|r") or ""
+			rTxt = string.format("%s\n%s%.1f%% (%+.1f Pkt)|r%s", c.link or c.name or "", vCol, candEval.pct, candEval.delta, warn)
 		else
-			rTxt = "Select any matching item from your bags above to simulate exact stats & Cap Guardian impact."
+			rTxt = "Wähle oben ein Taschen-Item, um es visuell mit deinen Talent-Gewichten zu vergleichen."
 		end
 		local rLbl = UI:CreateLabel(rightCard, rTxt, 0.88, 0.93, 0.98)
 		rLbl:SetPoint("TOPLEFT", rightCard, "TOPLEFT", 10, -28)
 		rLbl:SetWidth(halfW - 20)
-		y = y - 184
 
-		-- Editable Custom Stat Weights Grid
+		-- Visual Comparison Bars inside cards
+		if UI.CreateVisualGauge and (eqEval or (candEval and candEval.candidate)) then
+			local maxCmp = math.max(1, eqEval and eqEval.score or 0, candEval and candEval.candidate and candEval.candidate.score or 0)
+			if eqEval then
+				local gL = UI:CreateVisualGauge(leftCard, halfW - 20, 22, {
+					pct = (eqEval.score / maxCmp) * 100, r = 0.22, g = 0.74, b = 0.97,
+					label = "Aktuelle Stärke", rightText = "",
+					tooltipTitle = "Angelegtes Item",
+					tooltipLines = { { left = "Score:", right = string.format("%.1f Pkt", eqEval.score) } },
+				})
+				gL:SetPoint("BOTTOMLEFT", leftCard, "BOTTOMLEFT", 10, 12)
+			end
+			if candEval and candEval.candidate then
+				local isUp = (candEval.pct or 0) >= 0
+				local gR = UI:CreateVisualGauge(rightCard, halfW - 20, 22, {
+					pct = (candEval.candidate.score / maxCmp) * 100,
+					r = isUp and 0.24 or 0.92, g = isUp and 0.84 or 0.34, b = isUp and 0.48 or 0.34,
+					label = isUp and "Upgrade" or "Downgrade", rightText = string.format("%+.1f%%", candEval.pct or 0),
+					tooltipTitle = "Kandidat-Vergleich",
+					tooltipLines = { { left = "Score:", right = string.format("%.1f Pkt (%+.1f)", candEval.candidate.score, candEval.delta or 0) } },
+				})
+				gR:SetPoint("BOTTOMLEFT", rightCard, "BOTTOMLEFT", 10, 12)
+			end
+		end
+		y = y - 144
+
+		-- Visual Editable Custom Stat Weights Grid
 		local wHdr = UI:CreateLabel(scroll.content, "|cfffbbf24" .. L("GEAR_WEIGHTS_TITLE") .. "|r", 1, 1, 1, "GameFontNormal")
 		wHdr:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 4, y)
 		local rstBtn = UI:CreateButton(scroll.content, L("GEAR_WEIGHTS_RESET"), 134, 20, function()
@@ -1269,18 +1670,36 @@ function PluribusGearAdvisor:RenderPanel(parent, width, height, onRefresh)
 		y = y - 24
 
 		local statKeys = {}
-		for k in pairs(profile.weights or {}) do table.insert(statKeys, k) end
-		table.sort(statKeys)
+		local maxWVal = 1
+		for k, val in pairs(profile.weights or {}) do
+			table.insert(statKeys, k)
+			if val > maxWVal then maxWVal = val end
+		end
+		table.sort(statKeys, function(a, b) return (profile.weights[a] or 0) > (profile.weights[b] or 0) end)
 		local colW = math.floor((w - 36) / 2)
 		for idx, sk in ipairs(statKeys) do
 			local col = (idx - 1) % 2
 			local rowIdx = math.floor((idx - 1) / 2)
 			local rx = 2 + col * (colW + 6)
 			local ry = y - rowIdx * 28
+			local wVal = profile.weights[sk] or 0
 			local row = UI:CreateListRow(scroll.content, colW, 25, idx)
 			row:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", rx, ry)
-			local lbl = UI:CreateLabel(row, string.format("|cff38bdf8%s|r:  |cffffffff%.1f|r", sk, profile.weights[sk] or 0))
-			lbl:SetPoint("LEFT", row, "LEFT", 8, 0)
+
+			if UI.CreateVisualGauge then
+				local wg = UI:CreateVisualGauge(row, colW - 60, 19, {
+					pct = math.min(100, (wVal / maxWVal) * 100),
+					r = 0.22, g = 0.72, b = 0.96,
+					label = sk,
+					rightText = "",
+					tooltipTitle = "Stat-Gewicht: " .. sk,
+					tooltipLines = { { left = "Aktuelles Gewicht:", right = string.format("%.1f Pkt pro Punkt", wVal) } },
+				})
+				wg:SetPoint("LEFT", row, "LEFT", 4, 0)
+			else
+				local lbl = UI:CreateLabel(row, string.format("|cff38bdf8%s|r: %.1f", sk, wVal))
+				lbl:SetPoint("LEFT", row, "LEFT", 8, 0)
+			end
 			local plusB = UI:CreateButton(row, "+", 22, 18, function()
 				PluribusGearAdvisor:AdjustCustomWeight(sk, 0.5)
 				if onRefresh then onRefresh() end
@@ -1297,44 +1716,134 @@ function PluribusGearAdvisor:RenderPanel(parent, width, height, onRefresh)
 	elseif self.subTab == "roadmap" then
 		local myLvl = UnitLevel and UnitLevel("player") or 60
 		local myIlvl = (caps.avgIlvl and caps.avgIlvl > 0) and caps.avgIlvl or math.max(10, myLvl)
-		local ranked, upcoming = self:BuildUpgradeRoadmap(myLvl, myIlvl)
+		local ranked, upcoming, activeProf = self:BuildUpgradeRoadmap(myLvl, myIlvl)
+		local tInfo = activeProf and activeProf.talentInfo
 
-		local rmHdr = UI:CreateLabel(scroll.content, string.format(
-			"|cff38bdf8Passende Upgrade-Ziele für Level %d|r  |cff94a3b8(Ø iLvl %d · Raids erst ab Lv 60)|r",
-			myLvl, myIlvl), 1, 1, 1, "GameFontNormal")
-		rmHdr:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 4, y - 2)
-		y = y - 24
+		-- Top Visual Talent-Distribution & Active Weight Summary Card (Sharpie's Style!)
+		local topCard = UI:CreateCard(scroll.content, w - 28, 62)
+		topCard:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 2, y)
+
+		local topWeights = {}
+		for sk, sw in pairs((activeProf and activeProf.weights) or {}) do
+			if sw and sw > 0 then table.insert(topWeights, { k = sk, w = sw }) end
+		end
+		table.sort(topWeights, function(a, b) return a.w > b.w end)
+		local topWStrs = {}
+		for i = 1, math.min(5, #topWeights) do
+			table.insert(topWStrs, topWeights[i].k)
+		end
+
+		local modeTag = (activeProf and activeProf.isAutoTalent) and "|cff4ade80Auto-Talente|r" or "|cfffbbf24Manueller Spec|r"
+		local hdrL = UI:CreateLabel(topCard, string.format(
+			"|cff38bdf8Upgrade-Plan nach Talent-Gewichtung|r (%s · Fokus: |cfffbbf24%s|r)",
+			modeTag, table.concat(topWStrs, ", ")), 1, 1, 1, "GameFontHighlightSmall")
+		hdrL:SetPoint("TOPLEFT", topCard, "TOPLEFT", 10, -8)
+
+		if UI.CreateSplitBar and tInfo then
+			local segs = {}
+			local ttLines = {
+				{ left = "Erkanntes Profil:", right = tostring(activeProf.label or specKey) },
+				{ left = "Talent-Verteilung:", right = tInfo.splitStr },
+			}
+			for ti = 1, 3 do
+				local col = CLASS_TREE_COLORS[ti]
+				table.insert(segs, {
+					value = math.max(tInfo.total == 0 and 1 or 0, tInfo.pts[ti] or 0),
+					r = col[1], g = col[2], b = col[3],
+					label = (tInfo.pts[ti] or 0) > 0 and (tostring(tInfo.names[ti]):sub(1, 10) .. " (" .. tInfo.pts[ti] .. ")") or "",
+					title = tInfo.names[ti],
+				})
+				table.insert(ttLines, { left = "  " .. tostring(tInfo.names[ti]) .. ":", right = tostring(tInfo.pts[ti] or 0) .. " Pkt" })
+			end
+			table.insert(ttLines, "|cff38bdf8Top-Gewichte:|r")
+			for i = 1, math.min(6, #topWeights) do
+				table.insert(ttLines, { left = "  " .. topWeights[i].k, right = string.format("%.1f", topWeights[i].w) })
+			end
+			local tBar = UI:CreateSplitBar(topCard, w - 48, 22, segs, "Aktive Talent- & Stat-Gewichtung", ttLines)
+			tBar:SetPoint("BOTTOMLEFT", topCard, "BOTTOMLEFT", 10, 8)
+		end
+		y = y - 70
+
+		local maxRmScore = 1
+		for _, r in ipairs(ranked) do
+			if (r.score or 0) > maxRmScore then maxRmScore = r.score end
+		end
 
 		local function RenderRoadmapRow(idx, r, isUpcoming)
 			local s = r.src
-			local row = UI:CreateListRow(scroll.content, w - 28, 44, idx)
+			local row = UI:CreateListRow(scroll.content, w - 28, 60, idx)
 			row:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 2, y)
 
 			local ic = s.tier == "Raid" and "Interface\\Icons\\INV_Misc_Head_Dragon_01" or "Interface\\Icons\\INV_Misc_Key_14"
 			local br = isUpcoming and 0.45 or (s.tier == "Raid" and 0.92 or 0.22)
 			local bg = isUpcoming and 0.52 or (s.tier == "Raid" and 0.62 or 0.74)
 			local bb = isUpcoming and 0.64 or (s.tier == "Raid" and 0.18 or 0.97)
-			local badge = UI:CreateIconBadge(row, ic, 32, br, bg, bb)
+			local badge = UI:CreateIconBadge(row, ic, 34, br, bg, bb)
 			badge:SetPoint("LEFT", row, "LEFT", 6, 0)
 
-			local tagCol = isUpcoming and "|cff94a3b8" or (r.fitTag == "Ideal" and "|cff4ade80" or "|cfffbbf24")
-			local deltaStr = (r.ilvlDelta or 0) >= 0 and ("|cff4ade80+" .. tostring(math.floor(r.ilvlDelta or 0)) .. " iLvl|r") or ("|cff94a3b8" .. tostring(math.floor(r.ilvlDelta or 0)) .. " iLvl|r")
 			local titleCol = isUpcoming and "|cffcbd5e1" or "|cfffbbf24"
 			local prefix = isUpcoming and "" or ("#" .. idx .. " ")
-			local l1 = UI:CreateLabel(row, string.format("%s%s%s|r %s[%s]|r |cff94a3b8(%s · Lv %d-%d · ~iLvl %d)|r  %s",
-				titleCol, prefix, s.name, tagCol, tostring(r.fitTag or ""), s.tier, s.minL, s.maxL, s.ilvl, deltaStr))
-			l1:SetPoint("TOPLEFT", badge, "TOPRIGHT", 8, -1)
+			local l1 = UI:CreateLabel(row, string.format("%s%s%s|r  |cff94a3b8(%s · Lv %d-%d)|r",
+				titleCol, prefix, s.name, s.tier, s.minL, s.maxL), 1, 1, 1, "GameFontNormalSmall")
+			l1:SetPoint("TOPLEFT", badge, "TOPRIGHT", 8, -2)
 
-			local l2 = UI:CreateLabel(row, table.concat(s.highlights, ", "), 0.74, 0.84, 0.94, "GameFontHighlightSmall")
-			l2:SetPoint("BOTTOMLEFT", badge, "BOTTOMRIGHT", 8, 1)
+			-- Visual Upgrade-Potential Gauge (hover tooltip shows ALL exact weighted drop upgrades!)
+			local gaugeW = math.max(180, (w - 28) - 295)
+			local pctFill = isUpcoming and 25 or math.max(8, math.min(100, math.floor((r.score / maxRmScore) * 100)))
+			local gr, gg, gb = 0.24, 0.84, 0.48
+			if isUpcoming then gr, gg, gb = 0.48, 0.56, 0.68
+			elseif r.upgradeCount == 0 then gr, gg, gb = 0.40, 0.62, 0.82
+			elseif (r.bestPct or 0) >= 15 then gr, gg, gb = 0.22, 0.92, 0.45 end
 
-			local navBtn = UI:CreateButton(row, L("TODO_NAV_ROUTE"), 88, 22, function()
+			local ttLines = {
+				{ left = "Bewertung:", right = string.format("%.0f Pkt (%s)", r.score or 0, tostring(r.fitTag or "")) },
+				{ left = "Passende Upgrades:", right = string.format("%d Items (+%.1f%% Potenzial)", r.upgradeCount or 0, r.totalGainPct or 0) },
+			}
+			for ui = 1, math.min(6, #(r.upgrades or {})) do
+				local up = r.upgrades[ui]
+				table.insert(ttLines, {
+					left = "  " .. tostring(up.name):sub(1, 28) .. " (" .. tostring(up.boss):sub(1, 16) .. ")",
+					right = string.format("|cff4ade80+%.1f%%|r", up.pct or 0),
+				})
+			end
+			if #(r.upgrades or {}) == 0 then
+				if (r.uncachedCount or 0) > 0 then
+					table.insert(ttLines, "|cfffbbf24Lade Item-Stats vom Server... kurz warten oder neu öffnen.|r")
+				else
+					table.insert(ttLines, "|cff94a3b8Deine aktuelle Ausrüstung ist hier bereits stärker gewichtet.|r")
+				end
+			end
+
+			if UI.CreateVisualGauge then
+				local g = UI:CreateVisualGauge(row, gaugeW, 20, {
+					pct = pctFill, r = gr, g = gg, b = gb,
+					label = (r.upgradeCount or 0) > 0
+						and string.format("%d Upgrades (Bestes: +%.0f%%)", r.upgradeCount, r.bestPct or 0)
+						or tostring(r.fitTag or "Kein direktes Upgrade"),
+					rightText = "",
+					tooltipTitle = s.name .. " — Talent-Upgrade-Analyse",
+					tooltipLines = ttLines,
+				})
+				g:SetPoint("BOTTOMLEFT", badge, "BOTTOMRIGHT", 8, 2)
+			end
+
+			-- Up to 3 clickable Top-Upgrade Item Icons with native Item Tooltip!
+			local navBtn = UI:CreateButton(row, L("TODO_NAV_ROUTE"), 72, 22, function()
 				if _G.PluribusNavigationUI then
 					_G.PluribusNavigationUI:SetWaypoint(s.name, s.zone, s.x, s.y)
 				end
 			end, not isUpcoming)
 			navBtn:SetPoint("RIGHT", row, "RIGHT", -6, 0)
-			y = y - 46
+
+			local prevIc = navBtn
+			for ui = math.min(3, #(r.upgrades or {})), 1, -1 do
+				local up = r.upgrades[ui]
+				local icSlot = UI:CreateItemSlot(row, 28, { itemID = up.itemID, link = up.link, quality = up.quality })
+				icSlot:SetPoint("RIGHT", prevIc, "LEFT", -4, 0)
+				prevIc = icSlot
+			end
+
+			y = y - 64
 		end
 
 		if #ranked == 0 then
@@ -1359,10 +1868,21 @@ function PluribusGearAdvisor:RenderPanel(parent, width, height, onRefresh)
 			end
 		end
 
+		-- Auto-refresh once uncached dungeon drop items arrive from WoW server
+		if (self._roadmapPendingCache or 0) > 0 and C_Timer and C_Timer.After and not self._roadmapRefetchScheduled then
+			self._roadmapRefetchScheduled = true
+			C_Timer.After(1.1, function()
+				PluribusGearAdvisor._roadmapRefetchScheduled = false
+				if onRefresh and _G.PluribusMainWindow and _G.PluribusMainWindow:IsVisible() and PluribusGearAdvisor.subTab == "roadmap" then
+					onRefresh()
+				end
+			end)
+		end
+
 	elseif self.subTab == "talents" then
 		local tCard = UI:CreateBannerCard(scroll.content, w - 28, 62, "Interface\\Icons\\Ability_Marksmanship",
 			"|cff38bdf8" .. (profile.label or specKey) .. "|r",
-			profile.talents or "Classic 1.60.1 Build",
+			profile.talents or "Warcraft Forever 1.60.1 Build",
 			0.22, 0.74, 0.97)
 		tCard:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 2, y)
 		y = y - 70
@@ -1564,6 +2084,8 @@ function PluribusGearAdvisor:Initialize()
 	for _, ev in ipairs({
 		"PLAYER_ENTERING_WORLD",
 		"PLAYER_EQUIPMENT_CHANGED",
+		"CHARACTER_POINTS_CHANGED",
+		"ACTIVE_TALENT_GROUP_CHANGED",
 		"BAG_UPDATE_DELAYED",
 		"CHAT_MSG_COMBAT_XP_GAIN",
 		"CHAT_MSG_MONEY",
@@ -1584,7 +2106,7 @@ function PluribusGearAdvisor:Initialize()
 			if PluribusGearAdvisor:GetGearDB().showLootTracker then
 				PluribusGearAdvisor:ToggleLootTracker(true)
 			end
-		elseif event == "PLAYER_EQUIPMENT_CHANGED" then
+		elseif event == "PLAYER_EQUIPMENT_CHANGED" or event == "CHARACTER_POINTS_CHANGED" or event == "ACTIVE_TALENT_GROUP_CHANGED" then
 			PluribusGearAdvisor.statCache = {}
 			PluribusGearAdvisor:SnapshotMyGearForAlts()
 			PluribusGearAdvisor:RefreshBagUpgradeArrows()

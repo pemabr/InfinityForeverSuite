@@ -159,7 +159,7 @@ local function InitializePluribusCore()
 			version = suiteVer,
 			author = "Pluribus",
 			category = "Database",
-			description = "Standalone Classic Era offline item, quest, NPC, object & spell catalog",
+			description = "Standalone Warcraft Forever (1.60.1) offline item, quest, NPC, object & spell catalog",
 			enabled = true,
 		})
 	end

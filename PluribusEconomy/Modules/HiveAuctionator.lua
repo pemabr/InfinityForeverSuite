@@ -2042,7 +2042,7 @@ local function ShowDisenchantBreakdownTooltip(anchor, deal)
 		GameTooltip:AddLine(tostring(deal.name or "Item"), 1, 1, 1)
 	end
 	GameTooltip:AddLine(" ")
-	GameTooltip:AddLine("|cffa855f7Entzaubern-Erwartungswert (Classic):|r", 1, 1, 1)
+	GameTooltip:AddLine("|cffa855f7Entzaubern-Erwartungswert (Forever):|r", 1, 1, 1)
 	for _, dr in ipairs(deal.drops or {}) do
 		GameTooltip:AddDoubleLine(
 			string.format("  %.0f%%  %.1fx %s", (dr.prob or 0) * 100, dr.avg or 1, tostring(dr.name or "?")),
@@ -2569,7 +2569,7 @@ function PluribusHiveAuctionator:BuildShoppingView(panel)
 	local listDropdown = nil
 	local function GetListOptions()
 		local adb = EnsureDB()
-		local opts = { { key = "__TODO__", label = "|cff4ade80★ To-Do Liste (Live)|r" } }
+		local opts = { { key = "__TODO__", label = "|cff4ade80* To-Do Liste (Live)|r" } }
 		for _, sl in ipairs(adb.shoppingLists or {}) do
 			opts[#opts + 1] = { key = sl.id, label = sl.name }
 		end
@@ -3212,7 +3212,7 @@ function PluribusHiveAuctionator:RefreshActiveView()
 					end
 				end
 				v.listHeaderLbl:SetText(string.format(
-					"|cff4ade80★ To-Do Liste (Live):|r %d offen |cfffbbf24(~%s)|r",
+					"|cff4ade80* To-Do Liste (Live):|r %d offen |cfffbbf24(~%s)|r",
 					remCount, PluribusUtils:FormatGold(remCost)
 				))
 			else

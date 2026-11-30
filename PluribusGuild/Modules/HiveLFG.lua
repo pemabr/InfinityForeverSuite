@@ -290,6 +290,51 @@ function PluribusHiveLFG:PostLFG(activity, roleNeeded, minLvl, maxLvl, note)
 	end
 end
 
+function PluribusHiveLFG:RemovePost(senderName, broadcast)
+	local db = PluribusHive:GetDB()
+	local me = PluribusHive:GetPlayerShortName()
+	local target = (senderName and senderName ~= "") and PluribusHive:NormalizeName(senderName) or me
+	if not target or target == "" then return false end
+
+	local existed = false
+	if db.lfgPosts then
+		if db.lfgPosts[target] then
+			db.lfgPosts[target] = nil
+			existed = true
+		else
+			for k in pairs(db.lfgPosts) do
+				if PluribusHive:SamePlayer(k, target) then
+					db.lfgPosts[k] = nil
+					existed = true
+				end
+			end
+		end
+	end
+
+	if existed and broadcast ~= false and PluribusHive:SamePlayer(target, me) then
+		if PluribusHive:GetConfig().shareLFG then
+			PluribusHive:Send("LFG_DEL", me, "GUILD")
+		end
+	end
+
+	if existed and _G.PluribusUIFramework and broadcast ~= false then
+		_G.PluribusUIFramework:ShowNotification("|cff38bdf8SmartLFG-Eintrag entfernt (" .. target .. ").|r", 2.2)
+	end
+	return existed
+end
+
+function PluribusHiveLFG:HasOwnPost()
+	local db = PluribusHive:GetDB()
+	local me = PluribusHive:GetPlayerShortName()
+	local now = time()
+	for sender, post in pairs(db.lfgPosts or {}) do
+		if PluribusHive:SamePlayer(sender, me) and (now - (post.postedAt or 0)) <= 1200 then
+			return true, post
+		end
+	end
+	return false, nil
+end
+
 function PluribusHiveLFG:GetActivePosts()
 	local db = PluribusHive:GetDB()
 	local now = time()
@@ -326,6 +371,16 @@ function PluribusHiveLFG:Initialize()
 			classes = {},
 			postedAt = time(),
 		})
+	end)
+
+	PluribusHive:RegisterHandler("LFG_DEL", function(sender, body)
+		local who = (body and body ~= "") and body or sender
+		if who and who ~= "" then
+			PluribusHiveLFG:RemovePost(who, false)
+			if _G.PluribusMainWindow and _G.PluribusMainWindow:IsVisible() and _G.PluribusMainFrame and _G.PluribusMainFrame.currentTab == "Guild Hub" then
+				_G.PluribusMainFrame:ShowTab(_G.PluribusMainWindow, "Guild Hub")
+			end
+		end
 	end)
 
 	local f = CreateFrame("Frame")

@@ -622,6 +622,8 @@ function PluribusHealDecursive:ApplyButtonSecureAttributes(tile, unit)
 		self.pendingRebuild = true
 		return
 	end
+	local useKeyDown = (GetCVarBool and GetCVarBool("ActionButtonUseKeyDown")) and true or false
+	tile:SetAttribute("useOnKeyDown", useKeyDown)
 	tile:SetAttribute("unit", unit)
 
 	local b = self.config.bindings or {}
@@ -753,8 +755,31 @@ end
 -- ============================================================================
 function PluribusHealDecursive:CreateUnitTile(parent, index)
 	local useKeyDown = (GetCVarBool and GetCVarBool("ActionButtonUseKeyDown")) and true or false
-	local tile = CreateFrame("Button", "PluribusHealTile" .. index, parent, "SecureUnitButtonTemplate")
-	tile:RegisterForClicks(useKeyDown and "AnyDown" or "AnyUp")
+	local okSec, tile = pcall(CreateFrame, "Button", "PluribusHealTile" .. index, parent, "SecureUnitButtonTemplate, SecureHandlerEnterLeaveTemplate")
+	if not okSec or not tile then
+		tile = CreateFrame("Button", "PluribusHealTile" .. index, parent, "SecureUnitButtonTemplate")
+	end
+	tile:RegisterForClicks("AnyDown", "AnyUp")
+	tile:SetAttribute("useOnKeyDown", useKeyDown)
+	-- Override global WoW keybindings (like Auto-Run on BUTTON4) while hovering this unit tile — 100% combat-safe & taint-free!
+	tile:SetAttribute("_onenter", [[
+		local name = self:GetName()
+		if not name then return end
+		self:SetBindingClick(true, "BUTTON4", name, "Button4")
+		self:SetBindingClick(true, "SHIFT-BUTTON4", name, "Button4")
+		self:SetBindingClick(true, "CTRL-BUTTON4", name, "Button4")
+		self:SetBindingClick(true, "ALT-BUTTON4", name, "Button4")
+		self:SetBindingClick(true, "BUTTON5", name, "Button5")
+		self:SetBindingClick(true, "SHIFT-BUTTON5", name, "Button5")
+		self:SetBindingClick(true, "CTRL-BUTTON5", name, "Button5")
+		self:SetBindingClick(true, "ALT-BUTTON5", name, "Button5")
+	]])
+	tile:SetAttribute("_onleave", [[
+		self:ClearBindings()
+	]])
+	tile:SetAttribute("_onhide", [[
+		self:ClearBindings()
+	]])
 
 	local borderTex = tile:CreateTexture(nil, "BACKGROUND", nil, -2)
 	borderTex:SetAllPoints(tile)
@@ -866,7 +891,8 @@ function PluribusHealDecursive:CreateUnitTile(parent, index)
 	cBtn:Hide()
 	tile.cleanseBtn = cBtn
 
-	tile:SetScript("OnEnter", function(selfTile)
+	-- IMPORTANT: HookScript (never SetScript!) so SecureHandlerEnterLeaveTemplate's _onenter/_onleave stays intact!
+	tile:HookScript("OnEnter", function(selfTile)
 		local u = selfTile.unit
 		if not u or not GameTooltip then return end
 		GameTooltip:SetOwner(selfTile, "ANCHOR_RIGHT")
@@ -880,14 +906,14 @@ function PluribusHealDecursive:CreateUnitTile(parent, index)
 		local shown = 0
 		for _, slot in ipairs(PluribusHealDecursive.CLICK_SLOTS) do
 			local sp = b[slot.key]
-			if sp and sp ~= "" and shown < 7 then
+			if sp and sp ~= "" and shown < 8 then
 				GameTooltip:AddDoubleLine(slot.label .. ":", "|cff4ade80" .. sp .. "|r", 0.75, 0.82, 0.90, 1, 1, 1)
 				shown = shown + 1
 			end
 		end
 		GameTooltip:Show()
 	end)
-	tile:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+	tile:HookScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
 
 	tile:Hide()
 	return tile
@@ -1306,8 +1332,8 @@ function PluribusHealDecursive:UpdateAllTilesVisuals()
 					elseif cfg.showRoleIcons and entry.isHealer then prefix = "|cff4ade80[H]|r " end
 					if self.readyCheckActive and cfg.showReadyCheck and GetReadyCheckStatus then
 						local rc = SafeStr(GetReadyCheckStatus(unit), nil)
-						if rc == "ready" then prefix = "|cff4ade80✓|r "
-						elseif rc == "notready" then prefix = "|cfff87171✗|r "
+						if rc == "ready" then prefix = "|cff4ade80[OK]|r "
+						elseif rc == "notready" then prefix = "|cfff87171[X]|r "
 						elseif rc == "waiting" then prefix = "|cfffbbf24?|r " end
 					end
 

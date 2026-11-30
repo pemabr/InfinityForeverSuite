@@ -31,20 +31,38 @@ local function GetContainerSlotItem(bag, slot)
 	if C_Container and C_Container.GetContainerItemInfo then
 		local info = C_Container.GetContainerItemInfo(bag, slot)
 		if info and info.itemID then
-			return info.itemID, info.stackCount or 1, info.hyperlink, info.quality, info.isLocked
+			return info.itemID, info.stackCount or 1, info.hyperlink, info.quality, info.isLocked, info.iconFileID
 		end
 		return nil
 	elseif GetContainerItemInfo then
-		local _, count, locked, quality, _, _, link = GetContainerItemInfo(bag, slot)
+		local tex, count, locked, quality, _, _, link = GetContainerItemInfo(bag, slot)
 		if link then
 			local itemID = PluribusUtils and PluribusUtils:GetItemIDFromHyperlink(link)
 			if quality == nil and itemID and PluribusUtils then
 				quality = select(3, PluribusUtils:GetItemInfo(itemID))
 			end
-			return itemID, count or 1, link, quality, locked
+			return itemID, count or 1, link, quality, locked, tex
 		end
 	end
 	return nil
+end
+
+local function ApplySlotIconTexture(btn, iconTex)
+	if not btn then return end
+	if SetItemButtonTexture then
+		pcall(SetItemButtonTexture, btn, iconTex)
+	end
+	local btnName = btn.GetName and btn:GetName() or nil
+	local icon = btn.icon or btn.Icon or (btnName and _G[btnName .. "IconTexture"]) or nil
+	if icon and icon.SetTexture then
+		icon:SetTexture(iconTex)
+		if iconTex then
+			icon:SetAlpha(1)
+			icon:Show()
+		else
+			icon:Hide()
+		end
+	end
 end
 
 -- ============================================================================
@@ -1229,7 +1247,7 @@ function PluribusHiveInventory:EnsureUnifiedBagWindow()
 	-- Build standalone window (NOT added to UISpecialFrames and skips BringToFront subtree level walks on secure slots!)
 	local p = UI.palette
 	local f = CreateFrame("Frame", "PluribusUnifiedBagFrame", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-	f:SetSize(468, 442)
+	f:SetSize(492, 456)
 	f:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", -48, 96)
 	f:SetFrameStrata("HIGH")
 	f:SetClampedToScreen(true)
@@ -1273,25 +1291,25 @@ function PluribusHiveInventory:EnsureUnifiedBagWindow()
 	closeBtn:SetPoint("RIGHT", header, "RIGHT", -6, 0)
 	f.closeBtn = closeBtn
 
-	local searchBox = UI:CreateInputBox(f, 106, 22, function()
+	local searchBox = UI:CreateInputBox(f, 122, 22, function()
 		PluribusHiveInventory:RefreshUnifiedBagWindow()
 	end)
 	searchBox:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -46)
 	f.searchBox = searchBox
 
-	local sortBtn = UI:CreateButton(f, "Sortieren", 66, 22, function()
+	local sortBtn = UI:CreateButton(f, "Sortieren", 68, 22, function()
 		PluribusHiveInventory:SortPhysicalBags()
 	end, true)
 	sortBtn:SetPoint("LEFT", searchBox, "RIGHT", 4, 0)
 	f.sortBtn = sortBtn
 
-	local junkBtn = UI:CreateButton(f, "Trash verk.", 74, 22, function()
+	local junkBtn = UI:CreateButton(f, "Trash verk.", 76, 22, function()
 		PluribusHiveInventory:SellGrayTrash(false)
 		PluribusHiveInventory:RefreshUnifiedBagWindow()
 	end)
 	junkBtn:SetPoint("LEFT", sortBtn, "RIGHT", 4, 0)
 
-	local trashMgrBtn = UI:CreateButton(f, "Trash (0)", 66, 22, function()
+	local trashMgrBtn = UI:CreateButton(f, "Trash (0)", 70, 22, function()
 		if GetCursorInfo then
 			local kind, itemID = GetCursorInfo()
 			if kind == "item" and itemID then
@@ -1321,7 +1339,7 @@ function PluribusHiveInventory:EnsureUnifiedBagWindow()
 	end)
 	altBtn:SetPoint("LEFT", trashMgrBtn, "RIGHT", 4, 0)
 
-	local nativeBtn = UI:CreateButton(f, "Std", 36, 22, function()
+	local nativeBtn = UI:CreateButton(f, "Std", 38, 22, function()
 		if InCombatLockdown and InCombatLockdown() then return end
 		PluribusHive:SetConfig("replaceNativeBags", false)
 		PluribusHiveInventory:SyncNativeBagSuppression()
@@ -1333,12 +1351,12 @@ function PluribusHiveInventory:EnsureUnifiedBagWindow()
 	-- Category filter strip + Sorted/Original view toggle (works safely even during combat!)
 	self.unifiedCategory = self.unifiedCategory or "ALL"
 	local catDefs = {
-		{ key = "ALL", label = "Alle", w = 44 },
-		{ key = "EQUIP", label = "Ausr.", w = 52 },
-		{ key = "CONSUMABLE", label = "Verbr.", w = 54 },
-		{ key = "CRAFT", label = "Handw.", w = 60 },
-		{ key = "QUEST", label = "Quest", w = 52 },
-		{ key = "TRASH", label = "Trash", w = 50 },
+		{ key = "ALL", label = "Alle", w = 46 },
+		{ key = "EQUIP", label = "Ausr.", w = 54 },
+		{ key = "CONSUMABLE", label = "Verbr.", w = 56 },
+		{ key = "CRAFT", label = "Handw.", w = 62 },
+		{ key = "QUEST", label = "Quest", w = 54 },
+		{ key = "TRASH", label = "Trash", w = 52 },
 	}
 	f.catButtons = {}
 	local prevCat = nil
@@ -1353,7 +1371,7 @@ function PluribusHiveInventory:EnsureUnifiedBagWindow()
 		if prevCat then
 			cb:SetPoint("LEFT", prevCat, "RIGHT", 3, 0)
 		else
-			cb:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -72)
+			cb:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -74)
 		end
 		f.catButtons[cd.key] = cb
 		prevCat = cb
@@ -1362,16 +1380,38 @@ function PluribusHiveInventory:EnsureUnifiedBagWindow()
 	local sortViewBtn = UI:CreateButton(f, self:IsBagSortedViewEnabled() and "Sortiert" or "Original", 72, 20, function()
 		PluribusHiveInventory:SetBagSortedView(not PluribusHiveInventory:IsBagSortedViewEnabled())
 	end, self:IsBagSortedViewEnabled())
-	sortViewBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -14, -72)
+	sortViewBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -14, -74)
 	f.sortViewBtn = sortViewBtn
 
-	local scroll = UI:CreateScrollFrame(f, "PluribusUnifiedBagScroll", 440, 304)
-	scroll:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -98)
+	local scroll = UI:CreateScrollFrame(f, "PluribusUnifiedBagScroll", 464, 316)
+	scroll:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -100)
 	f.scroll = scroll
 
 	local footer = UI:CreateLabel(f, "", 0.85, 0.92, 0.98, "GameFontHighlightSmall")
 	footer:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 14, 12)
 	f.footer = footer
+
+	if UI.MakeResizable then
+		UI:MakeResizable(f, {
+			minWidth = 472,
+			minHeight = 320,
+			maxWidth = 960,
+			maxHeight = 820,
+			defaultWidth = 492,
+			defaultHeight = 456,
+			onResize = function(w, h, isFinal)
+				if f.scroll then
+					local sw = math.max(420, w - 28)
+					local sh = math.max(180, h - 134)
+					f.scroll:SetSize(sw, sh)
+					if f.scroll.content then f.scroll.content:SetWidth(sw - 20) end
+				end
+				if isFinal and f:IsShown() then
+					PluribusHiveInventory:RefreshUnifiedBagWindow()
+				end
+			end,
+		})
+	end
 
 	f:Hide()
 	self.unifiedBagFrame = f
@@ -1488,7 +1528,9 @@ function PluribusHiveInventory:RefreshUnifiedBagWindow()
 		if f.sortViewBtn.SetActiveState then f.sortViewBtn:SetActiveState(sortedView) end
 	end
 
-	local cols, slotSize, gap = 10, 37, 5
+	local slotSize, gap = 37, 5
+	local availW = (f.scroll and f.scroll.GetWidth and f.scroll:GetWidth() or 464) - 24
+	local cols = math.max(8, math.floor((availW + gap) / (slotSize + gap)))
 	local freeSlots, totalSlots, totalVal = 0, 0, 0
 	local maxBag = NUM_BAG_SLOTS or 4
 	local slotEntries = {}
@@ -1498,7 +1540,7 @@ function PluribusHiveInventory:RefreshUnifiedBagWindow()
 		totalSlots = totalSlots + slots
 		for slot = 1, slots do
 			local btn = GetOrCreateBagSlotButton(c, bag, slot)
-			local itemID, count, link, quality, isLocked = GetContainerSlotItem(bag, slot)
+			local itemID, count, link, quality, isLocked, slotIcon = GetContainerSlotItem(bag, slot)
 
 			if not itemID then
 				freeSlots = freeSlots + 1
@@ -1516,7 +1558,7 @@ function PluribusHiveInventory:RefreshUnifiedBagWindow()
 			else
 				local name, infoLink, infoQ, _, _, itemType, _, _, _, icon, sellPrice, classID = PluribusUtils:GetItemInfo(itemID)
 				local dName = name or ("Item #" .. itemID)
-				local itemIcon = icon or PluribusUtils:GetItemIcon(itemID)
+				local itemIcon = slotIcon or icon or PluribusUtils:GetItemIcon(itemID)
 				local q = quality or infoQ or 1
 				local ah = _G.PluribusHiveAuction and _G.PluribusHiveAuction:GetPrice(itemID)
 				local unitVal = (ah and ah.copper and ah.copper > 0) and ah.copper or (tonumber(sellPrice) or 0)
@@ -1595,11 +1637,7 @@ function PluribusHiveInventory:RefreshUnifiedBagWindow()
 			end
 
 			if entry.itemID then
-				if SetItemButtonTexture then
-					pcall(SetItemButtonTexture, btn, entry.itemIcon)
-				elseif btn.icon then
-					btn.icon:SetTexture(entry.itemIcon)
-				end
+				ApplySlotIconTexture(btn, entry.itemIcon)
 				if SetItemButtonCount then
 					pcall(SetItemButtonCount, btn, entry.count or 1)
 				end
@@ -1622,11 +1660,7 @@ function PluribusHiveInventory:RefreshUnifiedBagWindow()
 				btn:SetAlpha(entry.matches and 1.0 or 0.16)
 			else
 				-- Empty real bag slot (droppable for dragging items into empty slots!)
-				if SetItemButtonTexture then
-					pcall(SetItemButtonTexture, btn, nil)
-				elseif btn.icon then
-					btn.icon:SetTexture(nil)
-				end
+				ApplySlotIconTexture(btn, nil)
 				if SetItemButtonCount then
 					pcall(SetItemButtonCount, btn, 0)
 				end
@@ -1838,7 +1872,7 @@ function PluribusHiveInventory:EnsureUnifiedBankWindow()
 	local p = UI.palette
 
 	local f = CreateFrame("Frame", "PluribusUnifiedBankFrame", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-	f:SetSize(468, 480)
+	f:SetSize(492, 492)
 	f:SetPoint("CENTER", UIParent, "CENTER", -220, 20)
 	f:SetFrameStrata("HIGH")
 	f:SetClampedToScreen(true)
@@ -1889,7 +1923,7 @@ function PluribusHiveInventory:EnsureUnifiedBankWindow()
 	end)
 	closeBtn:SetPoint("RIGHT", header, "RIGHT", -6, 0)
 
-	local searchBox = UI:CreateInputBox(f, 134, 22, function()
+	local searchBox = UI:CreateInputBox(f, 136, 22, function()
 		PluribusHiveInventory:RefreshUnifiedBankWindow()
 	end)
 	searchBox:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -46)
@@ -1900,7 +1934,7 @@ function PluribusHiveInventory:EnsureUnifiedBankWindow()
 	end, true)
 	sortBtn:SetPoint("LEFT", searchBox, "RIGHT", 4, 0)
 
-	local buySlotBtn = UI:CreateButton(f, "+ Fach", 96, 22, function()
+	local buySlotBtn = UI:CreateButton(f, "+ Fach", 112, 22, function()
 		if PurchaseSlot then
 			pcall(PurchaseSlot)
 			if C_Timer and C_Timer.After then
@@ -1932,12 +1966,12 @@ function PluribusHiveInventory:EnsureUnifiedBankWindow()
 
 	self.unifiedBankCategory = self.unifiedBankCategory or "ALL"
 	local catDefs = {
-		{ key = "ALL", label = "Alle", w = 44 },
-		{ key = "EQUIP", label = "Ausr.", w = 52 },
-		{ key = "CONSUMABLE", label = "Verbr.", w = 54 },
-		{ key = "CRAFT", label = "Handw.", w = 60 },
-		{ key = "QUEST", label = "Quest", w = 52 },
-		{ key = "TRASH", label = "Trash", w = 50 },
+		{ key = "ALL", label = "Alle", w = 46 },
+		{ key = "EQUIP", label = "Ausr.", w = 54 },
+		{ key = "CONSUMABLE", label = "Verbr.", w = 56 },
+		{ key = "CRAFT", label = "Handw.", w = 62 },
+		{ key = "QUEST", label = "Quest", w = 54 },
+		{ key = "TRASH", label = "Trash", w = 52 },
 	}
 	f.catButtons = {}
 	local prevCat = nil
@@ -1952,7 +1986,7 @@ function PluribusHiveInventory:EnsureUnifiedBankWindow()
 		if prevCat then
 			cb:SetPoint("LEFT", prevCat, "RIGHT", 3, 0)
 		else
-			cb:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -72)
+			cb:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -74)
 		end
 		f.catButtons[cd.key] = cb
 		prevCat = cb
@@ -1962,20 +1996,42 @@ function PluribusHiveInventory:EnsureUnifiedBankWindow()
 		PluribusHiveInventory:SetBagSortedView(not PluribusHiveInventory:IsBagSortedViewEnabled())
 		PluribusHiveInventory:RefreshUnifiedBankWindow()
 	end, self:IsBagSortedViewEnabled())
-	sortViewBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -14, -72)
+	sortViewBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -14, -74)
 	f.sortViewBtn = sortViewBtn
 
 	local bagInfoLbl = UI:CreateLabel(f, "", 0.72, 0.82, 0.94, "GameFontHighlightSmall")
-	bagInfoLbl:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -96)
+	bagInfoLbl:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -98)
 	f.bagInfoLbl = bagInfoLbl
 
-	local scroll = UI:CreateScrollFrame(f, "PluribusUnifiedBankScroll", 440, 326)
-	scroll:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -114)
+	local scroll = UI:CreateScrollFrame(f, "PluribusUnifiedBankScroll", 464, 336)
+	scroll:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -116)
 	f.scroll = scroll
 
 	local footer = UI:CreateLabel(f, "", 0.85, 0.92, 0.98, "GameFontHighlightSmall")
 	footer:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 14, 12)
 	f.footer = footer
+
+	if UI.MakeResizable then
+		UI:MakeResizable(f, {
+			minWidth = 472,
+			minHeight = 340,
+			maxWidth = 960,
+			maxHeight = 840,
+			defaultWidth = 492,
+			defaultHeight = 492,
+			onResize = function(w, h, isFinal)
+				if f.scroll then
+					local sw = math.max(420, w - 28)
+					local sh = math.max(180, h - 150)
+					f.scroll:SetSize(sw, sh)
+					if f.scroll.content then f.scroll.content:SetWidth(sw - 20) end
+				end
+				if isFinal and f:IsShown() then
+					PluribusHiveInventory:RefreshUnifiedBankWindow()
+				end
+			end,
+		})
+	end
 
 	f:Hide()
 	self.unifiedBankFrame = f
@@ -2012,7 +2068,9 @@ function PluribusHiveInventory:RefreshUnifiedBankWindow()
 		end
 	end
 
-	local cols, slotSize, gap = 10, 37, 5
+	local slotSize, gap = 37, 5
+	local availW = (f.scroll and f.scroll.GetWidth and f.scroll:GetWidth() or 464) - 24
+	local cols = math.max(8, math.floor((availW + gap) / (slotSize + gap)))
 	local freeSlots, totalSlots, totalVal = 0, 0, 0
 	local slotEntries = {}
 	local bankContainerId = BANK_CONTAINER or -1
@@ -2031,7 +2089,7 @@ function PluribusHiveInventory:RefreshUnifiedBankWindow()
 		totalSlots = totalSlots + slots
 		for slot = 1, slots do
 			local btn = GetOrCreateBankSlotButton(c, bag, slot)
-			local itemID, count, link, quality, isLocked = GetContainerSlotItem(bag, slot)
+			local itemID, count, link, quality, isLocked, slotIcon = GetContainerSlotItem(bag, slot)
 
 			if not itemID then
 				freeSlots = freeSlots + 1
@@ -2043,7 +2101,7 @@ function PluribusHiveInventory:RefreshUnifiedBankWindow()
 			else
 				local name, infoLink, infoQ, _, _, itemType, _, _, _, icon, sellPrice, classID = PluribusUtils:GetItemInfo(itemID)
 				local dName = name or ("Item #" .. itemID)
-				local itemIcon = icon or PluribusUtils:GetItemIcon(itemID)
+				local itemIcon = slotIcon or icon or PluribusUtils:GetItemIcon(itemID)
 				local q = quality or infoQ or 1
 				local ah = _G.PluribusHiveAuction and _G.PluribusHiveAuction:GetPrice(itemID)
 				local unitVal = (ah and ah.copper and ah.copper > 0) and ah.copper or (tonumber(sellPrice) or 0)
@@ -2109,8 +2167,7 @@ function PluribusHiveInventory:RefreshUnifiedBankWindow()
 			end
 
 			if entry.itemID then
-				if SetItemButtonTexture then pcall(SetItemButtonTexture, btn, entry.itemIcon)
-				elseif btn.icon then btn.icon:SetTexture(entry.itemIcon) end
+				ApplySlotIconTexture(btn, entry.itemIcon)
 				if SetItemButtonCount then pcall(SetItemButtonCount, btn, entry.count or 1) end
 				if SetItemButtonDesaturated then pcall(SetItemButtonDesaturated, btn, entry.isLocked == true) end
 				local qc = QUALITY_BORDER_RGB[entry.quality] or QUALITY_BORDER_RGB[1]
@@ -2118,8 +2175,7 @@ function PluribusHiveInventory:RefreshUnifiedBankWindow()
 				if unifiedBankUpgDots[btn] then unifiedBankUpgDots[btn]:SetShown(entry.isUpg == true) end
 				btn:SetAlpha(entry.matches and 1.0 or 0.16)
 			else
-				if SetItemButtonTexture then pcall(SetItemButtonTexture, btn, nil)
-				elseif btn.icon then btn.icon:SetTexture(nil) end
+				ApplySlotIconTexture(btn, nil)
 				if SetItemButtonCount then pcall(SetItemButtonCount, btn, 0) end
 				if SetItemButtonDesaturated then pcall(SetItemButtonDesaturated, btn, false) end
 				SetBankSlotBorderColor(btn, 0.20, 0.27, 0.38, 0.72)
@@ -2465,6 +2521,30 @@ function PluribusHiveInventory:EnsureUnifiedGuildBankWindow()
 	payTaxBtn:SetPoint("BOTTOMRIGHT", footerCard, "BOTTOMRIGHT", -8, 6)
 	f.payTaxBtn = payTaxBtn
 
+	if UI.MakeResizable then
+		UI:MakeResizable(f, {
+			minWidth = 476,
+			minHeight = 380,
+			maxWidth = 980,
+			maxHeight = 860,
+			defaultWidth = 492,
+			defaultHeight = 540,
+			onResize = function(w, h, isFinal)
+				local innerW = math.max(440, w - 28)
+				if f.tabStrip then f.tabStrip:SetWidth(innerW) end
+				if f.footerCard then f.footerCard:SetWidth(innerW) end
+				if f.scroll then
+					local sh = math.max(180, h - 210)
+					f.scroll:SetSize(innerW, sh)
+					if f.scroll.content then f.scroll.content:SetWidth(innerW - 20) end
+				end
+				if isFinal and f:IsShown() then
+					PluribusHiveInventory:RefreshUnifiedGuildBankWindow()
+				end
+			end,
+		})
+	end
+
 	f:Hide()
 	self.unifiedGuildBankFrame = f
 	return f
@@ -2626,7 +2706,9 @@ function PluribusHiveInventory:RefreshUnifiedGuildBankWindow()
 		end)
 	end
 
-	local cols, slotSize, gap = 10, 37, 6
+	local slotSize, gap = 37, 6
+	local availW = (f.scroll and f.scroll.GetWidth and f.scroll:GetWidth() or 464) - 24
+	local cols = math.max(8, math.floor((availW + gap) / (slotSize + gap)))
 	for idx, entry in ipairs(entries) do
 		local btn = f.gbSlots[idx]
 		if btn then
@@ -2764,6 +2846,8 @@ function PluribusHiveInventory:Initialize()
 		"GUILDBANKBAGSLOTS_CHANGED",
 		"GUILDBANK_UPDATE_TABS",
 		"GUILDBANK_UPDATE_MONEY",
+		"PLAYER_INTERACTION_MANAGER_FRAME_SHOW",
+		"PLAYER_INTERACTION_MANAGER_FRAME_HIDE",
 		"PLAYER_MONEY",
 		"MERCHANT_SHOW",
 		"LOOT_READY",
@@ -2772,7 +2856,65 @@ function PluribusHiveInventory:Initialize()
 		pcall(f.RegisterEvent, f, ev)
 	end
 
-	f:SetScript("OnEvent", function(_, event)
+	local IT = Enum and Enum.PlayerInteractionType
+	local TYPE_MERCHANT = (IT and IT.Merchant) or 5
+	local TYPE_BANKER = (IT and IT.Banker) or 8
+	local TYPE_GUILDBANK = (IT and IT.GuildBanker) or 10
+
+	local function OnMerchantOpened()
+		local cfg = PluribusHive and PluribusHive:GetConfig()
+		local shiftHeld = IsShiftKeyDown and IsShiftKeyDown()
+		if cfg and not shiftHeld then
+			local doRepair = cfg.autoRepair ~= false
+			local doSell = cfg.autoSellJunk ~= false
+			local function RunMerchantQoL()
+				if doRepair then PluribusHiveInventory:RepairAllGear(true) end
+				if doSell then PluribusHiveInventory:SellGrayTrash(true) end
+			end
+			if doRepair or doSell then
+				if C_Timer and C_Timer.After then
+					C_Timer.After(0.15, RunMerchantQoL)
+				else
+					RunMerchantQoL()
+				end
+			end
+		end
+	end
+
+	local function OnBankOpened()
+		if PluribusHiveInventory.bankOpen then return end
+		PluribusHiveInventory.bankOpen = true
+		PluribusHiveInventory:AttachBagFrameButton()
+		PluribusHiveInventory:ScanBank()
+		PluribusHiveInventory:BroadcastBank()
+		PluribusHiveInventory:OpenUnifiedBankWindow()
+	end
+
+	local function OnBankClosed()
+		if not PluribusHiveInventory.bankOpen then return end
+		PluribusHiveInventory.bankOpen = false
+		PluribusHiveInventory:CloseUnifiedBankWindow()
+		PluribusHiveInventory:BroadcastBank()
+	end
+
+	local function OnGuildBankOpened()
+		if PluribusHiveInventory.guildBankOpen then
+			if PluribusHiveInventory.unifiedGuildBankFrame and PluribusHiveInventory.unifiedGuildBankFrame:IsShown() then
+				PluribusHiveInventory:RefreshUnifiedGuildBankWindow()
+			end
+			return
+		end
+		PluribusHiveInventory.guildBankOpen = true
+		PluribusHiveInventory:OpenUnifiedGuildBankWindow()
+	end
+
+	local function OnGuildBankClosed()
+		if not PluribusHiveInventory.guildBankOpen then return end
+		PluribusHiveInventory.guildBankOpen = false
+		PluribusHiveInventory:CloseUnifiedGuildBankWindow()
+	end
+
+	f:SetScript("OnEvent", function(_, event, arg1)
 		if event == "PLAYER_ENTERING_WORLD" then
 			PluribusHiveInventory:PruneDuplicateCharacters()
 			PluribusHiveInventory:ScanBags()
@@ -2820,48 +2962,38 @@ function PluribusHiveInventory:Initialize()
 		elseif event == "LOOT_READY" or event == "LOOT_OPENED" then
 			PluribusHiveInventory:TryFastAutoLoot()
 		elseif event == "MERCHANT_SHOW" then
-			local cfg = PluribusHive and PluribusHive:GetConfig()
-			local shiftHeld = IsShiftKeyDown and IsShiftKeyDown()
-			if cfg and not shiftHeld then
-				local doRepair = cfg.autoRepair ~= false
-				local doSell = cfg.autoSellJunk ~= false
-				local function RunMerchantQoL()
-					if doRepair then PluribusHiveInventory:RepairAllGear(true) end
-					if doSell then PluribusHiveInventory:SellGrayTrash(true) end
-				end
-				if doRepair or doSell then
-					if C_Timer and C_Timer.After then
-						C_Timer.After(0.15, RunMerchantQoL)
-					else
-						RunMerchantQoL()
-					end
-				end
-			end
+			OnMerchantOpened()
 		elseif event == "BANKFRAME_OPENED" then
-			PluribusHiveInventory.bankOpen = true
-			PluribusHiveInventory:AttachBagFrameButton()
-			PluribusHiveInventory:ScanBank()
-			PluribusHiveInventory:BroadcastBank()
-			PluribusHiveInventory:OpenUnifiedBankWindow()
+			OnBankOpened()
 		elseif (event == "PLAYERBANKSLOTS_CHANGED" or event == "PLAYERBANKBAGSLOTS_CHANGED") and PluribusHiveInventory.bankOpen then
 			PluribusHiveInventory:ScanBank()
 			if PluribusHiveInventory.unifiedBankFrame and PluribusHiveInventory.unifiedBankFrame:IsShown() then
 				PluribusHiveInventory:RefreshUnifiedBankWindow()
 			end
 		elseif event == "BANKFRAME_CLOSED" then
-			PluribusHiveInventory.bankOpen = false
-			PluribusHiveInventory:CloseUnifiedBankWindow()
-			PluribusHiveInventory:BroadcastBank()
+			OnBankClosed()
 		elseif event == "GUILDBANKFRAME_OPENED" then
-			PluribusHiveInventory.guildBankOpen = true
-			PluribusHiveInventory:OpenUnifiedGuildBankWindow()
+			OnGuildBankOpened()
 		elseif event == "GUILDBANKBAGSLOTS_CHANGED" or event == "GUILDBANK_UPDATE_TABS" or event == "GUILDBANK_UPDATE_MONEY" then
 			if PluribusHiveInventory.unifiedGuildBankFrame and PluribusHiveInventory.unifiedGuildBankFrame:IsShown() then
 				PluribusHiveInventory:RefreshUnifiedGuildBankWindow()
 			end
 		elseif event == "GUILDBANKFRAME_CLOSED" then
-			PluribusHiveInventory.guildBankOpen = false
-			PluribusHiveInventory:CloseUnifiedGuildBankWindow()
+			OnGuildBankClosed()
+		elseif event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" then
+			if arg1 == TYPE_GUILDBANK then
+				OnGuildBankOpened()
+			elseif arg1 == TYPE_BANKER then
+				OnBankOpened()
+			elseif arg1 == TYPE_MERCHANT then
+				OnMerchantOpened()
+			end
+		elseif event == "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" then
+			if arg1 == TYPE_GUILDBANK then
+				OnGuildBankClosed()
+			elseif arg1 == TYPE_BANKER then
+				OnBankClosed()
+			end
 		end
 	end)
 

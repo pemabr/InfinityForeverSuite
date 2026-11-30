@@ -819,7 +819,7 @@ local function RenderRestockerTab(c, w)
 	local pLbl = UI:CreateLabel(profBar, "|cff38bdf8Profil:|r", 1, 1, 1, "GameFontHighlightSmall")
 	pLbl:SetPoint("LEFT", profBar, "LEFT", 8, 0)
 
-	local pSwitch = UI:CreateButton(profBar, tostring(prof.name) .. " ▾", 128, 22, function()
+	local pSwitch = UI:CreateButton(profBar, tostring(prof.name) .. " v", 128, 22, function()
 		local curIdx = 1
 		for i, pid in ipairs(db.profileOrder) do
 			if pid == db.activeProfileId then curIdx = i; break end
@@ -955,7 +955,7 @@ local function RenderRestockerTab(c, w)
 		local row = UI:CreateListRow(c, w, 38, idx, nil)
 		row:SetPoint("TOPLEFT", c, "TOPLEFT", 0, y)
 
-		local enBtn = UI:CreateButton(row, rule.enabled ~= false and "|cff4ade80✓|r" or " ", 22, 22, function()
+		local enBtn = UI:CreateButton(row, rule.enabled ~= false and "|cff4ade80[OK]|r" or " ", 22, 22, function()
 			rule.enabled = (rule.enabled == false)
 			rs:RefreshUI()
 		end)

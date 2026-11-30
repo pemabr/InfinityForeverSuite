@@ -231,7 +231,7 @@ function PerformanceOptimizer:PrintMetrics()
 	
 	if #report.warnings > 0 then
 		print("")
-		print("|cffff0000⚠ Warnings:|r")
+		print("|cffff0000[!] Warnings:|r")
 		for _, warning in ipairs(report.warnings) do
 			print(string.format("  %s exceeded %s (%.2f / %.2f)",
 				warning.addon, warning.type, warning.value, warning.threshold))

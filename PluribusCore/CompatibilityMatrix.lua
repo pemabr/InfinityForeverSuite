@@ -76,7 +76,7 @@ function CompatibilityMatrix:CheckAddonLoadStatus()
 		end
 	end
 	
-	print(string.format("|cff00ff00✓ %d/%d addons loaded|r", loaded, #self.addons))
+	print(string.format("|cff00ff00[OK] %d/%d addons loaded|r", loaded, #self.addons))
 	
 	if #missing > 0 then
 		print("|cffff0000Missing addons:|r")
@@ -136,7 +136,7 @@ function CompatibilityMatrix:CheckNamespaceIsolation()
 	
 	local passed = #conflicts == 0
 	print(string.format("|cff%s%s Namespace isolation: %d potential conflicts|r",
-		passed and "00ff00✓" or "ffff00⚠", "", #conflicts))
+		passed and "00ff00[OK]" or "ffff00[!]", "", #conflicts))
 	
 	self.testResults["namespace_isolation"] = {
 		passed = passed,
@@ -167,7 +167,7 @@ function CompatibilityMatrix:CheckEventConflicts()
 	
 	-- This is a simplified check; real implementation would hook WoW's event system
 	
-	print("|cff00ff00✓ Event registration check complete|r")
+	print("|cff00ff00[OK] Event registration check complete|r")
 	
 	self.testResults["event_conflicts"] = {
 		passed = true,
@@ -182,7 +182,7 @@ function CompatibilityMatrix:CheckCoreDependency()
 	local coreLoaded = SafeIsAddOnLoaded("PluribusCore")
 	
 	if not coreLoaded then
-		print("|cffff0000✗ PluribusCore not loaded! Other addons will fail!|r")
+		print("|cffff0000[X] PluribusCore not loaded! Other addons will fail!|r")
 		self.testResults["core_dependency"] = {passed = false}
 		return
 	end
@@ -199,7 +199,7 @@ function CompatibilityMatrix:CheckCoreDependency()
 	end
 	
 	local passed = #coreInaccessible == 0
-	print(string.format("|cff%s✓ Core dependency check: %s|r",
+	print(string.format("|cff%s[OK] Core dependency check: %s|r",
 		passed and "00ff00" or "ffff00", passed and "OK" or (#coreInaccessible .. " addons can't access core")))
 	
 	self.testResults["core_dependency"] = {
@@ -219,9 +219,9 @@ function CompatibilityMatrix:PrintSummary()
 		total = total + 1
 		if result.passed then
 			passed = passed + 1
-			print("|cff00ff00✓|r " .. testName)
+			print("|cff00ff00[OK]|r " .. testName)
 		else
-			print("|cffff0000✗|r " .. testName)
+			print("|cffff0000[X]|r " .. testName)
 		end
 	end
 	
@@ -230,9 +230,9 @@ function CompatibilityMatrix:PrintSummary()
 		passed == total and "00ff00" or "ffff00", passed, total))
 	
 	if passed == total then
-		print("|cff00ff00✓ All compatibility checks passed! Suite is ready for use.|r")
+		print("|cff00ff00[OK] All compatibility checks passed! Suite is ready for use.|r")
 	else
-		print("|cffff0000⚠ Some compatibility issues detected. See above for details.|r")
+		print("|cffff0000[!] Some compatibility issues detected. See above for details.|r")
 	end
 end
 
@@ -258,7 +258,7 @@ function CompatibilityMatrix:TestSpecificInteraction(addonA, addonB)
 	-- Check for event listener conflicts
 	-- (simplified - real check would inspect WoW's event system)
 	
-	print("|cff00ff00✓ Interaction test passed|r")
+	print("|cff00ff00[OK] Interaction test passed|r")
 	return true
 end
 

@@ -367,14 +367,22 @@ function PluribusErrorLogger:InstallErrorHook()
 		end
 	end
 
-	-- Listen for WoW LUA_WARNING events as well
+	-- Listen for WoW LUA_WARNING and Blizzard ADDON_ACTION_BLOCKED/FORBIDDEN events
 	local ev = CreateFrame("Frame")
 	pcall(ev.RegisterEvent, ev, "LUA_WARNING")
+	pcall(ev.RegisterEvent, ev, "ADDON_ACTION_BLOCKED")
+	pcall(ev.RegisterEvent, ev, "ADDON_ACTION_FORBIDDEN")
 	pcall(ev.RegisterEvent, ev, "ADDON_LOADED")
 	ev:SetScript("OnEvent", function(_, event, arg1, arg2)
 		if event == "LUA_WARNING" then
 			local warnMsg = arg2 or arg1 or "Lua Warning"
 			PluribusErrorLogger:Record("LUA_WARNING", warnMsg, debugstack and debugstack(2, 10, 4) or "", false)
+		elseif event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
+			local addonName = SafeStr(arg1 ~= nil and arg1 or "UnknownAddon")
+			local funcName = SafeStr(arg2 ~= nil and arg2 or "UnknownFunction")
+			local msg = string.format("[%s] AddOn '%s' tried to call protected function '%s'", event, addonName, funcName)
+			local isPlb = string.lower(addonName):find("pluribus", 1, true) ~= nil
+			PluribusErrorLogger:Record(event, msg, debugstack and debugstack(2, 14, 6) or "", isPlb)
 		elseif event == "ADDON_LOADED" and arg1 == "PluribusCore" then
 			PluribusErrorLogger:SyncPendingToSavedVars()
 			PluribusErrorLogger:NotifyListeners()

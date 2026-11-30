@@ -124,10 +124,10 @@ function Validator:RunAllTests()
         
         if success then
             self.pass_count = self.pass_count + 1
-            print("|cff00ff00✓|r " .. test.name)
+            print("|cff00ff00[OK]|r " .. test.name)
         else
             self.fail_count = self.fail_count + 1
-            print("|cffff0000✗|r " .. test.name)
+            print("|cffff0000[X]|r " .. test.name)
             if error_msg then
                 print("  Error: " .. tostring(error_msg))
             end
@@ -145,9 +145,9 @@ function Validator:RunAllTests()
         self.pass_count, self.fail_count, self.test_count))
     
     if self.fail_count == 0 then
-        print("|cff00ff00✓ All systems operational!|r")
+        print("|cff00ff00[OK] All systems operational!|r")
     else
-        print("|cffff0000✗ Some systems have issues|r")
+        print("|cffff0000[X] Some systems have issues|r")
     end
     
     return self.fail_count == 0

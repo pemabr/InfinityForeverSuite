@@ -219,13 +219,16 @@ function PluribusHiveDBM:StartPull(sec, fromSync)
 	self:ShowSpecialWarning("PULL IN " .. tostring(sec) .. " SEKUNDEN!", "pull", true)
 
 	if not fromSync then
+		if C_PartyInfo and C_PartyInfo.DoCountdown and not (InCombatLockdown and InCombatLockdown()) then
+			pcall(C_PartyInfo.DoCountdown, sec)
+		end
 		local ch = GetGroupChannel()
 		if ch then
 			SendAddonPrefixSafe("D4", "PT\t" .. tostring(sec) .. "\t0", ch)
 			if _G.PluribusHive and _G.PluribusHive.SendUrgent then
 				_G.PluribusHive:SendUrgent("DBM_PULL", tostring(sec), ch)
 			end
-			if SendChatMessage then
+			if SendChatMessage and not (InCombatLockdown and InCombatLockdown()) and type(_G.issecretvalue) ~= "function" then
 				local chatType = (ch == "RAID" and CanSendRaidWarning()) and "RAID_WARNING" or ch
 				pcall(SendChatMessage, "Pull in " .. tostring(sec) .. " Sekunden!", chatType)
 			end
@@ -251,7 +254,7 @@ function PluribusHiveDBM:StartBreak(minutes, fromSync)
 			if _G.PluribusHive and _G.PluribusHive.SendNormal then
 				_G.PluribusHive:SendNormal("DBM_BREAK", tostring(sec), ch)
 			end
-			if SendChatMessage then
+			if SendChatMessage and not (InCombatLockdown and InCombatLockdown()) and type(_G.issecretvalue) ~= "function" then
 				local chatType = (ch == "RAID" and CanSendRaidWarning()) and "RAID_WARNING" or ch
 				pcall(SendChatMessage, "Raid-Pause für " .. tostring(minutes) .. " Minuten gestartet!", chatType)
 			end
@@ -282,25 +285,37 @@ end
 -- ============================================================================
 -- LIVE RANGE CHECK RADAR (/range <yards>)
 -- ============================================================================
+local function IsSecretDBM(v)
+	return _G.PluribusUtils and _G.PluribusUtils.IsSecret and _G.PluribusUtils:IsSecret(v)
+end
+
+local function SafeStrDBM(v)
+	if v == nil or IsSecretDBM(v) then return "" end
+	return tostring(v)
+end
+
 local function EstimateUnitDistanceYards(unit)
 	if not UnitExists or not UnitExists(unit) or UnitIsUnit(unit, "player") or UnitIsDeadOrGhost(unit) then
 		return nil
 	end
-	-- 1. Try UnitPosition when available outside restricted instances
-	if UnitPosition then
+	local inInst = IsInInstance and select(1, IsInInstance())
+	-- 1. Try UnitPosition only outside instances and out of combat (protected in instances/12.0!)
+	if UnitPosition and not inInst and not (InCombatLockdown and InCombatLockdown()) then
 		local ok1, py, px, _, pi = pcall(UnitPosition, "player")
 		local ok2, uy, ux, _, ui = pcall(UnitPosition, unit)
-		if ok1 and ok2 and px and py and ux and uy and pi == ui then
+		if ok1 and ok2 and px and py and ux and uy and not IsSecretDBM(px) and not IsSecretDBM(py) and not IsSecretDBM(ux) and not IsSecretDBM(uy) and pi == ui then
 			local dx, dy = px - ux, py - uy
 			return math.sqrt(dx * dx + dy * dy)
 		end
 	end
-	-- 2. Universal Classic CheckInteractDistance fallback (100% taint-free inside raids!)
-	-- Index 3 = Duel (~9.9y), Index 2 = Trade (~11.1y), Index 4 = Follow (~28y)
-	if CheckInteractDistance then
-		if CheckInteractDistance(unit, 3) then return 8 end
-		if CheckInteractDistance(unit, 2) then return 11 end
-		if CheckInteractDistance(unit, 4) then return 25 end
+	-- 2. Universal CheckInteractDistance fallback (strictly guarded against secret values & combat restrictions)
+	if CheckInteractDistance and not (InCombatLockdown and InCombatLockdown()) then
+		local ok3, r3 = pcall(CheckInteractDistance, unit, 3)
+		if ok3 and not IsSecretDBM(r3) and r3 then return 8 end
+		local ok2, r2 = pcall(CheckInteractDistance, unit, 2)
+		if ok2 and not IsSecretDBM(r2) and r2 then return 11 end
+		local ok4, r4 = pcall(CheckInteractDistance, unit, 4)
+		if ok4 and not IsSecretDBM(r4) and r4 then return 25 end
 	end
 	return 40
 end
@@ -356,7 +371,7 @@ function PluribusHiveDBM:UpdateRangeFrame()
 	end
 
 	if #nearby == 0 then
-		rf.body:SetText("|cff4ade80✓ Sicher! Niemand innerhalb " .. lim .. "m.|r")
+		rf.body:SetText("|cff4ade80[OK] Sicher! Niemand innerhalb " .. lim .. "m.|r")
 	else
 		local lines = {}
 		for i = 1, math.min(6, #nearby) do
@@ -442,11 +457,13 @@ local function MakeDraggableAnchor(frame, posKey, defaultPt, defaultX, defaultY)
 	frame:SetClampedToScreen(true)
 	frame:RegisterForDrag("LeftButton")
 	frame:SetScript("OnDragStart", function(selfF)
+		if InCombatLockdown and InCombatLockdown() then return end
 		if PluribusHiveDBM.anchorsUnlocked or selfF._alwaysDraggable then
 			selfF:StartMoving()
 		end
 	end)
 	frame:SetScript("OnDragStop", function(selfF)
+		if InCombatLockdown and InCombatLockdown() then return end
 		selfF:StopMovingOrSizing()
 		local db = PluribusHiveDBM:GetDB()
 		local pt, _, relPt, x, y = selfF:GetPoint(1)
@@ -566,7 +583,7 @@ function PluribusHiveDBM:EnsureHUD()
 	rf.title = rTitle
 	local rClose = UI:CreateButton(rf, "X", 18, 16, function() PluribusHiveDBM:ToggleRangeCheck(nil, false) end)
 	rClose:SetPoint("TOPRIGHT", rf, "TOPRIGHT", -5, -5)
-	local rBody = UI:CreateLabel(rf, "|cff4ade80✓ Sicher!|r", 0.88, 0.94, 0.98, "GameFontHighlightSmall")
+	local rBody = UI:CreateLabel(rf, "|cff4ade80[OK] Sicher!|r", 0.88, 0.94, 0.98, "GameFontHighlightSmall")
 	rBody:SetPoint("TOPLEFT", rf, "TOPLEFT", 8, -26)
 	rBody:SetWidth(152)
 	if rBody.SetJustifyH then rBody:SetJustifyH("LEFT") end
@@ -882,15 +899,7 @@ function PluribusHiveDBM:CheckPlayerSelfDebuffs()
 				if not self.seenSelfDebuffs[sd.match] then
 					self.seenSelfDebuffs[sd.match] = true
 					self:ShowSpecialWarning(sd.warn, "special", true)
-					if db.prefs.sayOnBomb ~= false and sd.say and SendChatMessage then
-						local inInst = IsInInstance and select(1, IsInInstance())
-						if inInst then
-							pcall(SendChatMessage, sd.say, "SAY")
-						end
-					end
-					if db.prefs.autoMarkBomb ~= false and sd.icon and SetRaidTarget and CanSendRaidWarning() then
-						pcall(SetRaidTarget, "player", sd.icon)
-					end
+					-- Zero non-hardware SendChatMessage / SetRaidTarget calls during combat (prevents Blizzard ADDON_ACTION_BLOCKED!)
 				end
 			end
 			end
@@ -991,9 +1000,31 @@ function PluribusHiveDBM:CreateFrame()
 
 	local bodyCard = UI:CreateCard(f, 776, 452)
 	bodyCard:SetPoint("TOPLEFT", tabBar, "BOTTOMLEFT", 0, -6)
+	bodyCard:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 12)
 	local scroll = UI:CreateScrollFrame(bodyCard, "PluribusDBMScroll", 762, 438)
 	scroll:SetPoint("TOPLEFT", bodyCard, "TOPLEFT", 7, -7)
+	scroll:SetPoint("BOTTOMRIGHT", bodyCard, "BOTTOMRIGHT", -24, 7)
+	f.bodyCard = bodyCard
+	f.scroll = scroll
 	f.bodyContent = scroll.content
+
+	if UI.MakeResizable then
+		UI:MakeResizable(f, {
+			key = "dbm",
+			minW = 680,
+			minH = 400,
+			maxW = 1180,
+			maxH = 820,
+			onResize = function(nw, nh, isFinal)
+				if f.scroll and f.scroll.content then
+					f.scroll.content:SetWidth(math.max(620, nw - 66))
+				end
+				if isFinal and f:IsVisible() then
+					PluribusHiveDBM:RefreshUI()
+				end
+			end,
+		})
+	end
 
 	self.frame = f
 	return f
@@ -1240,7 +1271,8 @@ function PluribusHiveDBM:RefreshUI()
 
 	local c = f.bodyContent
 	UI:ClearContainer(c)
-	local w = 734
+	local w = math.max(620, math.floor((f:GetWidth() or 800) - 66))
+	c:SetWidth(w)
 	local endY = -100
 	if self.activeTab == "bosses" then endY = RenderBossesTab(c, w)
 	elseif self.activeTab == "tools" then endY = RenderToolsTab(c, w)
@@ -1250,14 +1282,19 @@ function PluribusHiveDBM:RefreshUI()
 end
 
 function PluribusHiveDBM:Open(tabKey)
+	if not self.initialized and self.Initialize then self:Initialize() end
 	if tabKey then self.activeTab = tabKey end
 	local f = self:CreateFrame()
 	if not f then return end
 	f:Show()
+	if _G.PluribusUIFramework and _G.PluribusUIFramework.BringToFront then
+		_G.PluribusUIFramework:BringToFront(f)
+	end
 	self:RefreshUI()
 end
 
 function PluribusHiveDBM:Toggle(tabKey)
+	if not self.initialized and self.Initialize then self:Initialize() end
 	local f = self:CreateFrame()
 	if not f then return end
 	if f:IsVisible() and (not tabKey or self.activeTab == tabKey) then
@@ -1333,14 +1370,17 @@ function PluribusHiveDBM:Initialize()
 		local data = _G.PluribusHiveDBMData
 
 		if event == "ENCOUNTER_START" then
-			local boss = data and data:FindBossByName(arg2)
+			local bName = SafeStrDBM(arg2)
+			local boss = bName ~= "" and data and data:FindBossByName(bName)
 			if boss then PluribusHiveDBM:StartBossEncounter(boss) end
 		elseif event == "ENCOUNTER_END" then
-			PluribusHiveDBM:EndBossEncounter(tonumber(arg5) == 1)
+			local suc = (not IsSecretDBM(arg5)) and (tonumber(arg5) == 1) or false
+			PluribusHiveDBM:EndBossEncounter(suc)
 		elseif event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_TARGET_CHANGED" then
 			local inCombat = (event == "PLAYER_REGEN_DISABLED") or (UnitAffectingCombat and UnitAffectingCombat("player"))
 			if inCombat and UnitExists and UnitExists("target") then
-				local boss = data and data:FindBossByName(UnitName("target"))
+				local tName = SafeStrDBM(UnitName and UnitName("target"))
+				local boss = tName ~= "" and data and data:FindBossByName(tName)
 				if boss then
 					PluribusHiveDBM:StartBossEncounter(boss)
 					PluribusHiveDBM:CheckBossHealthAndPhases("target")
@@ -1352,14 +1392,14 @@ function PluribusHiveDBM:Initialize()
 				PluribusHiveDBM:EndBossEncounter(not died and (PluribusHiveDBM.bossLastHP or 100) <= 2)
 			end
 		elseif event == "UNIT_HEALTH" then
-			if PluribusHiveDBM.activeBoss and (arg1 == "target" or arg1 == "boss1" or arg1 == "focus") then
+			if PluribusHiveDBM.activeBoss and not IsSecretDBM(arg1) and (arg1 == "target" or arg1 == "boss1" or arg1 == "focus") then
 				PluribusHiveDBM:CheckBossHealthAndPhases(arg1)
 			end
-		elseif event == "UNIT_AURA" and arg1 == "player" then
+		elseif event == "UNIT_AURA" and not IsSecretDBM(arg1) and arg1 == "player" then
 			PluribusHiveDBM:CheckPlayerSelfDebuffs()
 		elseif event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_SUCCEEDED" or event == "UNIT_SPELLCAST_CHANNEL_START" then
-			if arg1 ~= "player" and arg1 ~= "pet" then
-				local spellId = tonumber(arg3)
+			if not IsSecretDBM(arg1) and arg1 ~= "player" and arg1 ~= "pet" then
+				local spellId = (not IsSecretDBM(arg3)) and tonumber(arg3) or nil
 				local spellName
 				if spellId then
 					if GetSpellInfo then
@@ -1368,13 +1408,14 @@ function PluribusHiveDBM:Initialize()
 						spellName = C_Spell.GetSpellName(spellId)
 					end
 				end
-				if not spellName and type(arg2) == "string" then
+				if not spellName and not IsSecretDBM(arg2) and type(arg2) == "string" then
 					spellName = arg2
 				end
-				if type(spellName) == "string" and spellName ~= "" then
-					-- Auto-detect boss from casting unit if encounter didn't fire ENCOUNTER_START
+				spellName = SafeStrDBM(spellName)
+				if spellName ~= "" then
 					if not PluribusHiveDBM.activeBoss and UnitName and data then
-						local b = data:FindBossByName(UnitName(arg1))
+						local uName = SafeStrDBM(UnitName(arg1))
+						local b = uName ~= "" and data:FindBossByName(uName)
 						if b then PluribusHiveDBM:StartBossEncounter(b) end
 					end
 					PluribusHiveDBM:MatchTriggerText(spellName)
@@ -1382,27 +1423,21 @@ function PluribusHiveDBM:Initialize()
 			end
 		elseif event == "CHAT_MSG_MONSTER_YELL" or event == "CHAT_MSG_MONSTER_EMOTE" or event == "CHAT_MSG_RAID_BOSS_EMOTE"
 			or event == "CHAT_MSG_BG_SYSTEM_HORDE" or event == "CHAT_MSG_BG_SYSTEM_ALLIANCE" or event == "CHAT_MSG_BG_SYSTEM_NEUTRAL" then
-			if not PluribusHiveDBM.activeBoss and arg2 and data then
-				local b = data:FindBossByName(arg2)
+			local senderTxt = SafeStrDBM(arg2)
+			local bodyTxt = SafeStrDBM(arg1)
+			if not PluribusHiveDBM.activeBoss and senderTxt ~= "" and data then
+				local b = data:FindBossByName(senderTxt)
 				if b then PluribusHiveDBM:StartBossEncounter(b) end
 			end
-			PluribusHiveDBM:MatchTriggerText(arg1)
-		elseif event == "CHAT_MSG_WHISPER" then
-			-- Classic DBM Auto-Reply when whispered during a boss fight
-			if PluribusHiveDBM.activeBoss and db.prefs.autoWhisperReply ~= false and arg2 and SendChatMessage then
-				local now = GetTime and GetTime() or 0
-				local last = PluribusHiveDBM.whisperReplyCooldown[arg2] or 0
-				if (now - last) >= 45 then
-					PluribusHiveDBM.whisperReplyCooldown[arg2] = now
-					local reply = string.format("<Pluribus DBM> Beschäftigt im Kampf gegen %s (%.0f%% HP).",
-						PluribusHiveDBM.activeBoss.name, PluribusHiveDBM.bossLastHP or 100)
-					pcall(SendChatMessage, reply, "WHISPER", nil, arg2)
-				end
+			if bodyTxt ~= "" then
+				PluribusHiveDBM:MatchTriggerText(bodyTxt)
 			end
+		elseif event == "CHAT_MSG_WHISPER" then
+			-- Automatic WHISPER SendChatMessage in combat is blocked on WoW 1.60.1 (ADDON_ACTION_BLOCKED); skip cleanly
 		elseif event == "CHAT_MSG_ADDON" then
-			if (arg1 == "D4" or arg1 == "BigWigs") and type(arg2) == "string" then
-				local myName = UnitName and UnitName("player") or ""
-				local senderShort = tostring(arg4 or ""):gsub("%-.+$", "")
+			if not IsSecretDBM(arg1) and not IsSecretDBM(arg2) and (arg1 == "D4" or arg1 == "BigWigs") and type(arg2) == "string" then
+				local myName = SafeStrDBM(UnitName and UnitName("player"))
+				local senderShort = SafeStrDBM(arg4):gsub("%-.+$", "")
 				if senderShort ~= myName then
 					local cmd, v1, v2
 					if strsplit then
@@ -1429,7 +1464,7 @@ function PluribusHiveDBM:Initialize()
 				end
 			end
 		elseif event == "CINEMATIC_START" then
-			if db.prefs.skipRaidCinematics == true then
+			if db.prefs.skipRaidCinematics == true and not (InCombatLockdown and InCombatLockdown()) then
 				local inInst = IsInInstance and select(1, IsInInstance())
 				if inInst and CinematicFrame_CancelCinematic then
 					pcall(CinematicFrame_CancelCinematic)

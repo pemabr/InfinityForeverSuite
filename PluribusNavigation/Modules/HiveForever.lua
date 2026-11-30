@@ -171,12 +171,20 @@ function PluribusHiveForever:PlanJourneyTo(zone, x, y, label)
 	label = label or zone
 
 	local okRouted = false
-	if _G.PluribusHivePathfinder and _G.PluribusHivePathfinder.SetRouteTo then
-		local ok, route = pcall(_G.PluribusHivePathfinder.SetRouteTo, _G.PluribusHivePathfinder, label, zone, x, y)
+	-- Route through PluribusNavigationUI:SetWaypoint so Pathfinder, Compass HUD, World Map pin & Minimap trail ALL activate!
+	if _G.PluribusNavigationUI and _G.PluribusNavigationUI.SetWaypoint then
+		local ok = pcall(_G.PluribusNavigationUI.SetWaypoint, _G.PluribusNavigationUI, label, zone, x, y, nil, { fromForeverTracker = true })
+		if ok then okRouted = true end
+	elseif _G.PluribusHivePathfinder and _G.PluribusHivePathfinder.SetRouteTo then
+		local curZone, px, py = self:GetPlayerZoneAndCoords()
+		local ok, route = pcall(_G.PluribusHivePathfinder.SetRouteTo, _G.PluribusHivePathfinder, curZone, px, py, zone, x, y, label)
 		if ok and route then okRouted = true end
 	end
+	if _G.PluribusNavigationUI and _G.PluribusNavigationUI.RefreshWorldMapPins then
+		_G.PluribusNavigationUI:RefreshWorldMapPins()
+	end
 	if _G.PluribusUtils and _G.PluribusUtils.Info then
-		_G.PluribusUtils:Info(string.format("Shortest Path Route geplant: %s (%s %.1f, %.1f)", tostring(label), tostring(zone), x, y), "Forever")
+		_G.PluribusUtils:Info(string.format("Pathfinder Route geplant: %s (%s %.1f, %.1f)", tostring(label), tostring(zone), x, y), "Forever")
 	end
 	self.config.showTracker = true
 	self:SaveConfig()
@@ -185,7 +193,9 @@ function PluribusHiveForever:PlanJourneyTo(zone, x, y, label)
 end
 
 function PluribusHiveForever:ClearJourney()
-	if _G.PluribusHivePathfinder and _G.PluribusHivePathfinder.ClearRoute then
+	if _G.PluribusNavigationUI and _G.PluribusNavigationUI.ClearWaypoint then
+		_G.PluribusNavigationUI:ClearWaypoint()
+	elseif _G.PluribusHivePathfinder and _G.PluribusHivePathfinder.ClearRoute then
 		_G.PluribusHivePathfinder:ClearRoute()
 	end
 	self:UpdateTracker()
@@ -288,38 +298,12 @@ function PluribusHiveForever:CheckDockAlerts()
 end
 
 function PluribusHiveForever:HookWorldMapShiftClick()
-	if self.worldMapHooked then return end
-	local canvas = _G.WorldMapFrame and (_G.WorldMapFrame.ScrollContainer and _G.WorldMapFrame.ScrollContainer.Child or _G.WorldMapButton)
-	if not canvas or not canvas.HookScript then return end
+	-- World Map clicks are unified cleanly in PluribusNavigationUI (Alt+Click = private Pathfinder waypoint,
+	-- Alt+Shift+Click = persistent Pluribus Pin + Pathfinder; Ctrl+Click remains untouched for Blizzard's native group pin).
+	if _G.PluribusNavigationUI and _G.PluribusNavigationUI.AttachToWorldMap then
+		_G.PluribusNavigationUI:AttachToWorldMap()
+	end
 	self.worldMapHooked = true
-
-	pcall(canvas.HookScript, canvas, "OnMouseUp", function(selfCanvas, button)
-		if not PluribusHiveForever.config.worldMapShiftClick then return end
-		if button ~= "LeftButton" then return end
-		if not (IsShiftKeyDown and IsShiftKeyDown()) and not (IsAltKeyDown and IsAltKeyDown()) then return end
-
-		local cx, cy = GetCursorPosition()
-		local scale = selfCanvas:GetEffectiveScale() or 1
-		local left, bottom, w, h = selfCanvas:GetRect()
-		if not left or not w or w <= 0 or h <= 0 then return end
-		local nx = ((cx / scale) - left) / w
-		local ny = 1 - (((cy / scale) - bottom) / h)
-		if nx < 0 or nx > 1 or ny < 0 or ny > 1 then return end
-
-		local mapZone = nil
-		if _G.WorldMapFrame and _G.WorldMapFrame.GetMapID and C_Map and C_Map.GetMapInfo then
-			local ok, mid = pcall(_G.WorldMapFrame.GetMapID, _G.WorldMapFrame)
-			if ok and mid then
-				local ok2, info = pcall(C_Map.GetMapInfo, mid)
-				if ok2 and info and info.name then mapZone = info.name end
-			end
-		end
-		if not mapZone then mapZone = (GetRealZoneText and GetRealZoneText()) or "Elwynn Forest" end
-		if _G.PluribusHivePathfinder and _G.PluribusHivePathfinder.CanonicalZone then
-			mapZone = _G.PluribusHivePathfinder:CanonicalZone(mapZone) or mapZone
-		end
-		PluribusHiveForever:PlanJourneyTo(mapZone, nx * 100, ny * 100, string.format("Kartenpunkt (%s)", mapZone))
-	end)
 end
 
 -- ============================================================================
@@ -665,6 +649,31 @@ function PluribusHiveForever:CreateTracker()
 	colBtn:SetPoint("RIGHT", openBtn, "LEFT", -3, 0)
 	f.colBtn = colBtn
 
+	local navActionBtn = UI:CreateButton(f, "Navi", 34, 15, function()
+		local pf = _G.PluribusHivePathfinder
+		if pf and pf.activeRoute then
+			PluribusHiveForever:ClearJourney()
+			return
+		end
+		-- Route to pinned chapter or first hunted GearQuest item via Pathfinder!
+		local ch = PluribusHiveForever.config.pinnedChapter
+		if ch and ch.zone then
+			PluribusHiveForever:PlanJourneyTo(ch.zone, ch.x or 50, ch.y or 50, ch.title or ch.zone)
+			return
+		end
+		for _, h in pairs(PluribusHiveForever.config.huntedItems or {}) do
+			if h and h.zone then
+				PluribusHiveForever:PlanJourneyTo(h.zone, h.x or 50, h.y or 50, h.name or h.zone)
+				return
+			end
+		end
+		if _G.PluribusNavigationUI and _G.PluribusNavigationUI.ToggleCompassHUD then
+			_G.PluribusNavigationUI:ToggleCompassHUD()
+		end
+	end, true)
+	navActionBtn:SetPoint("RIGHT", colBtn, "LEFT", -3, 0)
+	f.navActionBtn = navActionBtn
+
 	local body = CreateFrame("Frame", nil, f)
 	body:SetPoint("TOPLEFT", f, "TOPLEFT", 8, -24)
 	body:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -8, 6)
@@ -744,7 +753,12 @@ function PluribusHiveForever:UpdateTracker()
 
 	if not hasContent then
 		table.insert(lines, "|cff94a3b8Keine aktive Reise oder Jagd.|r")
-		table.insert(lines, "|cff64748bShift+Klick auf Weltkarte oder /forever|r")
+		table.insert(lines, "|cff64748bAlt+Klick auf Weltkarte oder /forever|r")
+	end
+
+	if f.navActionBtn and f.navActionBtn.SetText then
+		local hasActiveRoute = (pf and pf.activeRoute ~= nil)
+		f.navActionBtn:SetText(hasActiveRoute and "Stop" or "Navi")
 	end
 
 	if self.config.trackerCollapsed then
@@ -804,6 +818,22 @@ function PluribusHiveForever:CreateWindow()
 	body:SetPoint("BOTTOMRIGHT", f.content, "BOTTOMRIGHT", -12, 10)
 	f.body = body
 
+	if UI.MakeResizable then
+		UI:MakeResizable(f, {
+			minWidth = 720,
+			minHeight = 460,
+			maxWidth = 1180,
+			maxHeight = 860,
+			defaultWidth = 760,
+			defaultHeight = 520,
+			onResize = function(_, _, isFinal)
+				if isFinal and f:IsVisible() then
+					PluribusHiveForever:RefreshWindow()
+				end
+			end,
+		})
+	end
+
 	f:Hide()
 	self.window = f
 	return f
@@ -848,11 +878,11 @@ function PluribusHiveForever:RefreshWindow()
 	-- TAB 1: SHORTEST PATH FOREVER
 	-- ------------------------------------------------------------------------
 	if tab == "shortestpath" then
-		local topCard = UI:CreateSection(p, "Multi-Modaler Routenplaner & Live-Schiffszeiten (Shift+Klick auf Weltkarte!)", w, 128)
+		local topCard = UI:CreateSection(p, "Multi-Modaler Routenplaner & Live-Schiffszeiten (Alt+Klick auf Weltkarte!)", w, 128)
 		topCard:SetPoint("TOPLEFT", p, "TOPLEFT", 2, -2)
 
 		local pf = _G.PluribusHivePathfinder
-		local activeTxt = "|cff94a3b8Keine aktive Route — wähle unten einen Dienst oder Shift+Klicke auf die Weltkarte.|r"
+		local activeTxt = "|cff94a3b8Keine aktive Route — wähle unten einen Dienst oder Alt+Klicke auf die Weltkarte.|r"
 		if pf and pf.activeRoute then
 			local r = pf.activeRoute
 			activeTxt = string.format("|cff4ade80Aktive Route:|r %s (%s) · ETA: |cfffbbf24%s|r", tostring(r.destLabel or r.destZone), tostring(r.destZone or ""), FormatTimeMMSS(r.totalSec or 0))
@@ -1063,7 +1093,7 @@ function PluribusHiveForever:RefreshWindow()
 						local complete = (t > 0 and d >= t)
 						local row = UI:CreateListRow(card, w - 42, 26, cIdx)
 						row:SetPoint("TOPLEFT", card, "TOPLEFT", 8, cy)
-						local stIcon = complete and "|cff4ade80[✓]|r " or string.format("|cfffbbf24[%d/%d]|r ", d, t)
+						local stIcon = complete and "|cff4ade80[[OK]]|r " or string.format("|cfffbbf24[%d/%d]|r ", d, t)
 						local cl = UI:CreateLabel(row, stIcon .. "|cffffffff" .. ch.title .. "|r  |cff94a3b8— " .. tostring(ch.hub or "") .. "|r", 1, 1, 1, "GameFontHighlightSmall")
 						cl:SetPoint("LEFT", row, "LEFT", 8, 0)
 
@@ -1178,7 +1208,7 @@ function PluribusHiveForever:RefreshWindow()
 			end)
 			rBtn:SetPoint("RIGHT", row, "RIGHT", -6, 0)
 
-			local hBtn = UI:CreateButton(row, hunted and "Gejagt ✓" or "Jagen", 76, 22, function()
+			local hBtn = UI:CreateButton(row, hunted and "Gejagt [OK]" or "Jagen", 76, 22, function()
 				PluribusHiveForever:ToggleHunt(it)
 				PluribusHiveForever:RefreshWindow()
 			end, hunted)
@@ -1338,6 +1368,15 @@ function PluribusHiveForever:Initialize()
 			end
 		end
 	end)
+
+	if _G.PluribusMessaging and _G.PluribusMessaging.Subscribe then
+		_G.PluribusMessaging:Subscribe("HIVE_ROUTE_CHANGED", function()
+			PluribusHiveForever:UpdateTracker()
+			if PluribusHiveForever.window and PluribusHiveForever.window:IsVisible() then
+				PluribusHiveForever:RefreshWindow()
+			end
+		end)
+	end
 
 	self:HookWorldMapShiftClick()
 	self:UpdateTracker()

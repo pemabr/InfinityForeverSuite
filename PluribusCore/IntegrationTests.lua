@@ -209,7 +209,7 @@ function Tests:RunAllIntegrationTests()
     -- Print results
     print("")
     for test_name, result in pairs(self.test_results) do
-        local status_color = result.status == "pass" and "|cff00ff00✓|r" or "|cffff0000✗|r"
+        local status_color = result.status == "pass" and "|cff00ff00[OK]|r" or "|cffff0000[X]|r"
         local duration_str = string.format("%.3fs", result.duration)
         
         print(string.format(
@@ -234,10 +234,10 @@ function Tests:RunAllIntegrationTests()
     ))
     
     if self.fail_count == 0 then
-        print("|cff00ff00✓ All integration tests passed!|r")
+        print("|cff00ff00[OK] All integration tests passed!|r")
         return true
     else
-        print("|cffff0000✗ Some tests failed. Check above for details.|r")
+        print("|cffff0000[X] Some tests failed. Check above for details.|r")
         return false
     end
 end

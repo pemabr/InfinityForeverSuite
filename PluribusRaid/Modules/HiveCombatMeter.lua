@@ -167,8 +167,9 @@ function PluribusCombatMeter:ReportToChat()
 	elseif GetNumGroupMembers and GetNumGroupMembers() > 1 then
 		channel = "PARTY"
 	end
+	local inCombat = (InCombatLockdown and InCombatLockdown()) or false
 	for _, ln in ipairs(lines) do
-		if channel and SendChatMessage then
+		if channel and SendChatMessage and not inCombat then
 			pcall(SendChatMessage, ln, channel)
 		else
 			print("|cff38bdf8" .. ln .. "|r")
@@ -176,18 +177,122 @@ function PluribusCombatMeter:ReportToChat()
 	end
 end
 
+local function IsSecretVal(v)
+	if _G.PluribusUtils and _G.PluribusUtils.IsSecret then
+		return _G.PluribusUtils:IsSecret(v)
+	end
+	if type(_G.issecretvalue) == "function" then
+		local ok, res = pcall(_G.issecretvalue, v)
+		if ok and res then return true end
+	end
+	return false
+end
+
+local function SafeNum(v)
+	if v == nil or IsSecretVal(v) then return nil end
+	local ok, n = pcall(tonumber, v)
+	if ok and type(n) == "number" then return n end
+	return nil
+end
+
+local function SafeStr(v)
+	if v == nil or IsSecretVal(v) then return nil end
+	local ok, s = pcall(tostring, v)
+	if ok and type(s) == "string" then return s end
+	return nil
+end
+
+-- WoW Forever 1.60.1 / 12.0 Native Blizzard C_DamageMeter Integration (zero CLEU, zero taint!)
+function PluribusCombatMeter:ReadNativeDamageMeterRows(mode)
+	local dm = _G.C_DamageMeter
+	if not dm or type(dm.GetCombatSessionFromType) ~= "function" then return nil, nil end
+
+	local sessionEnum = (_G.Enum and _G.Enum.DamageMeterSessionType) or {}
+	local typeEnum = (_G.Enum and _G.Enum.DamageMeterType) or {}
+	local meterType = (mode == "hps" and (typeEnum.HealingDone or 2))
+		or (mode == "deaths" and (typeEnum.Deaths or 5))
+		or (typeEnum.DamageDone or 0)
+
+	local sessionOrder = {
+		sessionEnum.Current or 1,
+		sessionEnum.Overall or 0,
+	}
+
+	for _, sType in ipairs(sessionOrder) do
+		local ok, session = pcall(dm.GetCombatSessionFromType, sType, meterType)
+		if ok and type(session) == "table" and not IsSecretVal(session) then
+			local sources = session.combatSources
+			if type(sources) == "table" and not IsSecretVal(sources) and #sources > 0 then
+				local dur = SafeNum(session.durationSeconds) or self:GetDuration()
+				if dur <= 0 then dur = 1 end
+				local out = {}
+				for _, src in ipairs(sources) do
+					if type(src) == "table" and not IsSecretVal(src) then
+						local nm = SafeStr(src.name)
+						local tot = SafeNum(src.totalAmount)
+						local per = SafeNum(src.amountPerSecond)
+						local cls = SafeStr(src.classFilename) or ResolveUnitClass(nm)
+						if nm and tot and tot > 0 then
+							if mode == "deaths" then
+								table.insert(out, {
+									name = CleanName(nm),
+									class = cls,
+									killer = string.format("%d Tode", math.floor(tot)),
+									timeStr = "Live",
+								})
+							else
+								table.insert(out, {
+									name = CleanName(nm),
+									class = cls,
+									total = tot,
+									perSec = per or (tot / dur),
+								})
+							end
+						end
+					end
+				end
+				if #out > 0 then
+					if mode ~= "deaths" then
+						table.sort(out, function(a, b) return a.total > b.total end)
+					end
+					return out, dur
+				end
+			end
+		end
+	end
+	return nil, nil
+end
+
+function PluribusCombatMeter:RunTestPreview()
+	local me = (UnitName and CleanName(UnitName("player"))) or "Spieler"
+	local _, myCls = UnitClass and UnitClass("player") or nil, "DRUID"
+	self.duration = 42.5
+	self.inCombat = false
+	self.actors = {
+		[me] = { name = me, class = myCls or "WARRIOR", damage = 28450, healing = 19200, deaths = 0 },
+		["Gilden-Krieger"] = { name = "Gilden-Krieger", class = "WARRIOR", damage = 31200, healing = 0, deaths = 0 },
+		["Gilden-Magier"] = { name = "Gilden-Magier", class = "MAGE", damage = 26900, healing = 0, deaths = 0 },
+		["Gilden-Priester"] = { name = "Gilden-Priester", class = "PRIEST", damage = 4800, healing = 34600, deaths = 0 },
+		["Gilden-Schurke"] = { name = "Gilden-Schurke", class = "ROGUE", damage = 24100, healing = 0, deaths = 1 },
+	}
+	self.deaths = {
+		{ name = "Gilden-Schurke", class = "ROGUE", killer = "Ragnaros (Test)", timeStr = date and date("%H:%M:%S") or "00:00" },
+	}
+	self:Refresh(true)
+end
+
 function PluribusCombatMeter:CreateWindow()
 	if self.frame then return self.frame end
 	local UI = _G.PluribusUIFramework
 	if not UI then return nil end
 
-	local f = UI:CreateFrame("PluribusCombatMeterFrame", UIParent, 480, 390, "Pluribus Combat Meter", "Live DPS · HPS · Deaths")
+	local f = UI:CreateFrame("PluribusCombatMeterFrame", UIParent, 490, 396, "Pluribus Combat Meter", "Live DPS · HPS · Deaths")
 	f:SetPoint("CENTER", UIParent, "CENTER", 160, 0)
 
 	local tabs = {
-		{ id = "dps", label = "Damage (DPS)", w = 128 },
-		{ id = "hps", label = "Healing (HPS)", w = 128 },
-		{ id = "deaths", label = "Deaths", w = 90 },
+		{ id = "dps", label = "Damage (DPS)", w = 124 },
+		{ id = "hps", label = "Healing (HPS)", w = 124 },
+		{ id = "deaths", label = "Deaths", w = 84 },
 	}
 	f.tabBtns = {}
 	local tx = 14
@@ -201,26 +306,61 @@ function PluribusCombatMeter:CreateWindow()
 		tx = tx + td.w + 6
 	end
 
-	local durLbl = UI:CreateLabel(f.content, "|cff94a3b8Segment:|r Current  ·  |cff94a3b8Dauer:|r 0.0s", 0.82, 0.88, 0.96, "GameFontHighlightSmall")
+	local durLbl = UI:CreateLabel(f.content, "|cff94a3b8Segment:|r Aktuell  ·  |cff94a3b8Dauer:|r 0.0s", 0.82, 0.88, 0.96, "GameFontHighlightSmall")
 	durLbl:SetPoint("TOPLEFT", f.content, "TOPLEFT", 14, -38)
 	f.durLbl = durLbl
 
-	local repBtn = UI:CreateButton(f.content, "Report", 70, 22, function()
+	local repBtn = UI:CreateButton(f.content, "Report", 64, 22, function()
 		PluribusCombatMeter:ReportToChat()
 	end, true)
 	repBtn:SetPoint("TOPRIGHT", f.content, "TOPRIGHT", -14, -34)
 
-	local rstBtn = UI:CreateButton(f.content, "Reset", 64, 22, function()
+	local rstBtn = UI:CreateButton(f.content, "Reset", 58, 22, function()
 		PluribusCombatMeter:Reset()
 	end)
-	rstBtn:SetPoint("RIGHT", repBtn, "LEFT", -6, 0)
+	rstBtn:SetPoint("RIGHT", repBtn, "LEFT", -5, 0)
 
-	local listCard = UI:CreateCard(f.content, 452, 272)
+	local tstBtn = UI:CreateButton(f.content, "Test", 50, 22, function()
+		PluribusCombatMeter:RunTestPreview()
+	end)
+	tstBtn:SetPoint("RIGHT", rstBtn, "LEFT", -5, 0)
+
+	local listCard = UI:CreateCard(f.content, 462, 276)
 	listCard:SetPoint("TOPLEFT", f.content, "TOPLEFT", 14, -64)
+	listCard:SetPoint("BOTTOMRIGHT", f.content, "BOTTOMRIGHT", -14, 12)
 
-	local scroll = UI:CreateScrollFrame(listCard, "PluribusCombatMeterScroll", 436, 258)
+	local scroll = UI:CreateScrollFrame(listCard, "PluribusCombatMeterScroll", 446, 260)
 	scroll:SetPoint("TOPLEFT", listCard, "TOPLEFT", 8, -7)
+	scroll:SetPoint("BOTTOMRIGHT", listCard, "BOTTOMRIGHT", -24, 7)
+	f.listCard = listCard
 	f.scroll = scroll
+
+	f:SetScript("OnUpdate", function(selfF, el)
+		selfF._tick = (selfF._tick or 0) + (el or 0)
+		if selfF._tick < 0.75 then return end
+		selfF._tick = 0
+		if selfF:IsVisible() and (PluribusCombatMeter.inCombat or _G.C_DamageMeter) then
+			PluribusCombatMeter:Refresh(true)
+		end
+	end)
+
+	if UI.MakeResizable then
+		UI:MakeResizable(f, {
+			key = "combatmeter",
+			minW = 420,
+			minH = 260,
+			maxW = 860,
+			maxH = 720,
+			onResize = function(nw, nh, isFinal)
+				if f.scroll and f.scroll.content then
+					f.scroll.content:SetWidth(math.max(360, nw - 66))
+				end
+				if isFinal and f:IsVisible() then
+					PluribusCombatMeter:Refresh(true)
+				end
+			end,
+		})
+	end
 
 	f:Hide()
 	self.frame = f
@@ -241,19 +381,29 @@ function PluribusCombatMeter:Refresh(force)
 		if b.SetActiveState then b:SetActiveState(id == self.mode) end
 	end
 
-	local dur = self:GetDuration()
+	-- Prefer Blizzard's native 12.0/1.60.1 C_DamageMeter feed when available (no CLEU needed!)
+	local nativeRows, nativeDur = self:ReadNativeDamageMeterRows(self.mode)
+	local rows = (nativeRows and #nativeRows > 0) and nativeRows or self:GetSortedRows(self.mode)
+	local dur = nativeDur or self:GetDuration()
+	local srcTag = (nativeRows and #nativeRows > 0) and " |cff4ade80(Live API)|r" or ""
+
 	if f.durLbl then
-		f.durLbl:SetText(string.format("|cff94a3b8Segment:|r %s  ·  |cff94a3b8Dauer:|r %.1fs",
-			self.inCombat and "|cff4ade80Im Kampf|r" or "Aktuell", dur))
+		f.durLbl:SetText(string.format("|cff94a3b8Segment:|r %s  ·  |cff94a3b8Dauer:|r %.1fs%s",
+			self.inCombat and "|cff4ade80Im Kampf|r" or "Aktuell", dur, srcTag))
 	end
 
 	local sc = f.scroll.content
 	UI:ClearContainer(sc)
-	local rows = self:GetSortedRows(self.mode)
+	local barW = math.max(340, math.floor((f:GetWidth() or 490) - 76))
+	sc:SetWidth(barW)
+
 	if #rows == 0 then
-		local empty = UI:CreateLabel(sc, "|cff94a3b8Noch keine Kampfdaten aufgezeichnet. Starte einen Kampf für Live-DPS/HPS.|r", nil, nil, nil, "GameFontHighlightSmall")
+		local emptyText = self.cleuRestricted
+			and "|cff94a3b8Noch keine Kampfdaten in diesem Segment.\nStarte einen Kampf (nutzt Blizzard Live-DamageMeter API) oder klicke oben auf 'Test' für eine Vorschau.|r"
+			or "|cff94a3b8Noch keine Kampfdaten aufgezeichnet. Starte einen Kampf für Live-DPS/HPS oder klicke 'Test'.|r"
+		local empty = UI:CreateLabel(sc, emptyText, nil, nil, nil, "GameFontHighlightSmall")
 		empty:SetPoint("TOPLEFT", sc, "TOPLEFT", 8, -10)
-		empty:SetWidth(400)
+		empty:SetWidth(barW - 16)
 		sc:SetHeight(240)
 		return
 	end
@@ -261,10 +411,10 @@ function PluribusCombatMeter:Refresh(force)
 	local y = -2
 	if self.mode == "deaths" then
 		for idx, d in ipairs(rows) do
-			local row = UI:CreateListRow(sc, 412, 24, idx)
+			local row = UI:CreateListRow(sc, barW, 24, idx)
 			row:SetPoint("TOPLEFT", sc, "TOPLEFT", 0, y)
 			local _, _, _, hex = UI:GetClassColor(d.class)
-			local lbl = UI:CreateLabel(row, string.format("|cff94a3b8%s|r  %s%s|r  |cfff87171getötet von %s|r",
+			local lbl = UI:CreateLabel(row, string.format("|cff94a3b8%s|r  %s%s|r  |cfff87171%s|r",
 				d.timeStr or "", hex, d.name, d.killer or "Unbekannt"), 1, 1, 1, "GameFontHighlightSmall")
 			lbl:SetPoint("LEFT", row, "LEFT", 8, 0)
 			y = y - 26
@@ -277,7 +427,7 @@ function PluribusCombatMeter:Refresh(force)
 
 		for idx, r in ipairs(rows) do
 			local cr, cg, cb = UI:GetClassColor(r.class)
-			local bar = UI:CreateStatusBar(sc, 412, 22, cr, cg, cb)
+			local bar = UI:CreateStatusBar(sc, barW, 22, cr, cg, cb)
 			bar:SetPoint("TOPLEFT", sc, "TOPLEFT", 0, y)
 			local pct = (r.total / maxVal) * 100
 			local share = (r.total / sumTotal) * 100
@@ -294,6 +444,7 @@ function PluribusCombatMeter:Refresh(force)
 end
 
 function PluribusCombatMeter:Toggle(mode)
+	if not self.initialized and self.Initialize then self:Initialize() end
 	if mode then self.mode = mode end
 	local f = self:CreateWindow()
 	if not f then return end
@@ -301,22 +452,37 @@ function PluribusCombatMeter:Toggle(mode)
 		f:Hide()
 	else
 		f:Show()
+		if _G.PluribusUIFramework and _G.PluribusUIFramework.BringToFront then
+			_G.PluribusUIFramework:BringToFront(f)
+		end
 		self:Refresh(true)
 	end
 end
 
 function PluribusCombatMeter:Show(mode)
+	if not self.initialized and self.Initialize then self:Initialize() end
 	if mode then self.mode = mode end
 	local f = self:CreateWindow()
 	if not f then return end
 	f:Show()
+	if _G.PluribusUIFramework and _G.PluribusUIFramework.BringToFront then
+		_G.PluribusUIFramework:BringToFront(f)
+	end
 	self:Refresh(true)
 end
 
+local function IsRestrictedCombatLogEngine()
+	return (type(_G.issecretvalue) == "function")
+		or (type(_G.canaccessvalue) == "function")
+		or (_G.C_DamageMeter ~= nil)
+end
+
 function PluribusCombatMeter:OnCombatLogEvent(...)
+	if self.cleuRestricted then return end
 	local subevent, sourceName, sourceFlags, destName, destFlags, a1, a2, a3, a4
 	if CombatLogGetCurrentEventInfo then
-		local _, se, _, _, sName, sFlags, _, _, dName, dFlags, _, p12, p13, p14, p15 = CombatLogGetCurrentEventInfo()
+		local ok, _, se, _, _, sName, sFlags, _, _, dName, dFlags, _, p12, p13, p14, p15 = pcall(CombatLogGetCurrentEventInfo)
+		if not ok then return end
 		subevent, sourceName, sourceFlags, destName, destFlags = se, sName, sFlags, dName, dFlags
 		a1, a2, a3, a4 = p12, p13, p14, p15
 	else
@@ -324,7 +490,9 @@ function PluribusCombatMeter:OnCombatLogEvent(...)
 		subevent, sourceName, sourceFlags, destName, destFlags = se, sName, sFlags, dName, dFlags
 		a1, a2, a3, a4 = p9, p10, p11, p12
 	end
-	if not subevent then return end
+	if not subevent or IsSecretVal(subevent) then return end
+	if IsSecretVal(sourceName) or IsSecretVal(sourceFlags) or IsSecretVal(destName) or IsSecretVal(destFlags) then return end
+	if IsSecretVal(a1) or IsSecretVal(a4) then return end
 
 	if subevent == "SWING_DAMAGE" then
 		if IsFriendlyGroupMember(sourceFlags, sourceName) then
@@ -372,11 +540,15 @@ end
 function PluribusCombatMeter:Initialize()
 	if self.initialized then return end
 	self.initialized = true
+	self.cleuRestricted = IsRestrictedCombatLogEngine()
 
 	local f = CreateFrame("Frame")
 	pcall(f.RegisterEvent, f, "PLAYER_REGEN_DISABLED")
 	pcall(f.RegisterEvent, f, "PLAYER_REGEN_ENABLED")
-	pcall(f.RegisterEvent, f, "COMBAT_LOG_EVENT_UNFILTERED")
+	-- Never register COMBAT_LOG_EVENT_UNFILTERED on WoW 12.0/1.60.1 secret-value clients (triggers ADDON_ACTION_BLOCKED!)
+	if not self.cleuRestricted then
+		pcall(f.RegisterEvent, f, "COMBAT_LOG_EVENT_UNFILTERED")
+	end
 	f:SetScript("OnEvent", function(_, event, ...)
 		if event == "PLAYER_REGEN_DISABLED" then
 			PluribusCombatMeter.inCombat = true
@@ -391,7 +563,7 @@ function PluribusCombatMeter:Initialize()
 			end
 			PluribusCombatMeter.inCombat = false
 			PluribusCombatMeter:Refresh(true)
-		elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
+		elseif event == "COMBAT_LOG_EVENT_UNFILTERED" and not PluribusCombatMeter.cleuRestricted then
 			PluribusCombatMeter:OnCombatLogEvent(...)
 		end
 	end)

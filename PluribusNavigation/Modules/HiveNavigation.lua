@@ -151,10 +151,24 @@ function PluribusNavigationUI:GetCurrentViewedMapContext()
 end
 
 function PluribusNavigationUI:GetWorldMapCanvas()
-	if _G.WorldMapFrame and _G.WorldMapFrame.ScrollContainer and _G.WorldMapFrame.ScrollContainer.Child then
-		return _G.WorldMapFrame.ScrollContainer.Child
+	if _G.WorldMapFrame then
+		if _G.WorldMapFrame.GetCanvas then
+			local ok, c = pcall(_G.WorldMapFrame.GetCanvas, _G.WorldMapFrame)
+			if ok and c then return c end
+		end
+		if _G.WorldMapFrame.ScrollContainer and _G.WorldMapFrame.ScrollContainer.Child then
+			return _G.WorldMapFrame.ScrollContainer.Child
+		end
 	end
 	return _G.WorldMapButton or _G.WorldMapDetailFrame or _G.WorldMapFrame
+end
+
+local function ZonesMatchCanonical(z1, z2)
+	if not z1 or not z2 or z1 == "" or z2 == "" then return false end
+	local pf = _G.PluribusHivePathfinder
+	local c1 = (pf and pf.CanonicalZone and pf:CanonicalZone(z1)) or z1
+	local c2 = (pf and pf.CanonicalZone and pf:CanonicalZone(z2)) or z2
+	return tostring(c1):lower() == tostring(c2):lower()
 end
 
 function PluribusNavigationUI:RefreshWorldMapPins()
@@ -173,9 +187,43 @@ function PluribusNavigationUI:RefreshWorldMapPins()
 	local pins = self:GetPinsDB()
 	local poolIdx = 0
 
+	-- Merge user pins + active ForeverCore Tracker targets (hunted items / pinned chapter) so tracker points ALWAYS appear on the map!
+	local displayPins = {}
 	for _, pin in ipairs(pins) do
-		local matchMap = (viewedMapID > 0 and pin.mapID == viewedMapID)
-			or (pin.zone and viewedZone and pin.zone:lower() == viewedZone:lower())
+		table.insert(displayPins, pin)
+	end
+	local fe = _G.PluribusHiveForever
+	if fe and fe.config then
+		if fe.config.pinnedChapter and fe.config.pinnedChapter.zone and fe.config.pinnedChapter.x and fe.config.pinnedChapter.y then
+			local chp = fe.config.pinnedChapter
+			table.insert(displayPins, {
+				id = "forever_chapter",
+				name = "[Abenteuer] " .. tostring(chp.title or chp.zone),
+				zone = chp.zone,
+				x = tonumber(chp.x) or 50,
+				y = tonumber(chp.y) or 50,
+				mapID = 0,
+				isTracker = true,
+			})
+		end
+		for itemID, h in pairs(fe.config.huntedItems or {}) do
+			if h and h.zone and h.x and h.y then
+				table.insert(displayPins, {
+					id = "forever_hunt_" .. tostring(itemID),
+					name = "[GearQuest] " .. tostring(h.name or ("Item #" .. tostring(itemID))),
+					zone = h.zone,
+					x = tonumber(h.x) or 50,
+					y = tonumber(h.y) or 50,
+					mapID = 0,
+					isTracker = true,
+				})
+			end
+		end
+	end
+
+	for _, pin in ipairs(displayPins) do
+		local matchMap = (viewedMapID > 0 and pin.mapID and pin.mapID > 0 and pin.mapID == viewedMapID)
+			or ZonesMatchCanonical(pin.zone, viewedZone)
 		if matchMap then
 			poolIdx = poolIdx + 1
 			local btn = self.worldMapPinButtons[poolIdx]
@@ -207,22 +255,32 @@ function PluribusNavigationUI:RefreshWorldMapPins()
 			local py = -(pin.y / 100) * ch
 			btn:SetPoint("CENTER", canvas, "TOPLEFT", px, py)
 
+			local pRef = pin
 			btn:SetScript("OnClick", function(_, mouseBtn)
 				if mouseBtn == "RightButton" then
-					PluribusNavigationUI:DeletePin(pin.id)
+					if not pRef.isTracker then
+						PluribusNavigationUI:DeletePin(pRef.id)
+					end
 				else
-					PluribusNavigationUI:SetWaypoint(pin.name, pin.zone, pin.x, pin.y, pin.mapID)
+					PluribusNavigationUI:SetWaypoint(pRef.name, pRef.zone, pRef.x, pRef.y, pRef.mapID)
 				end
 			end)
 			btn:SetScript("OnEnter", function(selfBtn)
 				GameTooltip:SetOwner(selfBtn, "ANCHOR_RIGHT")
-				GameTooltip:SetText("|cff38bdf8" .. pin.name .. "|r")
-				GameTooltip:AddLine(string.format("%s (%.1f, %.1f)", pin.zone, pin.x, pin.y), 0.85, 0.92, 1.0)
-				GameTooltip:AddLine("Linksklick / Left-Click: " .. L("TODO_NAV_ROUTE"), 0.29, 0.87, 0.50)
-				GameTooltip:AddLine("Rechtsklick / Right-Click: " .. L("DELETE"), 0.97, 0.44, 0.44)
+				GameTooltip:SetText((pRef.isTracker and "|cfffbbf24" or "|cff38bdf8") .. tostring(pRef.name) .. "|r")
+				GameTooltip:AddLine(string.format("%s (%.1f, %.1f)", tostring(pRef.zone), tonumber(pRef.x) or 50, tonumber(pRef.y) or 50), 0.85, 0.92, 1.0)
+				GameTooltip:AddLine("Linksklick: " .. L("TODO_NAV_ROUTE"), 0.29, 0.87, 0.50)
+				if not pRef.isTracker then
+					GameTooltip:AddLine("Rechtsklick: " .. L("DELETE"), 0.97, 0.44, 0.44)
+				end
 				GameTooltip:Show()
 			end)
 			btn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+			if pRef.isTracker and btn.tex then
+				btn.tex:SetVertexColor(0.98, 0.78, 0.24, 1.0)
+			elseif btn.tex then
+				btn.tex:SetVertexColor(0.22, 0.85, 1.0, 1.0)
+			end
 			btn:Show()
 		end
 	end
@@ -367,22 +425,30 @@ function PluribusNavigationUI:RefreshWorldMapRoutePath()
 		pathData = pf:GetRoutePathForMap(viewedZone, curZone, px, py)
 	end
 
-	-- Fallback when Pathfinder isn't loaded or has no multi-leg route: direct player->waypoint segment in same zone
-	if (not pathData or (#pathData.segments == 0 and #pathData.pins == 0)) and self.activeWaypoint then
+	-- Guarantee our active Pluribus waypoint pin is ALWAYS displayed on its zone map (even if Pathfinder returned partial legs)
+	if self.activeWaypoint then
 		local wp = self.activeWaypoint
 		local vz = pf and pf.CanonicalZone and pf:CanonicalZone(viewedZone) or viewedZone
 		local wz = pf and pf.CanonicalZone and pf:CanonicalZone(wp.zone) or wp.zone
 		local cz = pf and pf.CanonicalZone and pf:CanonicalZone(curZone) or curZone
-		if vz and wz and vz:lower() == wz:lower() then
-			pathData = { segments = {}, pins = {} }
-			if cz and cz:lower() == vz:lower() and (px > 0 or py > 0) then
-				table.insert(pathData.segments, { x1 = px, y1 = py, x2 = wp.x, y2 = wp.y, mode = "road" })
+		local sameViewedZone = (vz and wz and vz:lower() == wz:lower())
+			or (wp.mapID and wp.mapID > 0 and _G.WorldMapFrame and _G.WorldMapFrame.GetMapID and select(2, pcall(_G.WorldMapFrame.GetMapID, _G.WorldMapFrame)) == wp.mapID)
+		if sameViewedZone then
+			pathData = pathData or { segments = {}, pins = {} }
+			local hasFinalPin = false
+			for _, pInf in ipairs(pathData.pins) do
+				if pInf.isFinal then hasFinalPin = true; break end
 			end
-			table.insert(pathData.pins, {
-				x = wp.x, y = wp.y, mode = "road",
-				label = wp.name or wp.zone, zone = wp.zone,
-				etaSec = 0, isFinal = true, isNext = true, legIdx = 1,
-			})
+			if not hasFinalPin then
+				if #pathData.segments == 0 and cz and vz and cz:lower() == vz:lower() and (px > 0 or py > 0) then
+					table.insert(pathData.segments, { x1 = px, y1 = py, x2 = wp.x, y2 = wp.y, mode = "road" })
+				end
+				table.insert(pathData.pins, {
+					x = wp.x, y = wp.y, mode = "road",
+					label = wp.name or wp.zone, zone = wp.zone,
+					etaSec = 0, isFinal = true, isNext = true, legIdx = #pathData.pins + 1,
+				})
+			end
 		end
 	end
 
@@ -960,7 +1026,9 @@ function PluribusNavigationUI:ClearWaypoint()
 	if _G.PluribusHivePathfinder and _G.PluribusHivePathfinder.ClearRoute then
 		_G.PluribusHivePathfinder:ClearRoute()
 	end
-	if not (InCombatLockdown and InCombatLockdown()) and C_Map and C_Map.ClearUserWaypoint then
+	-- Keep Blizzard's native group-visible UserWaypoint untouched unless user explicitly enabled syncNativeBlizzardWaypoint!
+	local cfg = (_G.PluribusHive and _G.PluribusHive.GetConfig and _G.PluribusHive:GetConfig()) or nil
+	if cfg and cfg.syncNativeBlizzardWaypoint == true and not (InCombatLockdown and InCombatLockdown()) and C_Map and C_Map.ClearUserWaypoint then
 		pcall(C_Map.ClearUserWaypoint)
 	end
 	if self.hudFrame then
@@ -984,6 +1052,7 @@ function PluribusNavigationUI:SetWaypoint(name, zone, x, y, mapID, opts)
 		y = ny,
 		mapID = tonumber(mapID) or 0,
 		_fromDynamicRoute = opts.fromDynamicRoute == true,
+		_fromForeverTracker = opts.fromForeverTracker == true,
 		_stopId = opts.stopId,
 		_stopIndex = opts.stopIndex,
 		_stopTotal = opts.stopTotal,
@@ -1006,9 +1075,10 @@ function PluribusNavigationUI:SetWaypoint(name, zone, x, y, mapID, opts)
 		end
 	end
 
-	-- Sync WoW's internal UserWaypoint & SuperTrack to the FIRST ACTIVE ROAD/MESH LEG (out of combat only)
-	local syncedNativeLeg = false
-	if not (InCombatLockdown and InCombatLockdown()) then
+	-- Keep Blizzard's native UserWaypoint (group-shared pin) 100% separate! Only sync if explicitly opted in.
+	local cfg = (_G.PluribusHive and _G.PluribusHive.GetConfig and _G.PluribusHive:GetConfig()) or nil
+	if cfg and cfg.syncNativeBlizzardWaypoint == true and not (InCombatLockdown and InCombatLockdown()) then
+		local syncedNativeLeg = false
 		if _G.PluribusHivePathfinder and _G.PluribusHivePathfinder.activeRoute and _G.PluribusHivePathfinder.activeRoute.legs then
 			local firstLeg = _G.PluribusHivePathfinder.activeRoute.legs[1]
 			if firstLeg and _G.PluribusHiveTerrainMesh and _G.PluribusHiveTerrainMesh.SyncNativeWaypointToActiveLeg then
@@ -1077,9 +1147,11 @@ end
 
 function PluribusNavigationUI:HandleWorldMapModifierClick(clickedFrame, mouseBtn)
 	if mouseBtn and mouseBtn ~= "LeftButton" then return false end
+	-- Leave Ctrl+Click 100% free for Blizzard's native group-visible map pin!
+	-- Use Alt+Left-Click for private Pathfinder navigation, and Alt+Shift+Left-Click to save a persistent Pluribus Pin & navigate.
 	local altDown = (IsAltKeyDown and IsAltKeyDown()) == true
-	local ctrlDown = (IsControlKeyDown and IsControlKeyDown()) == true
-	if not altDown and not ctrlDown then return false end
+	local shiftDown = (IsShiftKeyDown and IsShiftKeyDown()) == true
+	if not altDown then return false end
 
 	-- Debounce so multiple hooked map layers never double-fire on a single click
 	local now = (GetTime and GetTime()) or 0
@@ -1095,14 +1167,14 @@ function PluribusNavigationUI:HandleWorldMapModifierClick(clickedFrame, mouseBtn
 	ny = math.floor(ny * 10 + 0.5) / 10
 	local zone, mapID = self:GetCurrentViewedMapContext()
 
-	if ctrlDown then
-		-- Ctrl + Left-Click: save persistent Pin AND start navigation
+	if shiftDown then
+		-- Alt + Shift + Left-Click: save persistent Pluribus Pin AND start Pathfinder navigation
 		local pin = self:AddPin(nil, zone, nx, ny, mapID)
 		if pin then
 			self:SetWaypoint(pin.name, pin.zone, pin.x, pin.y, pin.mapID)
 		end
 	else
-		-- Alt + Left-Click: start Smart Pathfinder navigation immediately!
+		-- Alt + Left-Click: start private Smart Pathfinder navigation immediately (never touches native group pin!)
 		local label = string.format("%s (%.1f, %.1f)", tostring(zone or "Azeroth"), nx, ny)
 		self:SetWaypoint(label, zone, nx, ny, mapID)
 	end
@@ -1189,6 +1261,11 @@ function PluribusNavigationUI:AttachToWorldMap()
 	end
 	if hooksecurefunc and host.OnMapChanged then
 		pcall(hooksecurefunc, host, "OnMapChanged", function()
+			PluribusNavigationUI:RefreshWorldMapPins()
+		end)
+	end
+	if hooksecurefunc and host.SetMapID then
+		pcall(hooksecurefunc, host, "SetMapID", function()
 			PluribusNavigationUI:RefreshWorldMapPins()
 		end)
 	end
@@ -1388,7 +1465,7 @@ function PluribusNavigationUI:RenderEmbedded(parent, width, height, onRefresh)
 
 				local kindTag = (stop.kind == "todo") and "|cff38bdf8[To-Do]|r"
 					or (stop.isTurnIn and "|cff4ade80[Abgabe]|r" or "|cfffbbf24[Quest]|r")
-				local curMark = isCur and "|cff4ade80► |r" or ""
+				local curMark = isCur and "|cff4ade80> |r" or ""
 				local l1 = UI:CreateLabel(row, string.format("%s|cff94a3b8#%d|r %s |cffffffff%s|r", curMark, idx, kindTag, tostring(stop.title or "Stopp")))
 				l1:SetPoint("TOPLEFT", badge, "TOPRIGHT", 8, -1)
 				local detStr = (stop.detail and stop.detail ~= "") and (tostring(stop.detail) .. "  ·  ") or ""

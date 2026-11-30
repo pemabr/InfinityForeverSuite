@@ -141,34 +141,52 @@ function PluribusMainFrame:Create()
 		end
 	end
 
-	-- Dedicated 1-Row Quick-Launch Bar for all Integrated Suite Modules (752px wide, zero overlap)
+	-- Dedicated 1-Row Quick-Launch Bar for all Integrated Suite Modules (stretches on resize, zero overlap)
 	local launchBar = CreateFrame("Frame", nil, mainFrame, BackdropTemplateMixin and "BackdropTemplate" or nil)
-	launchBar:SetSize(752, 26)
+	launchBar:SetHeight(26)
 	launchBar:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -44)
+	launchBar:SetPoint("TOPRIGHT", mainFrame, "TOPRIGHT", -14, -44)
 	UI:ApplyBackdrop(launchBar, 0.08, 0.11, 0.17, 0.94, 0.20, 0.27, 0.38, 0.85)
 	mainFrame.launchBar = launchBar
 
+	local function LaunchOrWarn(globalKey, addonName, fn)
+		local mod = _G[globalKey]
+		if not mod then
+			UI:ShowNotification("|cfffbbf24Modul '" .. tostring(addonName) .. "' ist nicht geladen. Bitte im AddOn-Menü aktivieren.|r", 3.2)
+			return
+		end
+		local ok, err = pcall(fn, mod)
+		if not ok and err then
+			UI:ShowNotification("|cfff87171Fehler beim Öffnen von " .. tostring(addonName) .. ": " .. tostring(err) .. "|r", 3.5)
+		end
+	end
+
 	local quickLaunchers = {
-		{ label = "Vault",     w = 54, accent = true, fn = function() if _G.PluribusHiveAtlasLoot then _G.PluribusHiveAtlasLoot:Toggle() end end },
-		{ label = "Restock",   w = 58, fn = function() if _G.PluribusHiveRestocker then _G.PluribusHiveRestocker:Toggle("restocker") end end },
-		{ label = "DBM",       w = 44, fn = function() if _G.PluribusHiveDBM then _G.PluribusHiveDBM:Toggle() end end },
-		{ label = "GRM",       w = 44, fn = function() if _G.PluribusHiveGRM then _G.PluribusHiveGRM:Toggle() end end },
-		{ label = "Forever",   w = 58, fn = function() if _G.PluribusHiveForever then _G.PluribusHiveForever:Toggle() end end },
-		{ label = "Codex",     w = 54, fn = function() if _G.PluribusCodex then _G.PluribusCodex:Toggle() end end },
-		{ label = "Raid/CLM",  w = 68, fn = function() if _G.PluribusRaidCommand then _G.PluribusRaidCommand:Toggle() end end },
-		{ label = "DPS",       w = 56, fn = function() if _G.PluribusCombatMeter and _G.PluribusCombatMeter.Toggle then _G.PluribusCombatMeter:Toggle() end end },
-		{ label = "Quests",    w = 58, fn = function() if _G.PluribusHiveForever and _G.PluribusHiveForever.Open then _G.PluribusHiveForever:Open("shortestpath") end end },
-		{ label = "Gather",    w = 54, fn = function() if _G.PluribusHiveForever and _G.PluribusHiveForever.Open then _G.PluribusHiveForever:Open("gathering") end end },
-		{ label = "LootTrack", w = 70, fn = function() local gj = _G.PluribusGearAdvisor or _G.PluribusHiveGearJudge if gj and gj.ToggleLootTracker then gj:ToggleLootTracker() end end },
-		{ label = "Finanz",    w = 54, fn = function() PluribusMainFrame.taxSubTab = "cashflow" PluribusMainFrame:ShowTab(mainFrame, "Guild Tax") end },
+		{ label = "Vault",    w = 48, accent = true, fn = function() LaunchOrWarn("PluribusHiveAtlasLoot", "PluribusLoot", function(m) m:Toggle() end) end },
+		{ label = "Restock",  w = 54, fn = function() LaunchOrWarn("PluribusHiveRestocker", "PluribusInventory", function(m) m:Toggle("restocker") end) end },
+		{ label = "DBM",      w = 40, fn = function() LaunchOrWarn("PluribusHiveDBM", "PluribusRaid", function(m) m:Toggle() end) end },
+		{ label = "GRM",      w = 40, fn = function() LaunchOrWarn("PluribusHiveGRM", "PluribusGuild", function(m) m:Toggle() end) end },
+		{ label = "Forever",  w = 52, fn = function() LaunchOrWarn("PluribusHiveForever", "PluribusNavigation", function(m) m:Toggle() end) end },
+		{ label = "Codex",    w = 48, fn = function() LaunchOrWarn("PluribusCodex", "PluribusLoot", function(m) m:Toggle() end) end },
+		{ label = "Raid/CLM", w = 60, fn = function() LaunchOrWarn("PluribusRaidCommand", "PluribusRaid", function(m) m:Toggle() end) end },
+		{ label = "Consumes", w = 64, fn = function() LaunchOrWarn("PluribusRaidCommand", "PluribusRaid", function(m) m:Open("consumables") end) end },
+		{ label = "DPS",      w = 38, fn = function() LaunchOrWarn("PluribusCombatMeter", "PluribusRaid", function(m) m:Toggle() end) end },
+		{ label = "Quests",   w = 50, fn = function() LaunchOrWarn("PluribusHiveForever", "PluribusNavigation", function(m) m:Open("shortestpath") end) end },
+		{ label = "Gather",   w = 50, fn = function() LaunchOrWarn("PluribusHiveForever", "PluribusNavigation", function(m) m:Open("gathering") end) end },
+		{ label = "Loot",     w = 44, fn = function()
+			local gj = _G.PluribusGearAdvisor or _G.PluribusHiveGearJudge
+			if gj and gj.ToggleLootTracker then gj:ToggleLootTracker()
+			else UI:ShowNotification("|cfffbbf24PluribusGear ist nicht aktiviert.|r", 3.0) end
+		end },
+		{ label = "Finanz",   w = 48, fn = function() PluribusMainFrame.taxSubTab = "cashflow" PluribusMainFrame:ShowTab(mainFrame, "Guild Tax") end },
 	}
 	local prevLaunch = nil
 	for _, ql in ipairs(quickLaunchers) do
 		local qb = UI:CreateButton(launchBar, ql.label, ql.w, 20, ql.fn, ql.accent)
 		if prevLaunch then
-			qb:SetPoint("LEFT", prevLaunch, "RIGHT", 5, 0)
+			qb:SetPoint("LEFT", prevLaunch, "RIGHT", 4, 0)
 		else
-			qb:SetPoint("LEFT", launchBar, "LEFT", 12, 0)
+			qb:SetPoint("LEFT", launchBar, "LEFT", 10, 0)
 		end
 		prevLaunch = qb
 	end
@@ -196,6 +214,20 @@ function PluribusMainFrame:Create()
 	UI:ApplyBackdrop(contentFrame, 0.07, 0.09, 0.14, 0.96, 0.22, 0.28, 0.38, 0.85)
 	mainFrame.contentFrame = contentFrame
 	self.frame = mainFrame
+	if UI.MakeResizable then
+		UI:MakeResizable(mainFrame, {
+			key = "main",
+			minW = 740,
+			minH = 480,
+			maxW = 1220,
+			maxH = 840,
+			onResize = function(_, _, isFinal)
+				if isFinal and mainFrame:IsVisible() and PluribusMainFrame.currentTab then
+					PluribusMainFrame:ShowTab(mainFrame, PluribusMainFrame.currentTab)
+				end
+			end,
+		})
+	end
 
 	local cachePending = false
 	local marketMetaPending = false
@@ -781,21 +813,34 @@ function PluribusMainFrame:ShowGuildHubTab(frame)
 	local lfgLbl = UI:CreateLabel(postCard, "|cff38bdf8LFG Activity:|r", 1, 1, 1)
 	lfgLbl:SetPoint("LEFT", postCard, "LEFT", 10, 0)
 
-	local actBox = UI:CreateInputBox(postCard, 310, 22)
+	local actBox = UI:CreateInputBox(postCard, 212, 22)
 	actBox:SetPoint("LEFT", lfgLbl, "RIGHT", 8, 0)
 	actBox:SetText("Strat UD / BRD / Raid")
 
-	local roleBox = UI:CreateInputBox(postCard, 78, 22)
-	roleBox:SetPoint("LEFT", actBox, "RIGHT", 8, 0)
+	local roleBox = UI:CreateInputBox(postCard, 72, 22)
+	roleBox:SetPoint("LEFT", actBox, "RIGHT", 6, 0)
 	roleBox:SetText("ANY")
 
-	local postLfgBtn = UI:CreateButton(postCard, "Post Smart LFG", 124, 22, function()
+	local postLfgBtn = UI:CreateButton(postCard, "Post Smart LFG", 118, 22, function()
 		if _G.PluribusHiveLFG then
 			_G.PluribusHiveLFG:PostLFG(actBox:GetText(), roleBox:GetText())
 			PluribusMainFrame:ShowTab(frame, "Guild Hub")
 		end
 	end, true)
-	postLfgBtn:SetPoint("LEFT", roleBox, "RIGHT", 8, 0)
+	postLfgBtn:SetPoint("LEFT", roleBox, "RIGHT", 6, 0)
+
+	local hasOwnLfg = _G.PluribusHiveLFG and _G.PluribusHiveLFG.HasOwnPost and _G.PluribusHiveLFG:HasOwnPost()
+	local delLfgBtn = UI:CreateButton(postCard, "LFG entfernen", 104, 22, function()
+		if _G.PluribusHiveLFG and _G.PluribusHiveLFG.RemovePost then
+			local removed = _G.PluribusHiveLFG:RemovePost(nil, true)
+			if not removed then
+				UI:ShowNotification("|cfffbbf24Kein eigener aktiver Smart-LFG-Eintrag vorhanden.|r", 2.4)
+			end
+			PluribusMainFrame:ShowTab(frame, "Guild Hub")
+		end
+	end)
+	delLfgBtn:SetPoint("LEFT", postLfgBtn, "RIGHT", 6, 0)
+	if not hasOwnLfg then delLfgBtn:SetAlpha(0.50) end
 
 	-- Left Column: Online Hive Peers with Class Crests, Version Badge + Instant Sync / Letter / GPS Actions
 	local leftCard = UI:CreateCard(p, 360, 356, string.format("Online Peers (%d) · Gilde: %d/%d", #members, rStats.withAddon or 0, rStats.total or 0))
@@ -888,17 +933,33 @@ function PluribusMainFrame:ShowGuildHubTab(frame)
 	rightScroll:SetPoint("TOPLEFT", rightCard, "TOPLEFT", 8, -28)
 	local ry = -2
 
+	local selfShortName = PluribusHive and PluribusHive.GetPlayerShortName and PluribusHive:GetPlayerShortName() or ""
 	for idx, post in ipairs(lfgPosts) do
+		local isOwn = (post.sender == selfShortName)
 		local row = UI:CreateListRow(rightScroll.content, 318, 32, idx, function()
-			if SendChatMessage and post.sender ~= PluribusHive:GetPlayerShortName() then
+			if not isOwn and SendChatMessage then
 				pcall(SendChatMessage, "Hey! Invite for " .. post.activity .. "?", "WHISPER", nil, post.sender)
 			end
 		end)
 		row:SetPoint("TOPLEFT", rightScroll.content, "TOPLEFT", 0, ry)
-		local l1 = UI:CreateLabel(row, "|cff38bdf8[LFG]|r " .. post.sender .. ": " .. tostring(post.activity):sub(1, 24))
+		local l1 = UI:CreateLabel(row, "|cff38bdf8[LFG]|r " .. post.sender .. ": " .. tostring(post.activity):sub(1, 22))
 		l1:SetPoint("TOPLEFT", row, "TOPLEFT", 6, -3)
-		local l2 = UI:CreateLabel(row, "Lv " .. (post.minLevel or 1) .. "-" .. (post.maxLevel or 60) .. " · Click to whisper", 0.58, 0.72, 0.86, "GameFontHighlightSmall")
+		l1:SetPoint("RIGHT", row, "RIGHT", isOwn and -38 or -6, 0)
+		if l1.SetWordWrap then l1:SetWordWrap(false) end
+		local subTxt = isOwn
+			and ("Lv " .. (post.minLevel or 1) .. "-" .. (post.maxLevel or 60) .. " · Eigener Post")
+			or ("Lv " .. (post.minLevel or 1) .. "-" .. (post.maxLevel or 60) .. " · Klick zum Flüstern")
+		local l2 = UI:CreateLabel(row, subTxt, 0.58, 0.72, 0.86, "GameFontHighlightSmall")
 		l2:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 6, 2)
+		if isOwn then
+			local rmBtn = UI:CreateButton(row, "X", 26, 20, function()
+				if _G.PluribusHiveLFG and _G.PluribusHiveLFG.RemovePost then
+					_G.PluribusHiveLFG:RemovePost(post.sender, true)
+					PluribusMainFrame:ShowTab(frame, "Guild Hub")
+				end
+			end)
+			rmBtn:SetPoint("RIGHT", row, "RIGHT", -5, 0)
+		end
 		ry = ry - 34
 	end
 
@@ -1051,57 +1112,31 @@ function PluribusMainFrame:ShowBagsTab(frame)
 		RenderBagGrid()
 	end
 
-	fAll = UI:CreateButton(p, "All", 42, 24, function() SetFilter("ALL") end)
+	-- Row 1 (y=-12): Search + All / Bags / Bank filters (zero overlap)
+	fAll = UI:CreateButton(p, "Alle", 46, 24, function() SetFilter("ALL") end)
 	fAll:SetPoint("LEFT", searchBox, "RIGHT", 8, 0)
 	fAll:SetActiveState(self.bagFilter == "ALL")
 
-	fBags = UI:CreateButton(p, "Bags", 48, 24, function() SetFilter("BAGS") end)
-	fBags:SetPoint("LEFT", fAll, "RIGHT", 4, 0)
+	fBags = UI:CreateButton(p, "Taschen", 64, 24, function() SetFilter("BAGS") end)
+	fBags:SetPoint("LEFT", fAll, "RIGHT", 5, 0)
 	fBags:SetActiveState(self.bagFilter == "BAGS")
 
-	fBank = UI:CreateButton(p, "Bank", 48, 24, function() SetFilter("BANK") end)
-	fBank:SetPoint("LEFT", fBags, "RIGHT", 4, 0)
+	fBank = UI:CreateButton(p, "Bank", 54, 24, function() SetFilter("BANK") end)
+	fBank:SetPoint("LEFT", fBags, "RIGHT", 5, 0)
 	fBank:SetActiveState(self.bagFilter == "BANK")
 
-	local junkBtn = UI:CreateButton(p, L("SELL_GRAY_JUNK"), 88, 24, SellGrayJunk)
-	junkBtn:SetPoint("TOPRIGHT", p, "TOPRIGHT", -14, -12)
-
-	local sortBagsBtn = UI:CreateButton(p, "Sortieren", 68, 24, function()
-		if _G.PluribusHiveInventory and _G.PluribusHiveInventory.SortPhysicalBags then
-			_G.PluribusHiveInventory:SortPhysicalBags()
-		end
-	end, true)
-	sortBagsBtn:SetPoint("RIGHT", junkBtn, "LEFT", -4, 0)
-
-	local trashCount = (_G.PluribusHiveInventory and _G.PluribusHiveInventory.GetCustomTrashCount and _G.PluribusHiveInventory:GetCustomTrashCount()) or 0
-	local trashBtn = UI:CreateButton(p, string.format("Trash (%d)", trashCount), 66, 24, function()
+	-- Row 2 (y=-42): Bag action toolbar cleanly spaced left-to-right (zero overlap at any width)
+	local syncBagBtn = UI:CreateButton(p, L("SCAN_BAGS"), 78, 24, function()
 		if _G.PluribusHiveInventory then
-			if GetCursorInfo then
-				local kind, itemID = GetCursorInfo()
-				if kind == "item" and itemID then
-					_G.PluribusHiveInventory:ToggleCustomTrash(itemID)
-					if ClearCursor then pcall(ClearCursor) end
-					PluribusMainFrame:ShowTab(frame, "Bags & Bank")
-					return
-				end
-			end
-			_G.PluribusHiveInventory:ToggleTrashManagerWindow()
+			_G.PluribusHiveInventory:ScanBags()
+			_G.PluribusHiveInventory:BroadcastBags()
 		end
-	end)
-	trashBtn:SetPoint("RIGHT", sortBagsBtn, "LEFT", -4, 0)
-	trashBtn:SetScript("OnReceiveDrag", function()
-		if _G.PluribusHiveInventory and GetCursorInfo then
-			local kind, itemID = GetCursorInfo()
-			if kind == "item" and itemID then
-				_G.PluribusHiveInventory:ToggleCustomTrash(itemID)
-				if ClearCursor then pcall(ClearCursor) end
-				PluribusMainFrame:ShowTab(frame, "Bags & Bank")
-			end
-		end
-	end)
+		PluribusMainFrame:ShowTab(frame, "Bags & Bank")
+	end, true)
+	syncBagBtn:SetPoint("TOPLEFT", p, "TOPLEFT", 14, -42)
 
 	local replaceOn = _G.PluribusHive and _G.PluribusHive:GetConfig().replaceNativeBags == true
-	local bagUiBtn = UI:CreateButton(p, L("UNIFIED_BAG_MODE") .. (replaceOn and ": AN" or ""), 82, 24, function()
+	local bagUiBtn = UI:CreateButton(p, L("UNIFIED_BAG_MODE") .. (replaceOn and ": AN" or ""), 128, 24, function()
 		if _G.PluribusHive then
 			local nextVal = not (_G.PluribusHive:GetConfig().replaceNativeBags == true)
 			_G.PluribusHive:SetConfig("replaceNativeBags", nextVal)
@@ -1120,20 +1155,48 @@ function PluribusMainFrame:ShowBagsTab(frame)
 			PluribusMainFrame:ShowTab(frame, "Bags & Bank")
 		end
 	end, replaceOn)
-	bagUiBtn:SetPoint("RIGHT", trashBtn, "LEFT", -4, 0)
+	bagUiBtn:SetPoint("LEFT", syncBagBtn, "RIGHT", 6, 0)
 
-	local syncBagBtn = UI:CreateButton(p, L("SCAN_BAGS"), 62, 24, function()
+	local trashCount = (_G.PluribusHiveInventory and _G.PluribusHiveInventory.GetCustomTrashCount and _G.PluribusHiveInventory:GetCustomTrashCount()) or 0
+	local trashBtn = UI:CreateButton(p, string.format("Trash (%d)", trashCount), 82, 24, function()
 		if _G.PluribusHiveInventory then
-			_G.PluribusHiveInventory:ScanBags()
-			_G.PluribusHiveInventory:BroadcastBags()
+			if GetCursorInfo then
+				local kind, itemID = GetCursorInfo()
+				if kind == "item" and itemID then
+					_G.PluribusHiveInventory:ToggleCustomTrash(itemID)
+					if ClearCursor then pcall(ClearCursor) end
+					PluribusMainFrame:ShowTab(frame, "Bags & Bank")
+					return
+				end
+			end
+			_G.PluribusHiveInventory:ToggleTrashManagerWindow()
 		end
-		PluribusMainFrame:ShowTab(frame, "Bags & Bank")
-	end, true)
-	syncBagBtn:SetPoint("RIGHT", bagUiBtn, "LEFT", -4, 0)
+	end)
+	trashBtn:SetPoint("LEFT", bagUiBtn, "RIGHT", 6, 0)
+	trashBtn:SetScript("OnReceiveDrag", function()
+		if _G.PluribusHiveInventory and GetCursorInfo then
+			local kind, itemID = GetCursorInfo()
+			if kind == "item" and itemID then
+				_G.PluribusHiveInventory:ToggleCustomTrash(itemID)
+				if ClearCursor then pcall(ClearCursor) end
+				PluribusMainFrame:ShowTab(frame, "Bags & Bank")
+			end
+		end
+	end)
 
-	local charCard = UI:CreateCard(p, 198, 404, "Characters (" .. #chars .. ")")
-	charCard:SetPoint("TOPLEFT", p, "TOPLEFT", 14, -46)
-	local charScroll = UI:CreateScrollFrame(charCard, "PluribusHubBagCharScroll", 184, 368)
+	local sortBagsBtn = UI:CreateButton(p, "Sortieren", 84, 24, function()
+		if _G.PluribusHiveInventory and _G.PluribusHiveInventory.SortPhysicalBags then
+			_G.PluribusHiveInventory:SortPhysicalBags()
+		end
+	end, true)
+	sortBagsBtn:SetPoint("LEFT", trashBtn, "RIGHT", 6, 0)
+
+	local junkBtn = UI:CreateButton(p, L("SELL_GRAY_JUNK"), 118, 24, SellGrayJunk)
+	junkBtn:SetPoint("LEFT", sortBagsBtn, "RIGHT", 6, 0)
+
+	local charCard = UI:CreateCard(p, 198, 376, "Charaktere (" .. #chars .. ")")
+	charCard:SetPoint("TOPLEFT", p, "TOPLEFT", 14, -74)
+	local charScroll = UI:CreateScrollFrame(charCard, "PluribusHubBagCharScroll", 184, 340)
 	charScroll:SetPoint("TOPLEFT", charCard, "TOPLEFT", 6, -28)
 
 	local cy = -2
@@ -1165,15 +1228,15 @@ function PluribusMainFrame:ShowBagsTab(frame)
 		end
 		cy = cy - 36
 	end
-	charScroll.content:SetHeight(math.max(360, math.abs(cy) + 10))
+	charScroll.content:SetHeight(math.max(336, math.abs(cy) + 10))
 
-	local gridCard = UI:CreateCard(p, 518, 404)
+	local gridCard = UI:CreateCard(p, 518, 376)
 	gridCard:SetPoint("TOPLEFT", charCard, "TOPRIGHT", 8, 0)
 	summaryLbl = UI:CreateLabel(gridCard, "", 0.86, 0.92, 0.98, "GameFontNormal")
 	summaryLbl:SetPoint("TOPLEFT", gridCard, "TOPLEFT", 10, -9)
 	summaryLbl:SetPoint("RIGHT", gridCard, "RIGHT", -10, 0)
 	if summaryLbl.SetWordWrap then summaryLbl:SetWordWrap(false) end
-	itemScroll = UI:CreateScrollFrame(gridCard, "PluribusHubBagsScroll", 498, 366)
+	itemScroll = UI:CreateScrollFrame(gridCard, "PluribusHubBagsScroll", 498, 338)
 	itemScroll:SetPoint("TOPLEFT", gridCard, "TOPLEFT", 10, -30)
 
 	searchBox:SetScript("OnTextChanged", RenderBagGrid)
@@ -1583,30 +1646,53 @@ function PluribusMainFrame:ShowGuildTaxTab(frame)
 			sessionIncome = 0, sessionExpense = 0, sessionNet = 0, goldPerHour = 0,
 			totalIncome = 0, totalExpense = 0, totalNet = 0, byCategory = {},
 		}
-		local netCol = (sum.sessionNet or 0) >= 0 and "|cff4ade80" or "|cfff87171"
-		local card = UI:CreateSection(scroll.content, "Finanzamt — Persönliche Einnahmen- & Ausgaben-Bilanz", 698, 108)
+		local sInc = tonumber(sum.sessionIncome) or 0
+		local sExp = tonumber(sum.sessionExpense) or 0
+		local sNet = tonumber(sum.sessionNet) or (sInc - sExp)
+		local tInc = tonumber(sum.totalIncome) or 0
+		local tExp = tonumber(sum.totalExpense) or 0
+		local tNet = tonumber(sum.totalNet) or (tInc - tExp)
+		local netCol = sNet >= 0 and "|cff4ade80" or "|cfff87171"
+
+		local card = UI:CreateSection(scroll.content, "Finanzamt — Visuelle Einnahmen- & Ausgaben-Bilanz (Details im Tooltip)", 698, 118)
 		card:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 0, y)
-		local sTxt = string.format(
-			"Session Einnahmen: |cff4ade80+%s|r   ·   Ausgaben: |cfff87171-%s|r   ·   Netto: %s%s|r   ·   Rate: |cfffbbf24%s/Std.|r\n" ..
-			"Gesamt-Bilanz: Einnahmen |cff4ade80%s|r  |  Ausgaben |cfff87171%s|r  |  Netto |cff38bdf8%s|r",
-			PluribusUtils:FormatGold(sum.sessionIncome or 0),
-			PluribusUtils:FormatGold(sum.sessionExpense or 0),
-			netCol, PluribusUtils:FormatGold(math.abs(sum.sessionNet or 0)),
-			PluribusUtils:FormatGold(math.max(0, sum.goldPerHour or 0)),
-			PluribusUtils:FormatGold(sum.totalIncome or 0),
-			PluribusUtils:FormatGold(sum.totalExpense or 0),
-			PluribusUtils:FormatGold(math.abs(sum.totalNet or 0))
-		)
-		local sLbl = UI:CreateLabel(card, sTxt, 0.90, 0.94, 0.98, "GameFontHighlightSmall")
-		sLbl:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -28)
-		sLbl:SetWidth(674); sLbl:SetJustifyH("LEFT")
+
+		local headline = UI:CreateLabel(card, string.format(
+			"Session-Netto: %s%s%s|r   ·   Rate: |cfffbbf24%s/Std.|r   ·   Gesamt-Netto: |cff38bdf8%s%s|r",
+			netCol, sNet >= 0 and "+" or "-", PluribusUtils:FormatGold(math.abs(sNet)),
+			PluribusUtils:FormatGold(math.max(0, tonumber(sum.goldPerHour) or 0)),
+			tNet >= 0 and "+" or "-", PluribusUtils:FormatGold(math.abs(tNet))
+		), 0.94, 0.96, 1.0, "GameFontNormal")
+		headline:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -28)
+
+		local splitTipLines = {
+			string.format("Session Einnahmen: |cff4ade80+%s|r", PluribusUtils:FormatGold(sInc)),
+			string.format("Session Ausgaben: |cfff87171-%s|r", PluribusUtils:FormatGold(sExp)),
+			string.format("Session Netto: %s%s%s|r", netCol, sNet >= 0 and "+" or "-", PluribusUtils:FormatGold(math.abs(sNet))),
+			string.format("Gold pro Stunde: |cfffbbf24%s/Std.|r", PluribusUtils:FormatGold(math.max(0, tonumber(sum.goldPerHour) or 0))),
+			" ",
+			string.format("Gesamt Einnahmen: |cff4ade80+%s|r", PluribusUtils:FormatGold(tInc)),
+			string.format("Gesamt Ausgaben: |cfff87171-%s|r", PluribusUtils:FormatGold(tExp)),
+		}
+		if UI.CreateSplitBar then
+			local barInc = (sInc + sExp > 0) and sInc or math.max(1, tInc)
+			local barExp = (sInc + sExp > 0) and sExp or tExp
+			local splitBar = UI:CreateSplitBar(card, 510, 20, {
+				{ label = "Einnahmen", value = barInc, color = { 0.16, 0.72, 0.42 } },
+				{ label = "Ausgaben",  value = barExp, color = { 0.88, 0.30, 0.30 } },
+			}, "Finanzamt Bilanz (Session & Gesamt)", splitTipLines)
+			splitBar:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -56)
+		end
+
+		local legend = UI:CreateLabel(card, "|cff4ade80Grün = Einnahmen|r   ·   |cfff87171Rot = Ausgaben|r   ·   Mauszeiger über Balken für genaue Goldwerte", 0.68, 0.78, 0.88, "GameFontHighlightSmall")
+		legend:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -84)
 
 		local rstBtn = UI:CreateButton(card, "Session zurücksetzen", 150, 22, function()
 			if tax.ResetCashflowSession then tax:ResetCashflowSession() end
 			PluribusMainFrame:ShowTab(frame, "Guild Tax")
 		end)
-		rstBtn:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -10, 8)
-		y = y - 116
+		rstBtn:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -10, 10)
+		y = y - 126
 
 		local cats = {
 			{ key = "loot",   label = "Loot & Münzen" },
@@ -1617,15 +1703,48 @@ function PluribusMainFrame:ShowGuildTaxTab(frame)
 			{ key = "mail",   label = "Post & Handel" },
 			{ key = "other",  label = "Sonstiges" },
 		}
-		for idx, cd in ipairs(cats) do
-			local row = UI:CreateListRow(scroll.content, 698, 26, idx)
+		local maxCatVol = 1
+		local parsedCats = {}
+		for _, cd in ipairs(cats) do
+			local raw = sum.byCategory and sum.byCategory[cd.key]
+			local inc = (type(raw) == "table" and tonumber(raw.inc)) or (type(raw) == "number" and raw) or 0
+			local exp = (type(raw) == "table" and tonumber(raw.exp)) or 0
+			local vol = math.max(inc, exp)
+			if vol > maxCatVol then maxCatVol = vol end
+			table.insert(parsedCats, { key = cd.key, label = cd.label, inc = inc, exp = exp, net = inc - exp, vol = vol })
+		end
+
+		for idx, cd in ipairs(parsedCats) do
+			local row = UI:CreateListRow(scroll.content, 698, 28, idx)
 			row:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 0, y)
-			local cData = (sum.byCategory and sum.byCategory[cd.key]) or { inc = 0, exp = 0 }
-			local txt = string.format("|cffffffff%-22s|r  Einnahmen: |cff4ade80+%s|r   ·   Ausgaben: |cfff87171-%s|r",
-				cd.label, PluribusUtils:FormatGold(cData.inc or 0), PluribusUtils:FormatGold(cData.exp or 0))
-			local l1 = UI:CreateLabel(row, txt, 1, 1, 1, "GameFontHighlightSmall")
-			l1:SetPoint("LEFT", row, "LEFT", 8, 0)
-			y = y - 28
+			local l1 = UI:CreateLabel(row, cd.label, 0.92, 0.95, 0.99, "GameFontHighlightSmall")
+			l1:SetPoint("LEFT", row, "LEFT", 10, 0)
+			l1:SetWidth(164)
+
+			if UI.CreateVisualGauge then
+				local isPos = cd.net >= 0
+				local col = (cd.vol == 0) and { 0.30, 0.36, 0.46 } or (isPos and { 0.16, 0.72, 0.42 } or { 0.88, 0.32, 0.32 })
+				local rightTxt = (cd.vol == 0) and "|cff64748b—|r" or ((isPos and "|cff4ade80+" or "|cfff87171-") .. PluribusUtils:FormatGold(math.abs(cd.net)) .. "|r")
+				local g = UI:CreateVisualGauge(row, 496, 18, {
+					value = cd.vol,
+					max = maxCatVol,
+					color = col,
+					rightText = rightTxt,
+					tooltipTitle = cd.label,
+					tooltipLines = {
+						string.format("Einnahmen: |cff4ade80+%s|r", PluribusUtils:FormatGold(cd.inc)),
+						string.format("Ausgaben: |cfff87171-%s|r", PluribusUtils:FormatGold(cd.exp)),
+						string.format("Netto-Bilanz: %s%s%s|r", isPos and "|cff4ade80" or "|cfff87171", isPos and "+" or "-", PluribusUtils:FormatGold(math.abs(cd.net))),
+					},
+				})
+				g:SetPoint("LEFT", l1, "RIGHT", 10, 0)
+			else
+				local txt = string.format("Einnahmen: |cff4ade80+%s|r   ·   Ausgaben: |cfff87171-%s|r",
+					PluribusUtils:FormatGold(cd.inc), PluribusUtils:FormatGold(cd.exp))
+				local l2 = UI:CreateLabel(row, txt, 1, 1, 1, "GameFontHighlightSmall")
+				l2:SetPoint("LEFT", l1, "RIGHT", 10, 0)
+			end
+			y = y - 30
 		end
 	else
 		local db = PluribusHive:GetDB()
@@ -2320,6 +2439,7 @@ function PluribusMainFrame:ShowMarketToolsTab(frame)
 end
 
 function PluribusMainFrame:ShowHealBotTab(frame)
+	local UI = _G.PluribusUIFramework
 	local content = frame.content or frame.contentFrame
 	local hd = _G.PluribusHealDecursive
 	if hd and not hd.initialized and hd.Initialize then
@@ -2329,6 +2449,7 @@ function PluribusMainFrame:ShowHealBotTab(frame)
 		RenderDisabledAddonNotice(content, "PluribusHealer", "HealBot & Decursive")
 		return
 	end
+	if not UI then return end
 
 	local cfg = hd.config
 	local activeSub = self.healSubTab or "clickcast"
@@ -2713,7 +2834,7 @@ function PluribusMainFrame:ShowHealBotTab(frame)
 			{ key = "showPowerBar",   label = "Mana-/Wut-/Energie-Leiste (4px) am unteren Rand jeder Kachel anzeigen" },
 			{ key = "showRaidIcons",  label = "Schlachtzugssymbole (Totenkopf, Kreuz, Stern...) auf Kacheln anzeigen" },
 			{ key = "showRoleIcons",  label = "Rollen-Markierungen ([T] Tank / [H] Heiler) anzeigen" },
-			{ key = "showReadyCheck", label = "Bereitschafts-Check Symbole (✓ / ✗ / ?) direkt auf dem Grid anzeigen" },
+			{ key = "showReadyCheck", label = "Bereitschafts-Check Symbole ([OK] / [X] / ?) direkt auf dem Grid anzeigen" },
 			{ key = "locked",         label = "Grid-Position sperren (verhindert versehentliches Verschieben)" },
 		}
 		for _, vt in ipairs(visToggles) do
