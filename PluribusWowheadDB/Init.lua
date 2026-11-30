@@ -5,7 +5,7 @@
 -- ============================================================================
 local DB = {
     version = "1.0.0",
-    generatedAt = "2026-11-27T00:07:05Z",
+    generatedAt = "2026-11-30T09:51:26Z",
     sourceMode = "seed-classic",
     Items = {},
     Quests = {},

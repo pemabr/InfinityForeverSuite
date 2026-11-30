@@ -33,12 +33,13 @@ import html
 import json
 import os
 import re
+import shutil
 import sys
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
@@ -231,22 +232,137 @@ SEED_SPELLS: Dict[int, Dict[str, Any]] = {
 
 
 # ---------------------------------------------------------------------------
+# Console Progress Reporting (ASCII-safe for Windows PowerShell & POSIX)
+# ---------------------------------------------------------------------------
+
+def format_duration(seconds: float) -> str:
+    if seconds < 0:
+        seconds = 0.0
+    if seconds < 10.0:
+        return f"{seconds:.1f}s"
+    total_secs = int(round(seconds))
+    if total_secs < 60:
+        return f"{total_secs}s"
+    mins, secs = divmod(total_secs, 60)
+    if mins < 60:
+        return f"{mins}m {secs:02d}s"
+    hrs, mins = divmod(mins, 60)
+    return f"{hrs}h {mins:02d}m {secs:02d}s"
+
+
+def render_progress_bar(current: int, total: int, width: int = 22) -> str:
+    if total <= 0:
+        return "[" + ("#" * width) + "]"
+    ratio = max(0.0, min(1.0, current / total))
+    filled = int(round(ratio * width))
+    return "[" + ("#" * filled) + ("-" * (width - filled)) + "]"
+
+
+class ProgressReporter:
+    """Zero-dependency, PowerShell-safe terminal progress reporter."""
+
+    def __init__(self, verbose: bool = False, quiet: bool = False) -> None:
+        self.verbose = verbose
+        self.quiet = quiet
+        self.is_tty = bool(getattr(sys.stdout, "isatty", lambda: False)())
+        self._last_line_len = 0
+        self._inline_active = False
+
+    def _term_width(self) -> int:
+        try:
+            cols = shutil.get_terminal_size(fallback=(100, 24)).columns
+            return max(60, min(cols, 180))
+        except Exception:
+            return 100
+
+    def _clear_inline(self) -> None:
+        if self._inline_active:
+            sys.stdout.write("\r" + (" " * self._last_line_len) + "\r")
+            sys.stdout.flush()
+            self._inline_active = False
+            self._last_line_len = 0
+
+    def log(self, message: str) -> None:
+        if self.quiet:
+            return
+        self._clear_inline()
+        sys.stdout.write(message + "\n")
+        sys.stdout.flush()
+
+    def warn(self, message: str) -> None:
+        self._clear_inline()
+        sys.stderr.write(message + "\n")
+        sys.stderr.flush()
+
+    def update(
+        self,
+        *,
+        step_label: str,
+        current: int,
+        total: int,
+        live_count: int,
+        cache_count: int,
+        miss_count: int,
+        eta_seconds: Optional[float],
+        detail: str,
+        emit_line: bool = False,
+    ) -> None:
+        if self.quiet:
+            return
+
+        pct = (100.0 * current / total) if total > 0 else 100.0
+        bar = render_progress_bar(current, total, width=16)
+        eta_txt = format_duration(eta_seconds) if eta_seconds is not None else "--"
+        stats = f"L:{live_count} C:{cache_count} M:{miss_count}"
+        line = f"{step_label} {bar} {pct:5.1f}% ({current}/{total}) {stats} ETA {eta_txt} | {detail}"
+
+        if self.verbose or not self.is_tty:
+            if self.verbose or emit_line:
+                sys.stdout.write(line + "\n")
+                sys.stdout.flush()
+            return
+
+        max_len = self._term_width() - 1
+        if len(line) > max_len:
+            line = line[: max_len - 3] + "..."
+        pad = max(0, self._last_line_len - len(line))
+        sys.stdout.write("\r" + line + (" " * pad))
+        sys.stdout.flush()
+        self._last_line_len = len(line)
+        self._inline_active = True
+
+    def finish_inline(self, summary: str) -> None:
+        if self.quiet:
+            return
+        self._clear_inline()
+        sys.stdout.write(summary + "\n")
+        sys.stdout.flush()
+
+
+# ---------------------------------------------------------------------------
 # Polite HTTP Client with Local Disk Cache & Retry Backoff
 # ---------------------------------------------------------------------------
 
-def fetch_json_cached(
+def fetch_json_cached_with_status(
     kind: str,
     entity_id: int,
     cache_dir: Path,
     delay: float,
     timeout: float = 12.0,
     retries: int = 2,
-) -> Optional[Dict[str, Any]]:
+    warn_fn: Optional[Callable[[str], None]] = None,
+) -> Tuple[Optional[Dict[str, Any]], str]:
+    """Fetch a Wowhead tooltip JSON payload with local disk caching.
+
+    Returns (data, status) where status is one of: 'cache', 'live', 'miss', 'error'.
+    """
     cache_dir.mkdir(parents=True, exist_ok=True)
     cache_file = cache_dir / f"{kind}_{entity_id}.json"
     if cache_file.exists():
         try:
-            return json.loads(cache_file.read_text(encoding="utf-8"))
+            cached = json.loads(cache_file.read_text(encoding="utf-8"))
+            if isinstance(cached, dict) and cached.get("name"):
+                return cached, "cache"
         except Exception:
             pass
 
@@ -271,19 +387,42 @@ def fetch_json_cached(
                     cache_file.write_text(
                         json.dumps(data, ensure_ascii=False), encoding="utf-8"
                     )
-                    return data
-                return None
+                    return data, "live"
+                return None, "miss"
         except urllib.error.HTTPError as exc:
             last_err = exc
             if exc.code == 404:
-                return None
+                return None, "miss"
             time.sleep(max(delay, 0.5) * (attempt + 1))
         except Exception as exc:
             last_err = exc
             time.sleep(max(delay, 0.5) * (attempt + 1))
 
-    sys.stderr.write(f"[warn] Failed to fetch {kind}:{entity_id} ({last_err})\n")
-    return None
+    msg = f"[warn] Failed to fetch {kind}:{entity_id} ({last_err})"
+    if warn_fn is not None:
+        warn_fn(msg)
+    else:
+        sys.stderr.write(msg + "\n")
+    return None, "error"
+
+
+def fetch_json_cached(
+    kind: str,
+    entity_id: int,
+    cache_dir: Path,
+    delay: float,
+    timeout: float = 12.0,
+    retries: int = 2,
+) -> Optional[Dict[str, Any]]:
+    data, _ = fetch_json_cached_with_status(
+        kind=kind,
+        entity_id=entity_id,
+        cache_dir=cache_dir,
+        delay=delay,
+        timeout=timeout,
+        retries=retries,
+    )
+    return data
 
 
 def strip_html(text: str) -> str:
@@ -547,6 +686,14 @@ def parse_id_list(raw: Optional[str]) -> List[int]:
     return ids
 
 
+def build_target_ids(
+    seed_map: Dict[int, Dict[str, Any]],
+    extra_ids: Sequence[int],
+    max_items: int,
+) -> List[int]:
+    return list(dict.fromkeys(list(seed_map.keys()) + list(extra_ids)))[:max_items]
+
+
 def enrich_category(
     kind: str,
     ids: Sequence[int],
@@ -555,16 +702,107 @@ def enrich_category(
     cache_dir: Path,
     delay: float,
     max_items: int,
+    progress: Optional[ProgressReporter] = None,
+    step_index: int = 1,
+    total_steps: int = 1,
 ) -> Dict[int, Dict[str, Any]]:
+    reporter = progress or ProgressReporter()
     merged: Dict[int, Dict[str, Any]] = {k: dict(v) for k, v in seed_map.items()}
-    target_ids = list(dict.fromkeys(list(seed_map.keys()) + list(ids)))[:max_items]
-    fetched = 0
-    for eid in target_ids:
-        data = fetch_json_cached(kind, eid, cache_dir=cache_dir, delay=delay)
+    target_ids = build_target_ids(seed_map, ids, max_items)
+    total = len(target_ids)
+    step_label = f"[{step_index}/{total_steps} {kind}]"
+
+    cached_flags = [(cache_dir / f"{kind}_{eid}.json").exists() for eid in target_ids]
+    remaining_uncached = sum(1 for is_cached in cached_flags if not is_cached)
+    pre_cached = total - remaining_uncached
+
+    reporter.log(
+        f"{step_label} Starting {total} {kind}s "
+        f"({pre_cached} cached, {remaining_uncached} to fetch live)..."
+    )
+
+    live_hits = 0
+    cache_hits = 0
+    misses = 0
+    live_attempts = 0
+    live_elapsed = 0.0
+    cat_start = time.monotonic()
+    non_tty_interval = max(1, min(10, total // 10 or 1))
+
+    for idx, eid in enumerate(target_ids, start=1):
+        was_cached = cached_flags[idx - 1]
+        seed_name = str(merged.get(eid, {}).get("name") or f"{kind} #{eid}")
+
+        avg_live_sec = (live_elapsed / live_attempts) if live_attempts > 0 else (max(delay, 0.1) + 0.25)
+        est_eta = remaining_uncached * avg_live_sec
+
+        # Show what is currently being fetched right away so live delays never look frozen
+        if not was_cached and reporter.is_tty and not reporter.verbose:
+            reporter.update(
+                step_label=step_label,
+                current=idx - 1,
+                total=total,
+                live_count=live_hits,
+                cache_count=cache_hits,
+                miss_count=misses,
+                eta_seconds=est_eta,
+                detail=f"fetching {kind}:{eid} ({seed_name})",
+                emit_line=False,
+            )
+
+        req_start = time.monotonic()
+        data, status = fetch_json_cached_with_status(
+            kind,
+            eid,
+            cache_dir=cache_dir,
+            delay=delay,
+            warn_fn=reporter.warn,
+        )
+        req_elapsed = time.monotonic() - req_start
+
+        if not was_cached:
+            remaining_uncached = max(0, remaining_uncached - 1)
+
+        if status == "cache":
+            cache_hits += 1
+        elif status == "live":
+            live_hits += 1
+            live_attempts += 1
+            live_elapsed += req_elapsed
+        else:
+            misses += 1
+            if not was_cached:
+                live_attempts += 1
+                live_elapsed += req_elapsed
+
+        resolved_name = seed_name
         if data:
             merged[eid] = parser(data, merged.get(eid))
-            fetched += 1
-    print(f"[PluribusWowheadDB] {kind}: {len(merged)} total entries ({fetched} enriched from Wowhead)")
+            resolved_name = str(merged[eid].get("name") or seed_name)
+
+        avg_live_sec = (live_elapsed / live_attempts) if live_attempts > 0 else (max(delay, 0.1) + 0.25)
+        eta_after = remaining_uncached * avg_live_sec
+        should_emit = (idx == 1) or (idx == total) or (idx % non_tty_interval == 0)
+
+        reporter.update(
+            step_label=step_label,
+            current=idx,
+            total=total,
+            live_count=live_hits,
+            cache_count=cache_hits,
+            miss_count=misses,
+            eta_seconds=eta_after,
+            detail=f"{status}: {kind}:{eid} {resolved_name}",
+            emit_line=should_emit,
+        )
+
+    elapsed = time.monotonic() - cat_start
+    enriched_total = live_hits + cache_hits
+    reporter.finish_inline(
+        f"{step_label} Done in {format_duration(elapsed)} -- "
+        f"{len(merged)} total entries ({enriched_total} enriched: "
+        f"{live_hits} live, {cache_hits} cached, {misses} missed)"
+    )
     return merged
 
 
@@ -583,7 +821,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--npcs", type=str, default="", help="Extra NPC IDs or ranges")
     parser.add_argument("--objects", type=str, default="", help="Extra gathering object IDs or ranges")
     parser.add_argument("--spells", type=str, default="", help="Extra spell IDs or ranges")
+    parser.add_argument("--verbose", action="store_true", help="Print a separate progress line for every entity")
+    parser.add_argument("--quiet", action="store_true", help="Suppress progress updates and print only the final summary")
     args = parser.parse_args(argv)
+
+    run_start = time.monotonic()
+    reporter = ProgressReporter(verbose=args.verbose, quiet=args.quiet)
 
     items = {k: dict(v) for k, v in SEED_ITEMS.items()}
     quests = {k: dict(v) for k, v in SEED_QUESTS.items()}
@@ -592,6 +835,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     spells = {k: dict(v) for k, v in SEED_SPELLS.items()}
 
     source_mode = "seed-classic"
+    interrupted = False
 
     if not args.seed_only:
         do_items = args.all or bool(args.items)
@@ -603,17 +847,76 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             do_items = do_quests = do_npcs = do_objects = do_spells = True
 
         source_mode = "wowhead-live+seed"
+        plan: List[Tuple[str, List[int], Dict[int, Dict[str, Any]], Any]] = []
         if do_items:
-            items = enrich_category("item", parse_id_list(args.items), items, parse_item_tooltip, args.cache, args.delay, args.max_per_category)
+            plan.append(("item", parse_id_list(args.items), items, parse_item_tooltip))
         if do_quests:
-            quests = enrich_category("quest", parse_id_list(args.quests), quests, parse_quest_tooltip, args.cache, args.delay, args.max_per_category)
+            plan.append(("quest", parse_id_list(args.quests), quests, parse_quest_tooltip))
         if do_npcs:
-            npcs = enrich_category("npc", parse_id_list(args.npcs), npcs, parse_npc_tooltip, args.cache, args.delay, args.max_per_category)
+            plan.append(("npc", parse_id_list(args.npcs), npcs, parse_npc_tooltip))
         if do_objects:
-            objects = enrich_category("object", parse_id_list(args.objects), objects, parse_object_tooltip, args.cache, args.delay, args.max_per_category)
+            plan.append(("object", parse_id_list(args.objects), objects, parse_object_tooltip))
         if do_spells:
-            spells = enrich_category("spell", parse_id_list(args.spells), spells, parse_spell_tooltip, args.cache, args.delay, args.max_per_category)
+            plan.append(("spell", parse_id_list(args.spells), spells, parse_spell_tooltip))
 
+        planned_total = sum(
+            len(build_target_ids(seed_map, extra_ids, args.max_per_category))
+            for _, extra_ids, seed_map, _ in plan
+        )
+        planned_cached = sum(
+            1
+            for kind, extra_ids, seed_map, _ in plan
+            for eid in build_target_ids(seed_map, extra_ids, args.max_per_category)
+            if (args.cache / f"{kind}_{eid}.json").exists()
+        )
+        planned_live = planned_total - planned_cached
+        est_total_sec = planned_live * (max(args.delay, 0.1) + 0.25)
+
+        reporter.log(
+            f"[PluribusWowheadDB] Mode: {source_mode} | Categories: {', '.join(k for k, _, _, _ in plan)}"
+        )
+        reporter.log(
+            f"[PluribusWowheadDB] Planned: {planned_total} IDs "
+            f"({planned_cached} cached, {planned_live} live @ {args.delay:.2f}s delay, "
+            f"est. ~{format_duration(est_total_sec)})"
+        )
+        reporter.log(f"[PluribusWowheadDB] Cache: {args.cache} | Output: {args.out}")
+
+        total_steps = len(plan)
+        try:
+            for step_idx, (kind, extra_ids, seed_map, entity_parser) in enumerate(plan, start=1):
+                enriched = enrich_category(
+                    kind=kind,
+                    ids=extra_ids,
+                    seed_map=seed_map,
+                    parser=entity_parser,
+                    cache_dir=args.cache,
+                    delay=args.delay,
+                    max_items=args.max_per_category,
+                    progress=reporter,
+                    step_index=step_idx,
+                    total_steps=total_steps,
+                )
+                if kind == "item":
+                    items = enriched
+                elif kind == "quest":
+                    quests = enriched
+                elif kind == "npc":
+                    npcs = enriched
+                elif kind == "object":
+                    objects = enriched
+                elif kind == "spell":
+                    spells = enriched
+        except KeyboardInterrupt:
+            interrupted = True
+            reporter.warn(
+                "\n[PluribusWowheadDB] Interrupted by user (Ctrl+C). "
+                "Fetched responses are saved in cache; writing partial addon files..."
+            )
+    else:
+        reporter.log(f"[PluribusWowheadDB] Mode: {source_mode} (offline seed only) | Output: {args.out}")
+
+    reporter.log(f"[PluribusWowheadDB] Writing addon files to {args.out}...")
     write_addon_files(
         out_dir=args.out,
         items=items,
@@ -625,12 +928,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
 
     total = len(items) + len(quests) + len(npcs) + len(objects) + len(spells)
+    elapsed_all = time.monotonic() - run_start
+    status_tag = "Partial build saved" if interrupted else "Generated"
     print(
-        f"[PluribusWowheadDB] Generated {args.out} ({source_mode}): "
+        f"[PluribusWowheadDB] {status_tag} {args.out} ({source_mode}) in {format_duration(elapsed_all)}: "
         f"{len(items)} items, {len(quests)} quests, {len(npcs)} NPCs, "
-        f"{len(objects)} objects, {len(spells)} spells ({total} total)."
+        f"{len(objects)} objects, {len(spells)} spells ({total} total).",
+        flush=True,
     )
-    return 0
+    return 130 if interrupted else 0
 
 
 if __name__ == "__main__":
