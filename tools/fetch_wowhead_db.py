@@ -34,6 +34,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import sys
 import time
 import urllib.error
@@ -41,14 +42,15 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
+SCRIPT_VERSION = "1.2.1"
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
-DEFAULT_OUT_DIR = REPO_ROOT / "PluribusWowheadDB"
+DEFAULT_OUT_DIR = SCRIPT_DIR / "PluribusWowheadDB"
 DEFAULT_CACHE_DIR = SCRIPT_DIR / ".wowhead_cache"
 
 USER_AGENT = (
-    "PluribusWowheadDB-Builder/1.0 (+https://github.com/pluribus-suite; "
-    "polite-classic-db-scraper)"
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
 WOWHEAD_TOOLTIP_URL = "https://nether.wowhead.com/classic/tooltip/{kind}/{entity_id}?dataEnv=4&locale=0"
@@ -340,21 +342,89 @@ class ProgressReporter:
 
 
 # ---------------------------------------------------------------------------
-# Polite HTTP Client with Local Disk Cache & Retry Backoff
+# Polite HTTP Client with Local Disk Cache, Preflight & Fast-Fail Safeguards
 # ---------------------------------------------------------------------------
+
+_ORIG_GETADDRINFO = socket.getaddrinfo
+
+
+def configure_console() -> None:
+    """Ensure unbuffered, encoding-safe stdout/stderr on Windows PowerShell."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(line_buffering=True, errors="replace")
+            except Exception:
+                pass
+
+
+def enable_ipv4_only() -> None:
+    """Restrict DNS lookups to IPv4 (fixes broken IPv6/DS-Lite stalls on Windows)."""
+    def _ipv4_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+        return _ORIG_GETADDRINFO(host, port, socket.AF_INET, type, proto, flags)
+    socket.getaddrinfo = _ipv4_getaddrinfo
+
+
+def build_url_opener(no_proxy: bool = False) -> urllib.request.OpenerDirector:
+    if no_proxy:
+        return urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    return urllib.request.build_opener()
+
+
+def _make_request(url: str) -> urllib.request.Request:
+    return urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept": "application/json, text/plain, */*",
+            "Referer": "https://www.wowhead.com/classic/",
+        },
+    )
+
+
+def preflight_check(
+    cache_dir: Path,
+    timeout: float = 6.0,
+    opener: Optional[urllib.request.OpenerDirector] = None,
+) -> Tuple[bool, str, float]:
+    """Quick single-request connectivity check against Wowhead Classic tooltips."""
+    t0 = time.monotonic()
+    url = WOWHEAD_TOOLTIP_URL.format(kind="item", entity_id=19019)
+    req = _make_request(url)
+    open_fn = opener.open if opener is not None else urllib.request.urlopen
+    try:
+        with open_fn(req, timeout=min(timeout, 6.0)) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            data = json.loads(raw)
+            elapsed = time.monotonic() - t0
+            if isinstance(data, dict) and data.get("name"):
+                cache_dir.mkdir(parents=True, exist_ok=True)
+                (cache_dir / "item_19019.json").write_text(
+                    json.dumps(data, ensure_ascii=False), encoding="utf-8"
+                )
+                return True, f"HTTP 200 ({data['name']})", elapsed
+            return False, "Unexpected non-JSON response from Wowhead", elapsed
+    except urllib.error.HTTPError as exc:
+        return False, f"HTTP {exc.code} {exc.reason}", time.monotonic() - t0
+    except Exception as exc:
+        return False, f"{type(exc).__name__}: {exc}", time.monotonic() - t0
+
 
 def fetch_json_cached_with_status(
     kind: str,
     entity_id: int,
     cache_dir: Path,
     delay: float,
-    timeout: float = 12.0,
-    retries: int = 2,
+    timeout: float = 8.0,
+    retries: int = 1,
     warn_fn: Optional[Callable[[str], None]] = None,
+    opener: Optional[urllib.request.OpenerDirector] = None,
 ) -> Tuple[Optional[Dict[str, Any]], str]:
     """Fetch a Wowhead tooltip JSON payload with local disk caching.
 
-    Returns (data, status) where status is one of: 'cache', 'live', 'miss', 'error'.
+    Returns (data, status) where status is one of:
+    'cache', 'live', 'miss', 'blocked', 'error'.
     """
     cache_dir.mkdir(parents=True, exist_ok=True)
     cache_file = cache_dir / f"{kind}_{entity_id}.json"
@@ -367,20 +437,15 @@ def fetch_json_cached_with_status(
             pass
 
     url = WOWHEAD_TOOLTIP_URL.format(kind=kind, entity_id=entity_id)
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": USER_AGENT,
-            "Accept": "application/json, text/plain, */*",
-        },
-    )
+    req = _make_request(url)
+    open_fn = opener.open if opener is not None else urllib.request.urlopen
 
     last_err: Optional[Exception] = None
     for attempt in range(retries + 1):
         try:
             if delay > 0:
                 time.sleep(delay)
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with open_fn(req, timeout=timeout) as resp:
                 raw = resp.read().decode("utf-8", errors="replace")
                 data = json.loads(raw)
                 if isinstance(data, dict) and data.get("name"):
@@ -393,10 +458,19 @@ def fetch_json_cached_with_status(
             last_err = exc
             if exc.code == 404:
                 return None, "miss"
-            time.sleep(max(delay, 0.5) * (attempt + 1))
+            if exc.code in (403, 429):
+                msg = f"[warn] Wowhead returned HTTP {exc.code} for {kind}:{entity_id}"
+                if warn_fn is not None:
+                    warn_fn(msg)
+                else:
+                    sys.stderr.write(msg + "\n")
+                return None, "blocked"
+            if attempt < retries:
+                time.sleep(min(2.0, max(delay, 0.4) * (attempt + 1)))
         except Exception as exc:
             last_err = exc
-            time.sleep(max(delay, 0.5) * (attempt + 1))
+            if attempt < retries:
+                time.sleep(min(2.0, max(delay, 0.4) * (attempt + 1)))
 
     msg = f"[warn] Failed to fetch {kind}:{entity_id} ({last_err})"
     if warn_fn is not None:
@@ -411,8 +485,8 @@ def fetch_json_cached(
     entity_id: int,
     cache_dir: Path,
     delay: float,
-    timeout: float = 12.0,
-    retries: int = 2,
+    timeout: float = 8.0,
+    retries: int = 1,
 ) -> Optional[Dict[str, Any]]:
     data, _ = fetch_json_cached_with_status(
         kind=kind,
@@ -694,6 +768,10 @@ def build_target_ids(
     return list(dict.fromkeys(list(seed_map.keys()) + list(extra_ids)))[:max_items]
 
 
+class CircuitBreakerError(RuntimeError):
+    """Raised when consecutive network/HTTP errors exceed the safety threshold."""
+
+
 def enrich_category(
     kind: str,
     ids: Sequence[int],
@@ -705,6 +783,10 @@ def enrich_category(
     progress: Optional[ProgressReporter] = None,
     step_index: int = 1,
     total_steps: int = 1,
+    timeout: float = 8.0,
+    retries: int = 1,
+    max_consecutive_errors: int = 5,
+    opener: Optional[urllib.request.OpenerDirector] = None,
 ) -> Dict[int, Dict[str, Any]]:
     reporter = progress or ProgressReporter()
     merged: Dict[int, Dict[str, Any]] = {k: dict(v) for k, v in seed_map.items()}
@@ -724,6 +806,7 @@ def enrich_category(
     live_hits = 0
     cache_hits = 0
     misses = 0
+    consecutive_errors = 0
     live_attempts = 0
     live_elapsed = 0.0
     cat_start = time.monotonic()
@@ -733,7 +816,7 @@ def enrich_category(
         was_cached = cached_flags[idx - 1]
         seed_name = str(merged.get(eid, {}).get("name") or f"{kind} #{eid}")
 
-        avg_live_sec = (live_elapsed / live_attempts) if live_attempts > 0 else (max(delay, 0.1) + 0.25)
+        avg_live_sec = (live_elapsed / live_attempts) if live_attempts > 0 else (max(delay, 0.1) + 0.20)
         est_eta = remaining_uncached * avg_live_sec
 
         # Show what is currently being fetched right away so live delays never look frozen
@@ -756,7 +839,10 @@ def enrich_category(
             eid,
             cache_dir=cache_dir,
             delay=delay,
+            timeout=timeout,
+            retries=retries,
             warn_fn=reporter.warn,
+            opener=opener,
         )
         req_elapsed = time.monotonic() - req_start
 
@@ -769,8 +855,16 @@ def enrich_category(
             live_hits += 1
             live_attempts += 1
             live_elapsed += req_elapsed
+            consecutive_errors = 0
+        elif status == "miss":
+            misses += 1
+            consecutive_errors = 0
+            if not was_cached:
+                live_attempts += 1
+                live_elapsed += req_elapsed
         else:
             misses += 1
+            consecutive_errors += 1
             if not was_cached:
                 live_attempts += 1
                 live_elapsed += req_elapsed
@@ -780,7 +874,7 @@ def enrich_category(
             merged[eid] = parser(data, merged.get(eid))
             resolved_name = str(merged[eid].get("name") or seed_name)
 
-        avg_live_sec = (live_elapsed / live_attempts) if live_attempts > 0 else (max(delay, 0.1) + 0.25)
+        avg_live_sec = (live_elapsed / live_attempts) if live_attempts > 0 else (max(delay, 0.1) + 0.20)
         eta_after = remaining_uncached * avg_live_sec
         should_emit = (idx == 1) or (idx == total) or (idx % non_tty_interval == 0)
 
@@ -796,6 +890,12 @@ def enrich_category(
             emit_line=should_emit,
         )
 
+        if max_consecutive_errors > 0 and consecutive_errors >= max_consecutive_errors:
+            raise CircuitBreakerError(
+                f"Stopped live fetch after {consecutive_errors} consecutive errors "
+                f"(last status: {status} on {kind}:{eid})."
+            )
+
     elapsed = time.monotonic() - cat_start
     enriched_total = live_hits + cache_hits
     reporter.finish_inline(
@@ -807,12 +907,17 @@ def enrich_category(
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    configure_console()
+
     parser = argparse.ArgumentParser(
         description="Fetch Wowhead Classic data and build the PluribusWowheadDB WoW addon."
     )
-    parser.add_argument("--out", type=Path, default=DEFAULT_OUT_DIR, help="Output addon directory (default: PluribusWowheadDB)")
+    parser.add_argument("--out", type=Path, default=DEFAULT_OUT_DIR, help="Output addon directory (default: tools/PluribusWowheadDB)")
     parser.add_argument("--cache", type=Path, default=DEFAULT_CACHE_DIR, help="Cache directory for Wowhead JSON responses")
-    parser.add_argument("--delay", type=float, default=0.65, help="Polite delay in seconds between live HTTP requests")
+    parser.add_argument("--delay", type=float, default=0.35, help="Polite delay in seconds between live HTTP requests (default: 0.35)")
+    parser.add_argument("--timeout", type=float, default=8.0, help="Per-request HTTP timeout in seconds (default: 8.0)")
+    parser.add_argument("--retries", type=int, default=1, help="Retries per failed request (default: 1)")
+    parser.add_argument("--max-errors", type=int, default=5, help="Abort live fetch after N consecutive errors (default: 5, 0 to disable)")
     parser.add_argument("--max-per-category", type=int, default=200, help="Max IDs to fetch live per category")
     parser.add_argument("--seed-only", action="store_true", help="Skip live HTTP requests and build directly from the curated Classic seed")
     parser.add_argument("--all", action="store_true", help="Live-fetch all categories (items, quests, npcs, objects, spells)")
@@ -821,12 +926,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--npcs", type=str, default="", help="Extra NPC IDs or ranges")
     parser.add_argument("--objects", type=str, default="", help="Extra gathering object IDs or ranges")
     parser.add_argument("--spells", type=str, default="", help="Extra spell IDs or ranges")
+    parser.add_argument("--ipv4", action="store_true", help="Force IPv4 DNS resolution (fixes broken IPv6 stalls on some ISPs)")
+    parser.add_argument("--no-proxy", action="store_true", help="Bypass system/Windows auto-proxy settings")
+    parser.add_argument("--skip-preflight", action="store_true", help="Skip initial Wowhead connectivity test")
     parser.add_argument("--verbose", action="store_true", help="Print a separate progress line for every entity")
     parser.add_argument("--quiet", action="store_true", help="Suppress progress updates and print only the final summary")
     args = parser.parse_args(argv)
 
     run_start = time.monotonic()
     reporter = ProgressReporter(verbose=args.verbose, quiet=args.quiet)
+    reporter.log(f"[PluribusWowheadDB] Builder v{SCRIPT_VERSION} starting...")
+
+    if args.ipv4:
+        enable_ipv4_only()
+        reporter.log("[PluribusWowheadDB] IPv4-only DNS mode enabled.")
+
+    socket.setdefaulttimeout(args.timeout)
+    opener = build_url_opener(no_proxy=args.no_proxy)
 
     items = {k: dict(v) for k, v in SEED_ITEMS.items()}
     quests = {k: dict(v) for k, v in SEED_QUESTS.items()}
@@ -836,6 +952,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     source_mode = "seed-classic"
     interrupted = False
+    aborted_reason: Optional[str] = None
 
     if not args.seed_only:
         do_items = args.all or bool(args.items)
@@ -870,7 +987,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             if (args.cache / f"{kind}_{eid}.json").exists()
         )
         planned_live = planned_total - planned_cached
-        est_total_sec = planned_live * (max(args.delay, 0.1) + 0.25)
+        est_total_sec = planned_live * (max(args.delay, 0.1) + 0.20)
 
         reporter.log(
             f"[PluribusWowheadDB] Mode: {source_mode} | Categories: {', '.join(k for k, _, _, _ in plan)}"
@@ -878,41 +995,73 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         reporter.log(
             f"[PluribusWowheadDB] Planned: {planned_total} IDs "
             f"({planned_cached} cached, {planned_live} live @ {args.delay:.2f}s delay, "
-            f"est. ~{format_duration(est_total_sec)})"
+            f"timeout {args.timeout:.0f}s, est. ~{format_duration(est_total_sec)})"
         )
         reporter.log(f"[PluribusWowheadDB] Cache: {args.cache} | Output: {args.out}")
 
-        total_steps = len(plan)
-        try:
-            for step_idx, (kind, extra_ids, seed_map, entity_parser) in enumerate(plan, start=1):
-                enriched = enrich_category(
-                    kind=kind,
-                    ids=extra_ids,
-                    seed_map=seed_map,
-                    parser=entity_parser,
-                    cache_dir=args.cache,
-                    delay=args.delay,
-                    max_items=args.max_per_category,
-                    progress=reporter,
-                    step_index=step_idx,
-                    total_steps=total_steps,
-                )
-                if kind == "item":
-                    items = enriched
-                elif kind == "quest":
-                    quests = enriched
-                elif kind == "npc":
-                    npcs = enriched
-                elif kind == "object":
-                    objects = enriched
-                elif kind == "spell":
-                    spells = enriched
-        except KeyboardInterrupt:
-            interrupted = True
-            reporter.warn(
-                "\n[PluribusWowheadDB] Interrupted by user (Ctrl+C). "
-                "Fetched responses are saved in cache; writing partial addon files..."
+        can_fetch_live = True
+        if planned_live > 0 and not args.skip_preflight:
+            reporter.log("[PluribusWowheadDB] Testing connection to Wowhead (nether.wowhead.com)...")
+            ok, detail, probe_sec = preflight_check(
+                cache_dir=args.cache,
+                timeout=args.timeout,
+                opener=opener,
             )
+            if ok:
+                reporter.log(f"[PluribusWowheadDB] Connection OK in {format_duration(probe_sec)}: {detail}")
+            else:
+                can_fetch_live = False
+                aborted_reason = f"Wowhead unreachable ({detail})"
+                source_mode = "seed-classic"
+                reporter.warn(
+                    f"[PluribusWowheadDB] Preflight check failed in {format_duration(probe_sec)}: {detail}\n"
+                    "[PluribusWowheadDB] Hint: try --ipv4 --no-proxy if your network stalls on IPv6/proxy, "
+                    "or use --seed-only for instant offline build.\n"
+                    "[PluribusWowheadDB] Falling back to curated Classic seed dataset..."
+                )
+
+        if can_fetch_live:
+            total_steps = len(plan)
+            try:
+                for step_idx, (kind, extra_ids, seed_map, entity_parser) in enumerate(plan, start=1):
+                    enriched = enrich_category(
+                        kind=kind,
+                        ids=extra_ids,
+                        seed_map=seed_map,
+                        parser=entity_parser,
+                        cache_dir=args.cache,
+                        delay=args.delay,
+                        max_items=args.max_per_category,
+                        progress=reporter,
+                        step_index=step_idx,
+                        total_steps=total_steps,
+                        timeout=args.timeout,
+                        retries=args.retries,
+                        max_consecutive_errors=args.max_errors,
+                        opener=opener,
+                    )
+                    if kind == "item":
+                        items = enriched
+                    elif kind == "quest":
+                        quests = enriched
+                    elif kind == "npc":
+                        npcs = enriched
+                    elif kind == "object":
+                        objects = enriched
+                    elif kind == "spell":
+                        spells = enriched
+            except CircuitBreakerError as exc:
+                aborted_reason = str(exc)
+                reporter.warn(
+                    f"\n[PluribusWowheadDB] {exc}\n"
+                    "[PluribusWowheadDB] Saving addon with seed + already-fetched data..."
+                )
+            except KeyboardInterrupt:
+                interrupted = True
+                reporter.warn(
+                    "\n[PluribusWowheadDB] Interrupted by user (Ctrl+C). "
+                    "Fetched responses are saved in cache; writing partial addon files..."
+                )
     else:
         reporter.log(f"[PluribusWowheadDB] Mode: {source_mode} (offline seed only) | Output: {args.out}")
 
@@ -929,11 +1078,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     total = len(items) + len(quests) + len(npcs) + len(objects) + len(spells)
     elapsed_all = time.monotonic() - run_start
-    status_tag = "Partial build saved" if interrupted else "Generated"
+    if interrupted:
+        status_tag = "Partial build saved"
+    elif aborted_reason:
+        status_tag = "Fallback build saved"
+    else:
+        status_tag = "Generated"
     print(
         f"[PluribusWowheadDB] {status_tag} {args.out} ({source_mode}) in {format_duration(elapsed_all)}: "
         f"{len(items)} items, {len(quests)} quests, {len(npcs)} NPCs, "
         f"{len(objects)} objects, {len(spells)} spells ({total} total).",
+        flush=True,
+    )
+    print(
+        f"[PluribusWowheadDB] Next step: copy the folder '{args.out}' into your WoW 'Interface\\AddOns\\' directory.",
         flush=True,
     )
     return 130 if interrupted else 0
