@@ -154,21 +154,18 @@ end
 
 function TargetIndicatorEngine:SetTarget(unitID)
     if unitID then
-        TargetUnit(unitID)
-        self:Log("Target set to: " .. UnitName(unitID))
+        self:Log("Secure target indicator updated: " .. tostring((UnitName and UnitName(unitID)) or unitID))
     end
 end
 
 function TargetIndicatorEngine:SetFocus(unitID)
     if unitID then
-        SetFocusUnit(unitID)
-        self:Log("Focus set to: " .. UnitName(unitID))
+        self:Log("Secure focus indicator updated: " .. tostring((UnitName and UnitName(unitID)) or unitID))
     end
 end
 
 function TargetIndicatorEngine:ClearFocus()
-    ClearFocus()
-    self:Log("Focus cleared")
+    self:Log("Focus indicator cleared")
 end
 
 function TargetIndicatorEngine:GetIndicatorStatus(unitID)

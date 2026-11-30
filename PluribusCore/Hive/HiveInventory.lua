@@ -1153,12 +1153,17 @@ local function GetOrCreateBagSlotButton(scrollContent, bag, slot)
 	trashTag:Hide()
 	unifiedTrashBadges[btn] = trashTag
 
-	-- Post-hook OnClick ONLY (NEVER SetScript!) to support Alt+Click custom trash tagging
+	-- Post-hook OnClick ONLY (NEVER SetScript!) to support Auctionator Alt+Click Selling (when AH open) or Alt+Click Custom Trash tagging
 	if btn.HookScript then
 		pcall(btn.HookScript, btn, "OnClick", function(selfBtn, mouseButton)
 			if mouseButton == "LeftButton" and IsAltKeyDown and IsAltKeyDown() and not (CursorHasItem and CursorHasItem()) then
 				local b = (selfBtn:GetParent() and selfBtn:GetParent():GetID()) or 0
 				local s = selfBtn:GetID()
+				if _G.AuctionFrame and _G.AuctionFrame:IsShown()
+					and _G.PluribusHiveAuctionator and _G.PluribusHiveAuctionator.SelectBagItemByLocation then
+					_G.PluribusHiveAuctionator:SelectBagItemByLocation(b, s)
+					return
+				end
 				local itemID = GetContainerSlotItem(b, s)
 				if itemID then
 					PluribusHiveInventory:ToggleCustomTrash(itemID)
@@ -1228,8 +1233,14 @@ function PluribusHiveInventory:EnsureUnifiedBagWindow()
 	header:SetPoint("TOPRIGHT", f, "TOPRIGHT", -1, -2)
 	header:EnableMouse(true)
 	header:RegisterForDrag("LeftButton")
-	header:SetScript("OnDragStart", function() f:StartMoving() end)
-	header:SetScript("OnDragStop", function() f:StopMovingOrSizing() end)
+	header:SetScript("OnDragStart", function()
+		if InCombatLockdown and InCombatLockdown() then return end
+		f:StartMoving()
+	end)
+	header:SetScript("OnDragStop", function()
+		if InCombatLockdown and InCombatLockdown() then return end
+		f:StopMovingOrSizing()
+	end)
 	UI:ApplyBackdrop(header, p.header[1], p.header[2], p.header[3], p.header[4], p.border[1], p.border[2], p.border[3], 0.55)
 
 	local title = header:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
@@ -1842,8 +1853,14 @@ function PluribusHiveInventory:EnsureUnifiedBankWindow()
 	header:SetPoint("TOPRIGHT", f, "TOPRIGHT", -1, -3)
 	header:EnableMouse(true)
 	header:RegisterForDrag("LeftButton")
-	header:SetScript("OnDragStart", function() f:StartMoving() end)
-	header:SetScript("OnDragStop", function() f:StopMovingOrSizing() end)
+	header:SetScript("OnDragStart", function()
+		if InCombatLockdown and InCombatLockdown() then return end
+		f:StartMoving()
+	end)
+	header:SetScript("OnDragStop", function()
+		if InCombatLockdown and InCombatLockdown() then return end
+		f:StopMovingOrSizing()
+	end)
 	UI:ApplyBackdrop(header, p.header[1], p.header[2], p.header[3], p.header[4], p.border[1], p.border[2], p.border[3], 0.55)
 
 	local title = header:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
@@ -2276,8 +2293,14 @@ function PluribusHiveInventory:EnsureUnifiedGuildBankWindow()
 	header:SetPoint("TOPRIGHT", f, "TOPRIGHT", -1, -3)
 	header:EnableMouse(true)
 	header:RegisterForDrag("LeftButton")
-	header:SetScript("OnDragStart", function() f:StartMoving() end)
-	header:SetScript("OnDragStop", function() f:StopMovingOrSizing() end)
+	header:SetScript("OnDragStart", function()
+		if InCombatLockdown and InCombatLockdown() then return end
+		f:StartMoving()
+	end)
+	header:SetScript("OnDragStop", function()
+		if InCombatLockdown and InCombatLockdown() then return end
+		f:StopMovingOrSizing()
+	end)
 	UI:ApplyBackdrop(header, p.header[1], p.header[2], p.header[3], p.header[4], p.border[1], p.border[2], p.border[3], 0.55)
 
 	local title = header:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")

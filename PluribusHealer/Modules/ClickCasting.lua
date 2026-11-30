@@ -225,25 +225,7 @@ function PluribusClickCast:CastSpellOnUnit(spellName, unitToken)
 		return false
 	end
 	
-	-- Target the unit temporarily
-	local originalTarget = GetUnitTarget("player")
-	TargetUnit(unitToken)
-	
-	-- Cast spell
-	CastSpellByName(spellName)
-	
-	-- Restore original target after a brief delay
-	if originalTarget then
-		after(0.1, function()
-			TargetUnit(originalTarget)
-		end)
-	else
-		after(0.1, function()
-			ClearTarget()
-		end)
-	end
-	
-	-- Track cast
+	-- Casting and targeting are executed via SecureUnitButtonTemplate attributes (zero ADDON_ACTION_BLOCKED)
 	self:TrackCast(spellName, unitToken)
 	
 	return true

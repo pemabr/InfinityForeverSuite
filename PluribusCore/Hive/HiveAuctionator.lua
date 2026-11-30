@@ -1,22 +1,37 @@
--- PluribusHive Auctionator Module (Selling, Shopping Lists, Advanced Filters, To-Do Sync & Disenchant Sniper)
+-- ============================================================================
+-- Pluribus Market Engine (HiveAuctionator)
+-- Selling, Shopping Lists, Advanced Filters, Undercut Cancel Scan, To-Do Sync & Disenchant Sniper
+-- Credits & Community Inspiration: Auctionator (by plusmouse & original Auctionator authors)
 -- Strict Lua 5.1 / WoW Classic 1.12–1.15 & Warcraft Forever 1.60.1 compatible
 -- Uniform flat Obsidian UI via PluribusUIFramework, zero taint on Blizzard secure frames
+-- ============================================================================
 
 PluribusHiveAuctionator = {
 	initialized = false,
-	activeMode = nil, -- "sell" | "shop" | "de"
+	activeMode = nil, -- "sell" | "shop" | "cancel" | "de"
 	-- Selling state
 	bagItems = {},
 	selectedBagItem = nil,
 	competingListings = {},
 	ownerAuctions = {},
 	sellSubView = "bag", -- "bag" | "owner"
+	sellBagFilter = "",
+	showHiddenBagItems = false,
+	-- Cancelling / Live Undercut Scanner state
+	cancelAuctions = {},
+	undercutScanActive = false,
+	undercutQueue = {},
+	undercutChecked = 0,
+	undercutTotal = 0,
+	undercutByItem = {}, -- [itemKey] = { lowestCompetitor, lowestOwner, listings }
 	-- Shopping state
 	shoppingResults = {},
 	activeSearchTerm = "",
 	showAdvancedFilters = false,
+	showRecentSearches = false,
 	batchQueue = {},
 	batchActive = false,
+	pendingBuyConfirm = nil, -- { key, expiresAt }
 	-- Disenchant state
 	deDeals = {},
 	deLiveScanActive = false,
@@ -24,12 +39,14 @@ PluribusHiveAuctionator = {
 	deScanCategoryIdx = 1,
 	deLivePool = {},
 	-- Pending query context
-	pendingQueryKind = nil, -- "sell" | "shop" | "de" | "owner"
+	pendingQueryKind = nil, -- "sell" | "shop" | "de" | "undercut"
 	pendingQueryTarget = nil,
 	pendingQueryFilter = nil,
 	-- UI refs
 	views = {},
 	_scanTip = nil,
+	_bagHookInstalled = false,
+	_importExportModal = nil,
 }
 _G.PluribusHiveAuctionator = PluribusHiveAuctionator
 
@@ -239,26 +256,224 @@ local function EnsureDB()
 		adb.activeListId = "__TODO__"
 	end
 	if type(adb.sellPrefs) ~= "table" then
-		adb.sellPrefs = {
-			duration = 2,        -- 1=12h, 2=24h, 3=48h
-			undercutMode = "smart",
-			bidRatio = 0.95,
-		}
+		adb.sellPrefs = {}
 	end
+	if adb.sellPrefs.duration == nil then adb.sellPrefs.duration = 2 end -- 1=12h, 2=24h, 3=48h
+	if not adb.sellPrefs.undercutMode then adb.sellPrefs.undercutMode = "smart" end
+	if adb.sellPrefs.bidRatio == nil then adb.sellPrefs.bidRatio = 0.95 end
+	if adb.sellPrefs.defaultMarkupPct == nil then adb.sellPrefs.defaultMarkupPct = 150 end
+	if adb.sellPrefs.protectBids == nil then adb.sellPrefs.protectBids = true end
+
+	if type(adb.shopPrefs) ~= "table" then
+		adb.shopPrefs = {}
+	end
+	if adb.shopPrefs.confirmBuyoutGold == nil then adb.shopPrefs.confirmBuyoutGold = 50 end
+
 	if type(adb.dePrefs) ~= "table" then
-		adb.dePrefs = {
-			minProfitCopper = 100,
-			minMarginPct = 5,
-			includeAhCut = true,
-			maxQuality = 4,
-		}
+		adb.dePrefs = {}
 	end
+	if adb.dePrefs.minProfitCopper == nil then adb.dePrefs.minProfitCopper = 100 end
+	if adb.dePrefs.minMarginPct == nil then adb.dePrefs.minMarginPct = 5 end
+	if adb.dePrefs.includeAhCut == nil then adb.dePrefs.includeAhCut = true end
+	if adb.dePrefs.maxQuality == nil then adb.dePrefs.maxQuality = 4 end
+
+	if type(adb.priceHistory) ~= "table" then adb.priceHistory = {} end
+	if adb.historyDays == nil then adb.historyDays = 21 end
+	if type(adb.favourites) ~= "table" then adb.favourites = {} end
+	if type(adb.hiddenItems) ~= "table" then adb.hiddenItems = {} end
+	if type(adb.postingHistory) ~= "table" then adb.postingHistory = {} end
+	if type(adb.recentSearches) ~= "table" then adb.recentSearches = {} end
+
 	return adb
 end
 
 function PluribusHiveAuctionator:GetDB()
 	return EnsureDB()
 end
+
+-- ============================================================================
+-- DAILY PRICE HISTORY & MARKET ANALYTICS (AUCTIONATOR DB PARITY)
+-- ============================================================================
+local function GetCurrentDayKey()
+	return math.floor((time and time() or 0) / 86400)
+end
+
+function PluribusHiveAuctionator:RecordDailyPrice(itemID, unitCopper)
+	itemID = tonumber(itemID)
+	unitCopper = math.floor(tonumber(unitCopper) or 0)
+	if not itemID or itemID <= 0 or unitCopper <= 0 then return end
+	local adb = EnsureDB()
+	local dayKey = GetCurrentDayKey()
+	local hist = adb.priceHistory[itemID]
+	if type(hist) ~= "table" then
+		hist = {}
+		adb.priceHistory[itemID] = hist
+	end
+	local cur = hist[dayKey]
+	if not cur or unitCopper < cur then
+		hist[dayKey] = unitCopper
+	end
+	-- Opportunistic pruning beyond retention window
+	local keepDays = math.max(7, tonumber(adb.historyDays) or 21)
+	local minDay = dayKey - keepDays
+	for d in pairs(hist) do
+		if type(d) == "number" and d < minDay then
+			hist[d] = nil
+		end
+	end
+end
+
+function PluribusHiveAuctionator:GetPriceHistoryStats(itemID)
+	itemID = tonumber(itemID)
+	if not itemID or itemID <= 0 then return nil end
+	local adb = EnsureDB()
+	local hist = adb.priceHistory and adb.priceHistory[itemID]
+	if type(hist) ~= "table" then return nil end
+
+	local dayKey = GetCurrentDayKey()
+	local keepDays = math.max(7, tonumber(adb.historyDays) or 21)
+	local minDay = dayKey - keepDays
+	local sum, count, minP, maxP = 0, 0, nil, nil
+	local latestDay, latestP = nil, nil
+	local prevDay, prevP = nil, nil
+
+	for d, p in pairs(hist) do
+		if type(d) == "number" and type(p) == "number" and p > 0 and d >= minDay then
+			sum = sum + p
+			count = count + 1
+			if not minP or p < minP then minP = p end
+			if not maxP or p > maxP then maxP = p end
+			if not latestDay or d > latestDay then
+				prevDay, prevP = latestDay, latestP
+				latestDay, latestP = d, p
+			elseif not prevDay or d > prevDay then
+				prevDay, prevP = d, p
+			end
+		end
+	end
+	if count == 0 then return nil end
+	local avgCopper = math.floor((sum / count) + 0.5)
+	local trendPct = nil
+	if latestP and avgCopper > 0 and count >= 2 then
+		trendPct = math.floor((((latestP - avgCopper) / avgCopper) * 100) + 0.5)
+	elseif latestP and prevP and prevP > 0 then
+		trendPct = math.floor((((latestP - prevP) / prevP) * 100) + 0.5)
+	end
+	return {
+		days = count,
+		avgCopper = avgCopper,
+		minCopper = minP,
+		maxCopper = maxP,
+		latestCopper = latestP,
+		ageDays = latestDay and math.max(0, dayKey - latestDay) or 0,
+		trendPct = trendPct,
+	}
+end
+
+function PluribusHiveAuctionator:ClearPriceHistory()
+	local adb = EnsureDB()
+	adb.priceHistory = {}
+end
+
+-- Favourites, Hidden Items & Posting History helpers
+function PluribusHiveAuctionator:IsFavouriteItem(itemID)
+	itemID = tonumber(itemID)
+	if not itemID then return false end
+	return EnsureDB().favourites[itemID] == true
+end
+
+function PluribusHiveAuctionator:ToggleFavouriteItem(itemID)
+	itemID = tonumber(itemID)
+	if not itemID then return false end
+	local adb = EnsureDB()
+	if adb.favourites[itemID] then
+		adb.favourites[itemID] = nil
+		return false
+	end
+	adb.favourites[itemID] = true
+	return true
+end
+
+function PluribusHiveAuctionator:IsHiddenItem(itemID)
+	itemID = tonumber(itemID)
+	if not itemID then return false end
+	return EnsureDB().hiddenItems[itemID] == true
+end
+
+function PluribusHiveAuctionator:ToggleHiddenItem(itemID)
+	itemID = tonumber(itemID)
+	if not itemID then return false end
+	local adb = EnsureDB()
+	if adb.hiddenItems[itemID] then
+		adb.hiddenItems[itemID] = nil
+		return false
+	end
+	adb.hiddenItems[itemID] = true
+	return true
+end
+
+function PluribusHiveAuctionator:RecordPostingHistory(itemID, unitCopper, stackSize, numStacks, durationCode)
+	itemID = tonumber(itemID)
+	if not itemID then return end
+	EnsureDB().postingHistory[itemID] = {
+		unitCopper = math.max(1, math.floor(tonumber(unitCopper) or 0)),
+		stackSize = math.max(1, math.floor(tonumber(stackSize) or 1)),
+		numStacks = math.max(1, math.floor(tonumber(numStacks) or 1)),
+		duration = tonumber(durationCode) or 2,
+		postedAt = time and time() or 0,
+	}
+end
+
+function PluribusHiveAuctionator:GetPostingHistory(itemID)
+	itemID = tonumber(itemID)
+	if not itemID then return nil end
+	return EnsureDB().postingHistory[itemID]
+end
+
+function PluribusHiveAuctionator:RecordRecentSearch(term)
+	term = tostring(term or ""):match("^%s*(.-)%s*$")
+	if term == "" then return end
+	local adb = EnsureDB()
+	local rec = adb.recentSearches
+	for i = #rec, 1, -1 do
+		if rec[i] == term then
+			table.remove(rec, i)
+		end
+	end
+	table.insert(rec, 1, term)
+	while #rec > 15 do
+		table.remove(rec)
+	end
+end
+
+function PluribusHiveAuctionator:EstimateDeposit(vendorPrice, stackSize, durationCode)
+	vendorPrice = tonumber(vendorPrice) or 0
+	if vendorPrice <= 0 then return 0 end
+	stackSize = math.max(1, tonumber(stackSize) or 1)
+	local mult = 0.15 -- 12h Classic default
+	if durationCode == 2 then mult = 0.30
+	elseif durationCode == 3 then mult = 0.60 end
+	return math.max(1, math.floor(vendorPrice * stackSize * mult))
+end
+
+-- Auctionator-compatible API helper surface for other suite modules
+PluribusHiveAuctionator.API = {
+	GetAuctionPriceByItemID = function(_, itemID)
+		local rec = _G.PluribusHiveAuction and _G.PluribusHiveAuction:GetPrice(itemID)
+		return rec and tonumber(rec.copper) or nil
+	end,
+	GetDisenchantPriceByItemID = function(_, itemID)
+		local de = PluribusHiveAuctionator:CalculateMeanDisenchantValue(itemID)
+		return de and de.meanCopper or nil
+	end,
+	GetVendorPriceByItemID = function(_, itemID)
+		local sell = select(11, PluribusUtils:GetItemInfo(itemID))
+		return tonumber(sell) or nil
+	end,
+	GetPriceHistoryStats = function(_, itemID)
+		return PluribusHiveAuctionator:GetPriceHistoryStats(itemID)
+	end,
+}
 
 -- ============================================================================
 -- DISENCHANT EXPECTED MEAN VALUE ENGINE
@@ -537,7 +752,8 @@ end
 -- AUCTIONATOR SMART UNDERCUT & SELLING MATH
 -- ============================================================================
 function PluribusHiveAuctionator:CalculateUndercutPrice(lowestUnitCopper, marketCopper, vendorCopper, mode)
-	mode = mode or EnsureDB().sellPrefs.undercutMode or "smart"
+	local prefs = EnsureDB().sellPrefs
+	mode = mode or prefs.undercutMode or "smart"
 	lowestUnitCopper = tonumber(lowestUnitCopper) or 0
 	marketCopper = tonumber(marketCopper) or 0
 	vendorCopper = tonumber(vendorCopper) or 0
@@ -546,7 +762,9 @@ function PluribusHiveAuctionator:CalculateUndercutPrice(lowestUnitCopper, market
 	local suggested
 	if base > 0 then
 		if lowestUnitCopper > 0 then
-			if mode == "1c" then
+			if mode == "match" then
+				suggested = base
+			elseif mode == "1c" then
 				suggested = base - 1
 			elseif mode == "1s" then
 				suggested = (base > 100) and (base - 100) or (base - 1)
@@ -567,7 +785,8 @@ function PluribusHiveAuctionator:CalculateUndercutPrice(lowestUnitCopper, market
 			suggested = base
 		end
 	elseif vendorCopper > 0 then
-		suggested = math.floor(vendorCopper * 1.6)
+		local markup = math.max(110, tonumber(prefs.defaultMarkupPct) or 150) / 100
+		suggested = math.floor(vendorCopper * markup)
 	else
 		suggested = 100
 	end
@@ -690,6 +909,8 @@ end
 function PluribusHiveAuctionator:ScanSellableBagItems()
 	local byKey = {}
 	local list = {}
+	local adb = EnsureDB()
+	local filterTxt = tostring(self.sellBagFilter or ""):lower():match("^%s*(.-)%s*$") or ""
 
 	local getNumSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
 	local getInfo = (C_Container and C_Container.GetContainerItemInfo) or nil
@@ -720,44 +941,52 @@ function PluribusHiveAuctionator:ScanSellableBagItems()
 			end
 
 			if itemID and not locked and not IsBagSlotSoulbound(bag, slot) then
-				local name, iLink, iQ, itemLevel, _, _, _, maxStack, equipLoc, iIcon, sellPrice, classID = PluribusUtils:GetItemInfo(link or itemID)
-				quality = quality or iQ or 1
-				-- Skip quest/gray trash unless user specifically searches, keep quality >= 1
-				if quality >= 1 and name then
-					local key = tostring(itemID)
-					local rec = byKey[key]
-					if not rec then
-						local marketRec = _G.PluribusHiveAuction and _G.PluribusHiveAuction:GetPrice(itemID)
-						local marketCopper = marketRec and tonumber(marketRec.copper) or 0
-						local deInfo = self:CalculateMeanDisenchantValue(itemID, quality, itemLevel, equipLoc, classID)
-						rec = {
-							itemID = itemID,
-							name = name,
-							link = link or iLink,
-							icon = icon or iIcon or "Interface\\Icons\\INV_Misc_QuestionMark",
-							quality = quality,
-							itemLevel = itemLevel or 0,
-							equipLoc = equipLoc,
-							classID = classID,
-							maxStack = math.max(1, tonumber(maxStack) or 1),
-							vendorPrice = tonumber(sellPrice) or 0,
-							marketCopper = marketCopper,
-							meanDE = deInfo and deInfo.meanCopper or 0,
-							totalCount = 0,
-							bag = bag,
-							slot = slot,
-							slotCount = count or 1,
-						}
-						byKey[key] = rec
-						list[#list + 1] = rec
+				local isHidden = adb.hiddenItems[itemID] == true
+				if (not isHidden) or self.showHiddenBagItems then
+					local name, iLink, iQ, itemLevel, _, _, _, maxStack, equipLoc, iIcon, sellPrice, classID = PluribusUtils:GetItemInfo(link or itemID)
+					quality = quality or iQ or 1
+					if quality >= 1 and name then
+						if filterTxt == "" or name:lower():find(filterTxt, 1, true) then
+							local key = tostring(itemID)
+							local rec = byKey[key]
+							if not rec then
+								local marketRec = _G.PluribusHiveAuction and _G.PluribusHiveAuction:GetPrice(itemID)
+								local marketCopper = marketRec and tonumber(marketRec.copper) or 0
+								local deInfo = self:CalculateMeanDisenchantValue(itemID, quality, itemLevel, equipLoc, classID)
+								rec = {
+									itemID = itemID,
+									name = name,
+									link = link or iLink,
+									icon = icon or iIcon or "Interface\\Icons\\INV_Misc_QuestionMark",
+									quality = quality,
+									itemLevel = itemLevel or 0,
+									equipLoc = equipLoc,
+									classID = classID,
+									maxStack = math.max(1, tonumber(maxStack) or 1),
+									vendorPrice = tonumber(sellPrice) or 0,
+									marketCopper = marketCopper,
+									meanDE = deInfo and deInfo.meanCopper or 0,
+									isFav = adb.favourites[itemID] == true,
+									isHidden = isHidden,
+									totalCount = 0,
+									bag = bag,
+									slot = slot,
+									slotCount = count or 1,
+								}
+								byKey[key] = rec
+								list[#list + 1] = rec
+							end
+							rec.totalCount = rec.totalCount + (count or 1)
+						end
 					end
-					rec.totalCount = rec.totalCount + (count or 1)
 				end
 			end
 		end
 	end
 
 	table.sort(list, function(a, b)
+		if a.isFav ~= b.isFav then return a.isFav end
+		if a.isHidden ~= b.isHidden then return not a.isHidden end
 		local av = (a.marketCopper or 0) * (a.totalCount or 1)
 		local bv = (b.marketCopper or 0) * (b.totalCount or 1)
 		if av ~= bv then return av > bv end
@@ -766,6 +995,58 @@ function PluribusHiveAuctionator:ScanSellableBagItems()
 	end)
 	self.bagItems = list
 	return list
+end
+
+-- Select any bag item directly (used by Alt+LeftClick in Blizzard bags AND Pluribus Unified Bags!)
+function PluribusHiveAuctionator:SelectBagItemByLocation(bag, slot)
+	if not _G.PluribusHiveAuction or not _G.PluribusHiveAuction.ahOpen then return false end
+	bag = tonumber(bag)
+	slot = tonumber(slot)
+	if not bag or not slot then return false end
+	if IsBagSlotSoulbound(bag, slot) then
+		if _G.PluribusUIFramework then
+			_G.PluribusUIFramework:ShowNotification("|cfff87171Seelengebundene Items können nicht versteigert werden.|r", 2.5)
+		end
+		return false
+	end
+
+	local getID = (C_Container and C_Container.GetContainerItemID) or GetContainerItemID
+	local itemID = getID and getID(bag, slot)
+	if not itemID then return false end
+
+	_G.PluribusHiveAuction:OpenTab("sell")
+	self.sellSubView = "bag"
+	self.sellBagFilter = ""
+	local items = self:ScanSellableBagItems()
+	for _, rec in ipairs(items) do
+		if rec.itemID == itemID then
+			rec.bag = bag
+			rec.slot = slot
+			self:SearchItemForSelling(rec)
+			return true
+		end
+	end
+	return false
+end
+
+function PluribusHiveAuctionator:SelectNextBagItem()
+	local items = self.bagItems or {}
+	if #items == 0 then return false end
+	local curID = self.selectedBagItem and self.selectedBagItem.itemID
+	local nextIdx = 1
+	if curID then
+		for i, rec in ipairs(items) do
+			if rec.itemID == curID then
+				nextIdx = (i % #items) + 1
+				break
+			end
+		end
+	end
+	if items[nextIdx] then
+		self:SearchItemForSelling(items[nextIdx])
+		return true
+	end
+	return false
 end
 
 -- ============================================================================
@@ -854,6 +1135,107 @@ function PluribusHiveAuctionator:DeleteActiveShoppingList()
 		end
 	end
 	return false
+end
+
+function PluribusHiveAuctionator:RenameActiveShoppingList(newName)
+	newName = tostring(newName or ""):match("^%s*(.-)%s*$")
+	if newName == "" then return false end
+	local sl = self:GetActiveShoppingList()
+	if not sl or sl.isVirtualTodo then return false end
+	sl.name = newName
+	return true
+end
+
+-- Export active shopping list in Auctionator-compatible `^` format (ListName^term1^term2...)
+function PluribusHiveAuctionator:ExportActiveShoppingList()
+	local sl = self:GetActiveShoppingList()
+	if not sl then return "" end
+	local parts = { sl.name or "Einkaufsliste" }
+	for _, it in ipairs(sl.items or {}) do
+		local t = tostring(it.term or it.name or ""):gsub("%^", "")
+		if t ~= "" then
+			parts[#parts + 1] = t
+		end
+	end
+	return table.concat(parts, "^")
+end
+
+-- Import either Auctionator `^`-delimited string OR newline-delimited list
+function PluribusHiveAuctionator:ImportShoppingListString(rawText)
+	rawText = tostring(rawText or ""):match("^%s*(.-)%s*$")
+	if rawText == "" then return nil, 0 end
+
+	local listName = nil
+	local terms = {}
+	if rawText:find("^", 1, true) then
+		local startPos = 1
+		local idx = 0
+		while true do
+			local sep = rawText:find("^", startPos, true)
+			local seg = sep and rawText:sub(startPos, sep - 1) or rawText:sub(startPos)
+			seg = seg:match("^%s*(.-)%s*$")
+			idx = idx + 1
+			if idx == 1 and seg ~= "" then
+				listName = seg
+			elseif seg ~= "" then
+				terms[#terms + 1] = seg
+			end
+			if not sep then break end
+			startPos = sep + 1
+		end
+	else
+		for line in rawText:gmatch("[^\r\n]+") do
+			local seg = line:match("^%s*(.-)%s*$")
+			if seg ~= "" then
+				terms[#terms + 1] = seg
+			end
+		end
+	end
+
+	if #terms == 0 then return nil, 0 end
+	local sl = self:CreateShoppingList(listName or ("Import " .. tostring(#EnsureDB().shoppingLists + 1)))
+	if not sl then return nil, 0 end
+	for _, rawTerm in ipairs(terms) do
+		local parsed = self:ParseSearchTerm(rawTerm)
+		table.insert(sl.items, {
+			term = rawTerm,
+			name = parsed.name ~= "" and parsed.name or rawTerm,
+			qty = 1,
+		})
+	end
+	return sl, #terms
+end
+
+-- Seamless bridge from TradeSkill window ("AH Mats" button): adds missing reagents & searches AH
+function PluribusHiveAuctionator:SearchRecipeReagentsInAH(recipeInfo)
+	if not recipeInfo or type(recipeInfo.reagents) ~= "table" then return false end
+	local queue = {}
+	for _, rg in ipairs(recipeInfo.reagents) do
+		local need = math.max(0, (tonumber(rg.count) or 1) - (tonumber(rg.have) or 0))
+		if need > 0 and rg.name and rg.name ~= "" then
+			queue[#queue + 1] = '"' .. tostring(rg.name) .. '"'
+			if rg.itemID and _G.PluribusHiveProfessions and _G.PluribusHiveProfessions.AddNeededMaterial then
+				_G.PluribusHiveProfessions:AddNeededMaterial(rg.itemID, need)
+			end
+		end
+	end
+	if #queue == 0 then
+		if _G.PluribusUIFramework then
+			_G.PluribusUIFramework:ShowNotification("|cff4ade80Du hast bereits alle Materialien für dieses Rezept!|r", 2.5)
+		end
+		return false
+	end
+	if _G.PluribusHiveAuction and _G.PluribusHiveAuction.ahOpen then
+		_G.PluribusHiveAuction:OpenTab("shop")
+		self.shoppingResults = {}
+		self.batchQueue = queue
+		self.batchActive = true
+		self:ProcessNextBatchSearch()
+		return true
+	elseif _G.PluribusUIFramework then
+		_G.PluribusUIFramework:ShowNotification("|cff4ade80Fehlende Materialien zur To-Do Einkaufsliste hinzugefügt (" .. tostring(#queue) .. ").|r", 3)
+	end
+	return true
 end
 
 function PluribusHiveAuctionator:AddTermToActiveShoppingList(rawTerm, itemID, qty)
@@ -1026,22 +1408,130 @@ end
 
 function PluribusHiveAuctionator:ScanOwnerAuctions()
 	self.ownerAuctions = {}
+	self.cancelAuctions = {}
 	if not GetNumAuctionItems then return end
 	local ok, numOwner = pcall(GetNumAuctionItems, "owner")
 	if not ok or not numOwner then return end
 	for i = 1, numOwner do
 		local row = ParseFullClassicAuctionRow("owner", i)
 		if row then
-			local lowest = row.marketCopper or 0
-			local isUndercut = (lowest > 0 and row.unitBuyout > 0 and lowest < row.unitBuyout)
+			local itemKey = tostring(row.itemID or (row.name or ""):lower())
+			local liveInfo = self.undercutByItem and self.undercutByItem[itemKey] or nil
+			local lowestComp = liveInfo and tonumber(liveInfo.lowestCompetitor) or 0
+			local hasBid = (tonumber(row.bidAmount) or 0) > 0
+			local isUndercut = false
+			local liveChecked = false
+			if liveInfo then
+				liveChecked = true
+				if lowestComp > 0 and row.unitBuyout > 0 and lowestComp < row.unitBuyout then
+					isUndercut = true
+				end
+			else
+				local lowest = row.marketCopper or 0
+				if lowest > 0 and row.unitBuyout > 0 and lowest < row.unitBuyout then
+					isUndercut = true
+				end
+			end
+			row.hasBid = hasBid
 			row.isUndercut = isUndercut
+			row.liveChecked = liveChecked
+			row.lowestCompetitor = lowestComp > 0 and lowestComp or (row.marketCopper or 0)
 			self.ownerAuctions[#self.ownerAuctions + 1] = row
+			self.cancelAuctions[#self.cancelAuctions + 1] = row
 		end
 	end
-	table.sort(self.ownerAuctions, function(a, b)
+	local function SortOwner(a, b)
 		if a.isUndercut ~= b.isUndercut then return a.isUndercut end
+		if a.hasBid ~= b.hasBid then return not a.hasBid end
 		return (a.name or "") < (b.name or "")
-	end)
+	end
+	table.sort(self.ownerAuctions, SortOwner)
+	table.sort(self.cancelAuctions, SortOwner)
+end
+
+-- Live Auctionator-style Undercut Scanner across every unique item in your active auctions
+function PluribusHiveAuctionator:StartUndercutScan()
+	if not _G.PluribusHiveAuction or not _G.PluribusHiveAuction.ahOpen then
+		if _G.PluribusUIFramework then
+			_G.PluribusUIFramework:ShowNotification("|cfffbbf24Bitte zuerst das Auktionshaus öffnen.|r", 2.5)
+		end
+		return false
+	end
+	self:ScanOwnerAuctions()
+	local seen = {}
+	local queue = {}
+	for _, row in ipairs(self.cancelAuctions or {}) do
+		local key = tostring(row.itemID or (row.name or ""):lower())
+		if row.name and row.name ~= "" and not seen[key] then
+			seen[key] = true
+			queue[#queue + 1] = { key = key, itemID = row.itemID, name = row.name }
+		end
+	end
+	if #queue == 0 then
+		if _G.PluribusUIFramework then
+			_G.PluribusUIFramework:ShowNotification("|cff94a3b8Keine aktiven eigenen Auktionen zum Prüfen gefunden.|r", 2.5)
+		end
+		self:RefreshActiveView()
+		return false
+	end
+	self.undercutByItem = {}
+	self.undercutQueue = queue
+	self.undercutChecked = 0
+	self.undercutTotal = #queue
+	self.undercutScanActive = true
+	self:QueryNextUndercutItem()
+	self:RefreshActiveView()
+	return true
+end
+
+function PluribusHiveAuctionator:StopUndercutScan()
+	self.undercutScanActive = false
+	self.undercutQueue = {}
+	if self.pendingQueryKind == "undercut" then
+		self.pendingQueryKind = nil
+	end
+	self:ScanOwnerAuctions()
+	self:RefreshActiveView()
+end
+
+function PluribusHiveAuctionator:QueryNextUndercutItem()
+	if not self.undercutScanActive then return end
+	local entry = table.remove(self.undercutQueue, 1)
+	if not entry then
+		self.undercutScanActive = false
+		self.pendingQueryKind = nil
+		self:ScanOwnerAuctions()
+		self:RefreshActiveView()
+		local undercutCnt = 0
+		for _, r in ipairs(self.cancelAuctions or {}) do
+			if r.isUndercut then undercutCnt = undercutCnt + 1 end
+		end
+		if _G.PluribusUIFramework then
+			_G.PluribusUIFramework:ShowNotification(
+				string.format("|cff4ade80Unterboten-Scan fertig:|r %d von %d Auktionen unterboten.", undercutCnt, #(self.cancelAuctions or {})),
+				3.5
+			)
+		end
+		return
+	end
+	self.pendingQueryTarget = entry
+	local filter = self:ParseSearchTerm('"' .. tostring(entry.name) .. '"')
+	self:RunAHQuery(filter, "undercut", 0)
+end
+
+-- Hardware-click-safe 1-click Cancel Next Undercut (respects Bid Protection!)
+function PluribusHiveAuctionator:CancelNextUndercutAuction()
+	self:ScanOwnerAuctions()
+	local protectBids = EnsureDB().sellPrefs.protectBids ~= false
+	for _, row in ipairs(self.cancelAuctions or {}) do
+		if row.isUndercut and (not protectBids or not row.hasBid) then
+			return self:CancelOwnerAuction(row.index, row.name)
+		end
+	end
+	if _G.PluribusUIFramework then
+		_G.PluribusUIFramework:ShowNotification("|cff4ade80Keine abbrechbaren unterbotenen Auktionen mehr vorhanden!|r", 2.5)
+	end
+	return false
 end
 
 -- ============================================================================
@@ -1199,6 +1689,46 @@ function PluribusHiveAuctionator:OnAuctionListUpdate()
 		self.pendingQueryKind = nil
 		self:RefreshSellPriceInputsFromCompetitors()
 		self:RefreshActiveView()
+		return
+	end
+
+	if self.pendingQueryKind == "undercut" and self.undercutScanActive and self.pendingQueryTarget then
+		local target = self.pendingQueryTarget
+		local targetID = tonumber(target.itemID)
+		local targetName = tostring(target.name or ""):lower()
+		local me = (UnitName and UnitName("player")) or ""
+		local lowestComp = 0
+		for i = 1, math.min(numBatch, 300) do
+			local row = ParseFullClassicAuctionRow("list", i)
+			if row and ((targetID and row.itemID == targetID) or row.name:lower() == targetName) then
+				local unitP = (row.unitBuyout > 0 and row.unitBuyout) or row.unitPrice or 0
+				if unitP > 0 and (me == "" or row.owner ~= me) then
+					if lowestComp == 0 or unitP < lowestComp then
+						lowestComp = unitP
+					end
+				end
+			end
+		end
+		self.undercutByItem[target.key] = {
+			lowestCompetitor = lowestComp,
+			checkedAt = time and time() or 0,
+		}
+		if lowestComp > 0 and targetID then
+			self:RecordDailyPrice(targetID, lowestComp)
+		end
+		self.undercutChecked = (self.undercutChecked or 0) + 1
+		self.pendingQueryKind = nil
+		self:ScanOwnerAuctions()
+		self:RefreshActiveView()
+		if C_Timer and C_Timer.After then
+			C_Timer.After(0.38, function()
+				if PluribusHiveAuctionator.undercutScanActive then
+					PluribusHiveAuctionator:QueryNextUndercutItem()
+				end
+			end)
+		else
+			self:QueryNextUndercutItem()
+		end
 		return
 	end
 
@@ -1393,6 +1923,8 @@ function PluribusHiveAuctionator:PostSelectedAuction(unitBuyoutCopper, stackSize
 		local stackBid = math.max(1, math.floor(stackBuyout * bidRatio))
 		local ok, err = pcall(StartAuction, stackBid, stackBuyout, durationCode, stackSize, numStacks)
 		if ok then
+			self:RecordPostingHistory(item.itemID, unitBuyoutCopper, stackSize, numStacks, durationCode)
+			self:RecordDailyPrice(item.itemID, unitBuyoutCopper)
 			if _G.PluribusUIFramework then
 				_G.PluribusUIFramework:ShowNotification(
 					string.format("|cff4ade80Auktion erstellt:|r %dx%d %s à %s", numStacks, stackSize, item.name, PluribusUtils:FormatGold(unitBuyoutCopper)),
@@ -1415,15 +1947,52 @@ function PluribusHiveAuctionator:PostSelectedAuction(unitBuyoutCopper, stackSize
 	return false
 end
 
-function PluribusHiveAuctionator:BuyoutListing(auctionIndex, buyoutCopper, itemName)
+function PluribusHiveAuctionator:BuyoutListing(auctionIndex, buyoutCopper, itemName, skipConfirm)
 	auctionIndex = tonumber(auctionIndex)
 	buyoutCopper = tonumber(buyoutCopper)
 	if not auctionIndex or not buyoutCopper or buyoutCopper <= 0 then return false end
+
+	-- High-price buyout confirmation guard (2-click safety within 4 seconds)
+	local limitGold = tonumber(EnsureDB().shopPrefs.confirmBuyoutGold) or 50
+	if not skipConfirm and limitGold > 0 and buyoutCopper >= (limitGold * 10000) then
+		local now = GetTime and GetTime() or 0
+		local key = tostring(auctionIndex) .. ":" .. tostring(buyoutCopper)
+		if not self.pendingBuyConfirm or self.pendingBuyConfirm.key ~= key or now > (self.pendingBuyConfirm.expiresAt or 0) then
+			self.pendingBuyConfirm = { key = key, expiresAt = now + 4.0 }
+			if _G.PluribusUIFramework then
+				_G.PluribusUIFramework:ShowNotification(
+					"|cfffbbf24Hoher Kaufpreis (" .. PluribusUtils:FormatGold(buyoutCopper) .. ")! Klicke innerhalb von 4s erneut zum Bestätigen.|r",
+					4.0
+				)
+			end
+			return false
+		end
+		self.pendingBuyConfirm = nil
+	end
+
 	if PlaceAuctionBid then
 		local ok = pcall(PlaceAuctionBid, "list", auctionIndex, buyoutCopper)
 		if ok and _G.PluribusUIFramework then
 			_G.PluribusUIFramework:ShowNotification(
 				"|cff4ade80Gekauft:|r " .. tostring(itemName or "Item") .. " (" .. PluribusUtils:FormatGold(buyoutCopper) .. ")",
+				2.5
+			)
+		end
+		return ok
+	end
+	return false
+end
+
+function PluribusHiveAuctionator:PlaceBidOnListing(auctionIndex, minBidCopper, curBidCopper, itemName)
+	auctionIndex = tonumber(auctionIndex)
+	local base = (tonumber(curBidCopper) and tonumber(curBidCopper) > 0) and tonumber(curBidCopper) or (tonumber(minBidCopper) or 0)
+	if not auctionIndex or base <= 0 then return false end
+	local nextBid = (tonumber(curBidCopper) and tonumber(curBidCopper) > 0) and math.max(base + 1, math.floor(base * 1.05)) or base
+	if PlaceAuctionBid then
+		local ok = pcall(PlaceAuctionBid, "list", auctionIndex, nextBid)
+		if ok and _G.PluribusUIFramework then
+			_G.PluribusUIFramework:ShowNotification(
+				"|cff38bdf8Gebot abgegeben:|r " .. tostring(itemName or "Item") .. " (" .. PluribusUtils:FormatGold(nextBid) .. ")",
 				2.5
 			)
 		end
@@ -1449,8 +2018,125 @@ function PluribusHiveAuctionator:CancelOwnerAuction(ownerIndex, itemName)
 end
 
 -- ============================================================================
+-- HOVER TOOLTIP & IMPORT/EXPORT MODAL HELPERS
+-- ============================================================================
+local function ShowAuctionatorItemTooltip(anchor, itemID, link, extraLine)
+	if not GameTooltip then return end
+	GameTooltip:SetOwner(anchor, "ANCHOR_RIGHT")
+	local ok = PluribusUtils and PluribusUtils:SetTooltipItem(GameTooltip, itemID, link)
+	if not ok then
+		GameTooltip:AddLine("Item #" .. tostring(itemID or "?"), 1, 1, 1)
+	end
+	if extraLine and extraLine ~= "" then
+		GameTooltip:AddLine(" ")
+		GameTooltip:AddLine(extraLine, 0.75, 0.88, 1, true)
+	end
+	GameTooltip:Show()
+end
+
+local function ShowDisenchantBreakdownTooltip(anchor, deal)
+	if not GameTooltip or not deal then return end
+	GameTooltip:SetOwner(anchor, "ANCHOR_RIGHT")
+	local ok = PluribusUtils and PluribusUtils:SetTooltipItem(GameTooltip, deal.itemID, deal.link)
+	if not ok then
+		GameTooltip:AddLine(tostring(deal.name or "Item"), 1, 1, 1)
+	end
+	GameTooltip:AddLine(" ")
+	GameTooltip:AddLine("|cffa855f7Entzaubern-Erwartungswert (Classic):|r", 1, 1, 1)
+	for _, dr in ipairs(deal.drops or {}) do
+		GameTooltip:AddDoubleLine(
+			string.format("  %.0f%%  %.1fx %s", (dr.prob or 0) * 100, dr.avg or 1, tostring(dr.name or "?")),
+			string.format("%s/Stk (= %s)", PluribusUtils:FormatGold(dr.unitPrice or 0), PluribusUtils:FormatGold(dr.ev or 0)),
+			0.82, 0.88, 0.96, 0.95, 0.85, 0.45
+		)
+	end
+	GameTooltip:AddDoubleLine("Ø Entzaubern (Brutto):", PluribusUtils:FormatGold(deal.meanDE or 0), 0.75, 0.65, 1, 0.85, 0.70, 1)
+	GameTooltip:AddDoubleLine("Kaufpreis (AH):", PluribusUtils:FormatGold(deal.buyout or 0), 0.95, 0.80, 0.35, 1, 0.92, 0.55)
+	GameTooltip:AddDoubleLine("Erwarteter Gewinn:", string.format("+%s (%d%%)", PluribusUtils:FormatGold(deal.profit or 0), deal.marginPct or 0), 0.3, 0.95, 0.5, 0.3, 0.95, 0.5)
+	GameTooltip:Show()
+end
+
+function PluribusHiveAuctionator:ShowImportExportModal(mode)
+	local UI = _G.PluribusUIFramework
+	if not UI then return end
+	if not self._importExportModal then
+		local m = UI:CreateFrame("PluribusAuctionatorImportExportModal", UIParent, 430, 230, "Einkaufsliste Import / Export", "Auctionator-Format (Name^Item1^Item2) oder zeilenweise")
+		m:SetPoint("CENTER")
+		m:SetFrameStrata("DIALOG")
+
+		local hint = UI:CreateLabel(m, "Export-String kopieren (Strg+C) oder Import-Text einfügen (Strg+V):", 0.78, 0.86, 0.95, "GameFontHighlightSmall")
+		hint:SetPoint("TOPLEFT", m, "TOPLEFT", 14, -46)
+
+		local box = UI:CreateInputBox(m, 400, 110)
+		box:SetPoint("TOPLEFT", hint, "BOTTOMLEFT", 0, -8)
+		if box.SetMultiLine then box:SetMultiLine(true) end
+		m._box = box
+
+		local importBtn = UI:CreateButton(m, "Als neue Liste importieren", 180, 24, function()
+			local txt = m._box:GetText() or ""
+			local sl, cnt = PluribusHiveAuctionator:ImportShoppingListString(txt)
+			if sl then
+				local sv = PluribusHiveAuctionator.views.shop
+				if sv and sv.listDropdown and sv.listDropdown.SetOptions and sv.getListOptions then
+					sv.listDropdown:SetOptions(sv.getListOptions(), EnsureDB().activeListId)
+				end
+				PluribusHiveAuctionator:RefreshActiveView()
+				UI:ShowNotification("|cff4ade80Liste importiert:|r " .. sl.name .. " (" .. tostring(cnt) .. " Einträge)", 3)
+				m:Hide()
+			else
+				UI:ShowNotification("|cfff87171Kein gültiger Listen-Text zum Importieren gefunden.|r", 2.5)
+			end
+		end, true)
+		importBtn:SetPoint("BOTTOMLEFT", m, "BOTTOMLEFT", 14, 14)
+
+		local exportBtn = UI:CreateButton(m, "Aktive Liste laden", 136, 24, function()
+			m._box:SetText(PluribusHiveAuctionator:ExportActiveShoppingList())
+			if m._box.HighlightText then m._box:HighlightText() end
+		end)
+		exportBtn:SetPoint("LEFT", importBtn, "RIGHT", 8, 0)
+
+		local closeBtn = UI:CreateButton(m, "Schließen", 72, 24, function() m:Hide() end)
+		closeBtn:SetPoint("BOTTOMRIGHT", m, "BOTTOMRIGHT", -14, 14)
+
+		self._importExportModal = m
+	end
+	local m = self._importExportModal
+	if mode == "export" then
+		m._box:SetText(self:ExportActiveShoppingList())
+		if m._box.HighlightText then m._box:HighlightText() end
+	else
+		m._box:SetText("")
+	end
+	m:Show()
+end
+
+-- ============================================================================
 -- UNIFORM OBSIDIAN UI VIEWS MOUNTED IN AH DRAWER PANEL
 -- ============================================================================
+function PluribusHiveAuctionator:UpdateSellSummaryLabel()
+	local v = self.views.sell
+	local item = self.selectedBagItem
+	if not v or not v.summaryLbl then return end
+	if not item then
+		v.summaryLbl:SetText("|cff64748bTipp: Alt+Klick auf jedes Taschen-Item wählt es direkt aus.|r")
+		return
+	end
+	local unitCopper = self:GSKToCopper(v.goldBox:GetText(), v.silverBox:GetText(), v.copperBox:GetText())
+	local st = math.max(1, tonumber(v.stackBox:GetText()) or 1)
+	local num = math.max(1, tonumber(v.numStacksBox:GetText()) or 1)
+	local dur = EnsureDB().sellPrefs.duration or 2
+	local totalStack = unitCopper * st
+	local dep = self:EstimateDeposit(item.vendorPrice, st, dur) * num
+	local hist = self:GetPriceHistoryStats(item.itemID)
+	local histTxt = (hist and hist.avgCopper) and ("  |  Ø" .. hist.days .. "T: " .. PluribusUtils:FormatGold(hist.avgCopper)) or ""
+	v.summaryLbl:SetText(string.format(
+		"Stapel: |cfffbbf24%s|r  |  Gebühr: |cff94a3b8~%s|r%s",
+		PluribusUtils:FormatGold(totalStack),
+		PluribusUtils:FormatGold(dep),
+		histTxt
+	))
+end
+
 function PluribusHiveAuctionator:RefreshSellPriceInputsFromCompetitors()
 	local v = self.views.sell
 	local item = self.selectedBagItem
@@ -1463,20 +2149,27 @@ function PluribusHiveAuctionator:RefreshSellPriceInputsFromCompetitors()
 			lowest = p
 		end
 	end
+	local histPost = self:GetPostingHistory(item.itemID)
 	local suggested, floorWarn = self:CalculateUndercutPrice(lowest, item.marketCopper, item.vendorPrice)
+	if lowest == 0 and (item.marketCopper or 0) == 0 and histPost and histPost.unitCopper and histPost.unitCopper > 0 then
+		suggested = histPost.unitCopper
+	end
 	local g, s, c = self:CopperToGSK(suggested)
 	v.goldBox:SetText(tostring(g))
 	v.silverBox:SetText(tostring(s))
 	v.copperBox:SetText(tostring(c))
-	local defStack = math.min(item.maxStack or 1, item.totalCount or 1)
-	local defNum = math.max(1, math.floor((item.totalCount or 1) / math.max(1, defStack)))
+
+	local defStack = (histPost and histPost.stackSize) and math.min(histPost.stackSize, item.maxStack or 1, item.totalCount or 1) or math.min(item.maxStack or 1, item.totalCount or 1)
+	defStack = math.max(1, defStack)
+	local defNum = math.max(1, math.floor((item.totalCount or 1) / defStack))
 	v.stackBox:SetText(tostring(defStack))
 	v.numStacksBox:SetText(tostring(defNum))
 
 	local warnStr = floorWarn and " |cfff87171(Unter Händlerpreis!)|r" or ""
 	local deTip = (item.meanDE and item.meanDE > suggested)
 		and (" |cffa855f7[DE: " .. PluribusUtils:FormatGold(item.meanDE) .. "]|r") or ""
-	v.selectedLbl:SetText(PluribusUtils:GetQualityColor(item.quality) .. tostring(item.name):sub(1, 26) .. "|r x" .. tostring(item.totalCount) .. deTip .. warnStr)
+	v.selectedLbl:SetText(PluribusUtils:GetQualityColor(item.quality) .. tostring(item.name):sub(1, 24) .. "|r x" .. tostring(item.totalCount) .. deTip .. warnStr)
+	self:UpdateSellSummaryLabel()
 end
 
 function PluribusHiveAuctionator:BuildSellView(panel)
@@ -1486,116 +2179,146 @@ function PluribusHiveAuctionator:BuildSellView(panel)
 	container:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -10, 10)
 	container:Hide()
 
-	-- Sub-mode bar: Bag Selling vs My Auctions (Undercut check)
-	local bagModeBtn = UI:CreateButton(container, "Taschen-Verkauf", 142, 22, function()
-		PluribusHiveAuctionator.sellSubView = "bag"
+	-- Row 1: Bag filter + Show Hidden toggle + Scan + Quick Undercut Tab button
+	local bagFilterBox = UI:CreateInputBox(container, 148, 22, function(txt)
+		PluribusHiveAuctionator.sellBagFilter = txt or ""
 		PluribusHiveAuctionator:ScanSellableBagItems()
 		PluribusHiveAuctionator:RefreshActiveView()
-	end, true)
-	bagModeBtn:SetPoint("TOPLEFT", container, "TOPLEFT", 0, 0)
+	end)
+	bagFilterBox:SetPoint("TOPLEFT", container, "TOPLEFT", 0, 0)
 
-	local ownerModeBtn = UI:CreateButton(container, "Unterboten prüfen", 142, 22, function()
-		PluribusHiveAuctionator.sellSubView = "owner"
-		PluribusHiveAuctionator:ScanOwnerAuctions()
+	local showHiddenCB = UI:CreateCheckbox(container, "Ausgebl.", false, function(val)
+		PluribusHiveAuctionator.showHiddenBagItems = val == true
+		PluribusHiveAuctionator:ScanSellableBagItems()
 		PluribusHiveAuctionator:RefreshActiveView()
 	end)
-	ownerModeBtn:SetPoint("LEFT", bagModeBtn, "RIGHT", 6, 0)
+	showHiddenCB:SetPoint("LEFT", bagFilterBox, "RIGHT", 6, 0)
 
-	local refreshBtn = UI:CreateButton(container, "Scan", 88, 22, function()
-		if PluribusHiveAuctionator.sellSubView == "owner" then
-			PluribusHiveAuctionator:ScanOwnerAuctions()
-		else
-			PluribusHiveAuctionator:ScanSellableBagItems()
+	local cancelJumpBtn = UI:CreateButton(container, "Abbrechen", 72, 22, function()
+		if _G.PluribusHiveAuction then
+			_G.PluribusHiveAuction:OpenTab("cancel")
 		end
+	end)
+	cancelJumpBtn:SetPoint("TOPRIGHT", container, "TOPRIGHT", 0, 0)
+
+	local refreshBtn = UI:CreateButton(container, "Scan", 48, 22, function()
+		PluribusHiveAuctionator:ScanSellableBagItems()
 		PluribusHiveAuctionator:RefreshActiveView()
 	end)
-	refreshBtn:SetPoint("LEFT", ownerModeBtn, "RIGHT", 6, 0)
+	refreshBtn:SetPoint("RIGHT", cancelJumpBtn, "LEFT", -4, 0)
 
-	-- Top bag/owner virtual list
+	-- Top bag items virtual list (favourites pinned, hide button, hover tooltip)
 	local bagVList = UI:CreateVirtualScrollList(container, {
 		width = 384,
-		height = 152,
-		rowHeight = 30,
+		height = 132,
+		rowHeight = 28,
 		rowGap = 2,
 		wheelStep = 2,
 		createRow = function(vp, idx, w, h)
 			local row = UI:CreateListRow(vp, w, h, idx, function()
 				if row._bagItem then
 					PluribusHiveAuctionator:SearchItemForSelling(row._bagItem)
-				elseif row._ownerAuction then
-					PluribusHiveAuctionator:CancelOwnerAuction(row._ownerAuction.index, row._ownerAuction.name)
 				end
 			end)
+			row:SetScript("OnEnter", function(selfRow)
+				if selfRow._bagItem then
+					ShowAuctionatorItemTooltip(selfRow, selfRow._bagItem.itemID, selfRow._bagItem.link, "|cff38bdf8Klick: Auswählen & Konkurrenz prüfen|r")
+				end
+			end)
+			row:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+
+			local favBtn = UI:CreateButton(row, "*", 18, 18, function()
+				if row._bagItem and row._bagItem.itemID then
+					PluribusHiveAuctionator:ToggleFavouriteItem(row._bagItem.itemID)
+					PluribusHiveAuctionator:ScanSellableBagItems()
+					PluribusHiveAuctionator:RefreshActiveView()
+				end
+			end)
+			favBtn:SetPoint("LEFT", row, "LEFT", 3, 0)
+			row._favBtn = favBtn
+
 			local ic = row:CreateTexture(nil, "ARTWORK")
-			ic:SetSize(22, 22)
-			ic:SetPoint("LEFT", row, "LEFT", 4, 0)
+			ic:SetSize(20, 20)
+			ic:SetPoint("LEFT", favBtn, "RIGHT", 4, 0)
 			ic:SetTexCoord(0.07, 0.93, 0.07, 0.93)
 			row._ic = ic
 
 			local nameL = UI:CreateLabel(row, "", 1, 1, 1, "GameFontHighlightSmall")
-			nameL:SetPoint("LEFT", ic, "RIGHT", 6, 0)
+			nameL:SetPoint("LEFT", ic, "RIGHT", 5, 0)
 			row._nameL = nameL
 
+			local hideBtn = UI:CreateButton(row, "x", 18, 18, function()
+				if row._bagItem and row._bagItem.itemID then
+					PluribusHiveAuctionator:ToggleHiddenItem(row._bagItem.itemID)
+					PluribusHiveAuctionator:ScanSellableBagItems()
+					PluribusHiveAuctionator:RefreshActiveView()
+				end
+			end)
+			hideBtn:SetPoint("RIGHT", row, "RIGHT", -3, 0)
+			row._hideBtn = hideBtn
+
 			local priceL = UI:CreateLabel(row, "", 1, 1, 1, "GameFontHighlightSmall")
-			priceL:SetPoint("RIGHT", row, "RIGHT", -6, 0)
+			priceL:SetPoint("RIGHT", hideBtn, "LEFT", -6, 0)
 			row._priceL = priceL
 			row:Hide()
 			return row
 		end,
 		bindRow = function(row, item)
+			row._bagItem = item
 			row._ic:SetTexture(item.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
-			if PluribusHiveAuctionator.sellSubView == "owner" then
-				row._bagItem = nil
-				row._ownerAuction = item
-				local tag = item.isUndercut and "|cfff87171[Unterboten - Klick: Abbr.]|r " or "|cff4ade80[OK]|r "
-				row._nameL:SetText(tag .. PluribusUtils:GetQualityColor(item.quality) .. tostring(item.name or ""):sub(1, 20) .. "|r x" .. tostring(item.count or 1))
-				row._priceL:SetText("|cfffbbf24" .. PluribusUtils:FormatGold(item.unitBuyout > 0 and item.unitBuyout or item.unitPrice) .. "|r")
-			else
-				row._ownerAuction = nil
-				row._bagItem = item
-				local deTag = (item.meanDE and item.meanDE > (item.marketCopper or 0) and item.meanDE > 0) and " |cffa855f7[DE!]|r" or ""
-				row._nameL:SetText(PluribusUtils:GetQualityColor(item.quality) .. tostring(item.name or ""):sub(1, 22) .. "|r |cff94a3b8x" .. tostring(item.totalCount) .. "|r" .. deTag)
-				local pTxt = (item.marketCopper and item.marketCopper > 0)
-					and ("|cfffbbf24" .. PluribusUtils:FormatGold(item.marketCopper) .. "|r")
-					or "|cff64748bKein Preis|r"
-				row._priceL:SetText(pTxt)
+			if row._favBtn.SetText then
+				row._favBtn:SetText(item.isFav and "|cfffbbf24*|r" or "|cff64748b*|r")
 			end
+			if row._hideBtn.SetText then
+				row._hideBtn:SetText(item.isHidden and "+" or "x")
+			end
+			local deTag = (item.meanDE and item.meanDE > (item.marketCopper or 0) and item.meanDE > 0) and " |cffa855f7[DE]|r" or ""
+			local hidTag = item.isHidden and "|cff64748b[Ausg.] |r" or ""
+			row._nameL:SetText(hidTag .. PluribusUtils:GetQualityColor(item.quality) .. tostring(item.name or ""):sub(1, 19) .. "|r |cff94a3b8x" .. tostring(item.totalCount) .. "|r" .. deTag)
+			local pTxt = (item.marketCopper and item.marketCopper > 0)
+				and ("|cfffbbf24" .. PluribusUtils:FormatGold(item.marketCopper) .. "|r")
+				or "|cff64748b--|r"
+			row._priceL:SetText(pTxt)
 		end,
 	})
-	bagVList:SetPoint("TOPLEFT", container, "TOPLEFT", 0, -28)
+	bagVList:SetPoint("TOPLEFT", container, "TOPLEFT", 0, -26)
 
 	-- Selected item post controls card
 	local postCard = CreateFrame("Frame", nil, container, BackdropTemplateMixin and "BackdropTemplate" or nil)
-	postCard:SetSize(384, 114)
-	postCard:SetPoint("TOPLEFT", bagVList, "BOTTOMLEFT", 0, -6)
+	postCard:SetSize(384, 124)
+	postCard:SetPoint("TOPLEFT", bagVList, "BOTTOMLEFT", 0, -5)
 	UI:ApplyBackdrop(postCard, 0.08, 0.11, 0.16, 0.96, 0.24, 0.34, 0.48, 0.85)
 
-	local selectedLbl = UI:CreateLabel(postCard, "|cff94a3b8Wähle oben ein Taschen-Item zum Verkaufen|r", 0.9, 0.95, 1, "GameFontHighlightSmall")
-	selectedLbl:SetPoint("TOPLEFT", postCard, "TOPLEFT", 8, -7)
+	local selectedLbl = UI:CreateLabel(postCard, "|cff94a3b8Wähle oben ein Item (oder Alt+Klick in Tasche)|r", 0.9, 0.95, 1, "GameFontHighlightSmall")
+	selectedLbl:SetPoint("TOPLEFT", postCard, "TOPLEFT", 8, -6)
 
-	-- Price G / S / K row
-	local pLbl = UI:CreateLabel(postCard, "Stückpreis:", 0.72, 0.82, 0.94, "GameFontHighlightSmall")
-	pLbl:SetPoint("TOPLEFT", postCard, "TOPLEFT", 8, -28)
+	local function OnPriceInputChange()
+		PluribusHiveAuctionator:UpdateSellSummaryLabel()
+	end
 
-	local goldBox = UI:CreateInputBox(postCard, 48, 20)
+	-- Price G / S / K + Duration row
+	local pLbl = UI:CreateLabel(postCard, "Stück:", 0.72, 0.82, 0.94, "GameFontHighlightSmall")
+	pLbl:SetPoint("TOPLEFT", postCard, "TOPLEFT", 8, -26)
+
+	local goldBox = UI:CreateInputBox(postCard, 48, 20, OnPriceInputChange)
 	goldBox:SetPoint("LEFT", pLbl, "RIGHT", 6, 0)
 	local gLbl = UI:CreateLabel(postCard, "|cfffbbf24g|r", 1, 1, 1, "GameFontHighlightSmall")
-	gLbl:SetPoint("LEFT", goldBox, "RIGHT", 3, 0)
+	gLbl:SetPoint("LEFT", goldBox, "RIGHT", 2, 0)
 
-	local silverBox = UI:CreateInputBox(postCard, 34, 20)
-	silverBox:SetPoint("LEFT", gLbl, "RIGHT", 6, 0)
+	local silverBox = UI:CreateInputBox(postCard, 34, 20, OnPriceInputChange)
+	silverBox:SetPoint("LEFT", gLbl, "RIGHT", 5, 0)
 	local sLbl = UI:CreateLabel(postCard, "|cffcbd5e1s|r", 1, 1, 1, "GameFontHighlightSmall")
-	sLbl:SetPoint("LEFT", silverBox, "RIGHT", 3, 0)
+	sLbl:SetPoint("LEFT", silverBox, "RIGHT", 2, 0)
 
-	local copperBox = UI:CreateInputBox(postCard, 34, 20)
-	copperBox:SetPoint("LEFT", sLbl, "RIGHT", 6, 0)
+	local copperBox = UI:CreateInputBox(postCard, 34, 20, OnPriceInputChange)
+	copperBox:SetPoint("LEFT", sLbl, "RIGHT", 5, 0)
 	local cLbl = UI:CreateLabel(postCard, "|cffd97706k|r", 1, 1, 1, "GameFontHighlightSmall")
-	cLbl:SetPoint("LEFT", copperBox, "RIGHT", 3, 0)
+	cLbl:SetPoint("LEFT", copperBox, "RIGHT", 2, 0)
 
-	-- Duration selector buttons (12h / 24h / 48h)
 	local durBtns = {}
 	local durLabels = { { 1, "12h" }, { 2, "24h" }, { 3, "48h" } }
 	local prevDur = cLbl
+	local curDur = EnsureDB().sellPrefs.duration or 2
 	for _, dInfo in ipairs(durLabels) do
 		local dCode, dText = dInfo[1], dInfo[2]
 		local b = UI:CreateButton(postCard, dText, 34, 20, function()
@@ -1609,45 +2332,68 @@ function PluribusHiveAuctionator:BuildSellView(panel)
 					end
 				end
 			end
+			PluribusHiveAuctionator:UpdateSellSummaryLabel()
 		end)
-		b:SetPoint("LEFT", prevDur, "RIGHT", prevDur == cLbl and 14 or 4, 0)
+		b:SetPoint("LEFT", prevDur, "RIGHT", prevDur == cLbl and 12 or 4, 0)
+		if b.SetBackdropBorderColor and dCode == curDur then
+			b:SetBackdropBorderColor(0.22, 0.74, 0.97, 1)
+		end
 		durBtns[dCode] = b
 		prevDur = b
 	end
 
-	-- Stack Size / Num Stacks / Post Button
+	-- Stack Size / Num Stacks
 	local stLbl = UI:CreateLabel(postCard, "Stapel:", 0.72, 0.82, 0.94, "GameFontHighlightSmall")
-	stLbl:SetPoint("TOPLEFT", postCard, "TOPLEFT", 8, -56)
+	stLbl:SetPoint("TOPLEFT", postCard, "TOPLEFT", 8, -51)
 
-	local stackBox = UI:CreateInputBox(postCard, 40, 20)
+	local stackBox = UI:CreateInputBox(postCard, 40, 20, OnPriceInputChange)
 	stackBox:SetPoint("LEFT", stLbl, "RIGHT", 6, 0)
 
 	local xLbl = UI:CreateLabel(postCard, "x Anzahl:", 0.72, 0.82, 0.94, "GameFontHighlightSmall")
 	xLbl:SetPoint("LEFT", stackBox, "RIGHT", 8, 0)
 
-	local numStacksBox = UI:CreateInputBox(postCard, 40, 20)
+	local numStacksBox = UI:CreateInputBox(postCard, 40, 20, OnPriceInputChange)
 	numStacksBox:SetPoint("LEFT", xLbl, "RIGHT", 6, 0)
 
-	local postBtn = UI:CreateButton(postCard, "Auktion erstellen", 156, 24, function()
+	local maxStackBtn = UI:CreateButton(postCard, "Alle", 38, 20, function()
+		local it = PluribusHiveAuctionator.selectedBagItem
+		if not it then return end
+		local st = math.max(1, tonumber(stackBox:GetText()) or 1)
+		numStacksBox:SetText(tostring(math.max(1, math.floor((it.totalCount or 1) / st))))
+		PluribusHiveAuctionator:UpdateSellSummaryLabel()
+	end)
+	maxStackBtn:SetPoint("LEFT", numStacksBox, "RIGHT", 6, 0)
+
+	-- Stack total + Deposit + 21d avg history summary
+	local summaryLbl = UI:CreateLabel(postCard, "|cff64748bTipp: Alt+Klick auf jedes Taschen-Item wählt es direkt aus.|r", 0.78, 0.86, 0.94, "GameFontHighlightSmall")
+	summaryLbl:SetPoint("TOPLEFT", postCard, "TOPLEFT", 8, -75)
+
+	-- Action buttons row: Auto-Undercut, Skip ("Weiter"), Post Auction
+	local undercutBtn = UI:CreateButton(postCard, "Undercut", 84, 22, function()
+		PluribusHiveAuctionator:RefreshSellPriceInputsFromCompetitors()
+	end)
+	undercutBtn:SetPoint("BOTTOMLEFT", postCard, "BOTTOMLEFT", 8, 6)
+
+	local skipBtn = UI:CreateButton(postCard, "Weiter", 62, 22, function()
+		PluribusHiveAuctionator:SelectNextBagItem()
+	end)
+	skipBtn:SetPoint("LEFT", undercutBtn, "RIGHT", 6, 0)
+
+	local postBtn = UI:CreateButton(postCard, "Auktion erstellen", 156, 22, function()
 		local unitCopper = PluribusHiveAuctionator:GSKToCopper(goldBox:GetText(), silverBox:GetText(), copperBox:GetText())
 		local st = tonumber(stackBox:GetText()) or 1
 		local num = tonumber(numStacksBox:GetText()) or 1
 		PluribusHiveAuctionator:PostSelectedAuction(unitCopper, st, num, EnsureDB().sellPrefs.duration)
 	end, true)
-	postBtn:SetPoint("BOTTOMRIGHT", postCard, "BOTTOMRIGHT", -8, 8)
-
-	local undercutBtn = UI:CreateButton(postCard, "Auto-Undercut", 104, 24, function()
-		PluribusHiveAuctionator:RefreshSellPriceInputsFromCompetitors()
-	end)
-	undercutBtn:SetPoint("BOTTOMLEFT", postCard, "BOTTOMLEFT", 8, 8)
+	postBtn:SetPoint("BOTTOMRIGHT", postCard, "BOTTOMRIGHT", -8, 6)
 
 	-- Live competing auctions list
 	local compLbl = UI:CreateLabel(container, "|cff38bdf8Aktuelle Konkurrenz im AH (Klick zum Unterbieten):|r", 1, 1, 1, "GameFontHighlightSmall")
-	compLbl:SetPoint("TOPLEFT", postCard, "BOTTOMLEFT", 2, -6)
+	compLbl:SetPoint("TOPLEFT", postCard, "BOTTOMLEFT", 2, -5)
 
 	local compVList = UI:CreateVirtualScrollList(container, {
 		width = 384,
-		height = 76,
+		height = 78,
 		rowHeight = 22,
 		rowGap = 2,
 		wheelStep = 2,
@@ -1659,6 +2405,7 @@ function PluribusHiveAuctionator:BuildSellView(panel)
 					goldBox:SetText(tostring(g))
 					silverBox:SetText(tostring(s))
 					copperBox:SetText(tostring(c))
+					PluribusHiveAuctionator:UpdateSellSummaryLabel()
 				end
 			end)
 			local lTxt = UI:CreateLabel(row, "", 1, 1, 1, "GameFontHighlightSmall")
@@ -1682,16 +2429,131 @@ function PluribusHiveAuctionator:BuildSellView(panel)
 
 	self.views.sell = {
 		root = container,
+		bagFilterBox = bagFilterBox,
 		bagVList = bagVList,
 		compVList = compVList,
 		selectedLbl = selectedLbl,
+		summaryLbl = summaryLbl,
 		goldBox = goldBox,
 		silverBox = silverBox,
 		copperBox = copperBox,
 		stackBox = stackBox,
 		numStacksBox = numStacksBox,
-		bagModeBtn = bagModeBtn,
-		ownerModeBtn = ownerModeBtn,
+	}
+	return container
+end
+
+function PluribusHiveAuctionator:BuildCancellingView(panel)
+	local UI = _G.PluribusUIFramework
+	local container = CreateFrame("Frame", nil, panel)
+	container:SetPoint("TOPLEFT", panel, "TOPLEFT", 10, -54)
+	container:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -10, 10)
+	container:Hide()
+
+	local scanBtn = UI:CreateButton(container, "Unterboten-Scan", 142, 24, function()
+		if PluribusHiveAuctionator.undercutScanActive then
+			PluribusHiveAuctionator:StopUndercutScan()
+		else
+			PluribusHiveAuctionator:StartUndercutScan()
+		end
+	end, true)
+	scanBtn:SetPoint("TOPLEFT", container, "TOPLEFT", 0, 0)
+
+	local cancelNextBtn = UI:CreateButton(container, "Nächste abbrechen", 146, 24, function()
+		PluribusHiveAuctionator:CancelNextUndercutAuction()
+	end)
+	cancelNextBtn:SetPoint("LEFT", scanBtn, "RIGHT", 6, 0)
+
+	local refreshBtn = UI:CreateButton(container, "Aktual.", 84, 24, function()
+		PluribusHiveAuctionator:ScanOwnerAuctions()
+		PluribusHiveAuctionator:RefreshActiveView()
+	end)
+	refreshBtn:SetPoint("LEFT", cancelNextBtn, "RIGHT", 6, 0)
+
+	local statusLbl = UI:CreateLabel(container, "|cff94a3b8Starte 'Unterboten-Scan' um alle aktiven Auktionen live zu prüfen.|r", 0.85, 0.90, 0.96, "GameFontHighlightSmall")
+	statusLbl:SetPoint("TOPLEFT", container, "TOPLEFT", 2, -29)
+
+	local protectCB = UI:CreateCheckbox(container, "Gebots-Schutz (Auktionen mit Gebot nicht abbrechen)", EnsureDB().sellPrefs.protectBids ~= false, function(val)
+		EnsureDB().sellPrefs.protectBids = val == true
+	end)
+	protectCB:SetPoint("TOPLEFT", container, "TOPLEFT", 0, -46)
+
+	local cancelVList = UI:CreateVirtualScrollList(container, {
+		width = 384,
+		height = 316,
+		rowHeight = 36,
+		rowGap = 2,
+		wheelStep = 2,
+		createRow = function(vp, idx, w, h)
+			local row = UI:CreateListRow(vp, w, h, idx)
+			row:SetScript("OnEnter", function(selfRow)
+				if selfRow._owner then
+					local extra = selfRow._owner.isUndercut
+						and ("|cfff87171Unterboten! Günstigste Konkurrenz: " .. PluribusUtils:FormatGold(selfRow._owner.lowestCompetitor or 0) .. "/Stk|r")
+						or "|cff4ade80Derzeit günstigstes Angebot.|r"
+					ShowAuctionatorItemTooltip(selfRow, selfRow._owner.itemID, selfRow._owner.link, extra)
+				end
+			end)
+			row:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+
+			local ic = row:CreateTexture(nil, "ARTWORK")
+			ic:SetSize(24, 24)
+			ic:SetPoint("LEFT", row, "LEFT", 4, 0)
+			ic:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+			row._ic = ic
+
+			local topL = UI:CreateLabel(row, "", 1, 1, 1, "GameFontHighlightSmall")
+			topL:SetPoint("TOPLEFT", ic, "TOPRIGHT", 6, 1)
+			row._topL = topL
+
+			local subL = UI:CreateLabel(row, "", 0.72, 0.82, 0.94, "GameFontHighlightSmall")
+			subL:SetPoint("BOTTOMLEFT", ic, "BOTTOMRIGHT", 6, -1)
+			row._subL = subL
+
+			local abbrBtn = UI:CreateButton(row, "Abbr.", 48, 22, function()
+				local o = row._owner
+				if not o then return end
+				if o.hasBid and EnsureDB().sellPrefs.protectBids ~= false then
+					if _G.PluribusUIFramework then
+						_G.PluribusUIFramework:ShowNotification("|cfffbbf24Gebots-Schutz aktiv — diese Auktion hat bereits ein Gebot!|r", 2.5)
+					end
+					return
+				end
+				PluribusHiveAuctionator:CancelOwnerAuction(o.index, o.name)
+			end)
+			abbrBtn:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+			row._abbrBtn = abbrBtn
+			row:Hide()
+			return row
+		end,
+		bindRow = function(row, o)
+			row._owner = o
+			row._ic:SetTexture(o.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+			local badge
+			if o.hasBid then
+				badge = "|cfffbbf24[GEBOT]|r "
+			elseif o.isUndercut then
+				badge = "|cfff87171[UNTERB.]|r "
+			elseif o.liveChecked then
+				badge = "|cff4ade80[BEST]|r "
+			else
+				badge = "|cff94a3b8[?]|r "
+			end
+			row._topL:SetText(badge .. PluribusUtils:GetQualityColor(o.quality) .. tostring(o.name or ""):sub(1, 20) .. "|r x" .. tostring(o.count or 1))
+			local myP = (o.unitBuyout > 0 and o.unitBuyout) or o.unitPrice or 0
+			local compTxt = (o.lowestCompetitor and o.lowestCompetitor > 0)
+				and ("  |  AH: |cfffbbf24" .. PluribusUtils:FormatGold(o.lowestCompetitor) .. "|r") or ""
+			row._subL:SetText("Du: |cffe2e8f0" .. PluribusUtils:FormatGold(myP) .. "/Stk|r" .. compTxt)
+		end,
+	})
+	cancelVList:SetPoint("TOPLEFT", container, "TOPLEFT", 0, -68)
+
+	self.views.cancel = {
+		root = container,
+		scanBtn = scanBtn,
+		cancelNextBtn = cancelNextBtn,
+		statusLbl = statusLbl,
+		cancelVList = cancelVList,
 	}
 	return container
 end
@@ -1703,7 +2565,7 @@ function PluribusHiveAuctionator:BuildShoppingView(panel)
 	container:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -10, 10)
 	container:Hide()
 
-	-- Row 1: Shopping list selector + New / Delete / Search All
+	-- Row 1: List selector + Search All + New + Rename + Import/Export + Delete
 	local listDropdown = nil
 	local function GetListOptions()
 		local adb = EnsureDB()
@@ -1714,41 +2576,58 @@ function PluribusHiveAuctionator:BuildShoppingView(panel)
 		return opts
 	end
 
-	listDropdown = UI:CreateFlatDropdown(container, 174, 22, GetListOptions(), EnsureDB().activeListId, function(key)
+	listDropdown = UI:CreateFlatDropdown(container, 136, 22, GetListOptions(), EnsureDB().activeListId, function(key)
 		EnsureDB().activeListId = key
+		PluribusHiveAuctionator.showRecentSearches = false
 		PluribusHiveAuctionator:RefreshActiveView()
 	end, "Liste wählen")
 	listDropdown:SetPoint("TOPLEFT", container, "TOPLEFT", 0, 0)
 
-	local searchAllBtn = UI:CreateButton(container, "Alle suchen", 76, 22, function()
+	local searchAllBtn = UI:CreateButton(container, "Alle", 42, 22, function()
 		PluribusHiveAuctionator:StartBatchSearchActiveList()
 	end, true)
-	searchAllBtn:SetPoint("LEFT", listDropdown, "RIGHT", 4, 0)
+	searchAllBtn:SetPoint("LEFT", listDropdown, "RIGHT", 3, 0)
 
-	local newListBtn = UI:CreateButton(container, "+ Liste", 56, 22, function()
+	local newListBtn = UI:CreateButton(container, "+Liste", 48, 22, function()
 		local v = PluribusHiveAuctionator.views.shop
 		local txt = v and v.searchBox and v.searchBox:GetText() or ""
 		local name = txt:match("^%s*(.-)%s*$")
-		if name == "" then
-			name = "Liste " .. tostring(#EnsureDB().shoppingLists + 1)
-		end
+		if name == "" then name = "Liste " .. tostring(#EnsureDB().shoppingLists + 1) end
 		PluribusHiveAuctionator:CreateShoppingList(name)
 		if listDropdown.SetOptions then listDropdown:SetOptions(GetListOptions(), EnsureDB().activeListId) end
 		PluribusHiveAuctionator:RefreshActiveView()
 	end)
-	newListBtn:SetPoint("LEFT", searchAllBtn, "RIGHT", 4, 0)
+	newListBtn:SetPoint("LEFT", searchAllBtn, "RIGHT", 3, 0)
 
-	local delListBtn = UI:CreateButton(container, "Entf.", 44, 22, function()
+	local renameBtn = UI:CreateButton(container, "Umben.", 52, 22, function()
+		local v = PluribusHiveAuctionator.views.shop
+		local txt = v and v.searchBox and v.searchBox:GetText() or ""
+		if PluribusHiveAuctionator:RenameActiveShoppingList(txt) then
+			if listDropdown.SetOptions then listDropdown:SetOptions(GetListOptions(), EnsureDB().activeListId) end
+			PluribusHiveAuctionator:RefreshActiveView()
+			UI:ShowNotification("|cff4ade80Liste umbenannt in:|r " .. txt, 2.5)
+		else
+			UI:ShowNotification("|cfffbbf24Neuen Namen ins Suchfeld eingeben (eigene Liste wählen).|r", 2.5)
+		end
+	end)
+	renameBtn:SetPoint("LEFT", newListBtn, "RIGHT", 3, 0)
+
+	local impExpBtn = UI:CreateButton(container, "Imp/Exp", 54, 22, function()
+		PluribusHiveAuctionator:ShowImportExportModal("export")
+	end)
+	impExpBtn:SetPoint("LEFT", renameBtn, "RIGHT", 3, 0)
+
+	local delListBtn = UI:CreateButton(container, "Entf.", 36, 22, function()
 		if PluribusHiveAuctionator:DeleteActiveShoppingList() then
 			if listDropdown.SetOptions then listDropdown:SetOptions(GetListOptions(), EnsureDB().activeListId) end
 			PluribusHiveAuctionator:RefreshActiveView()
 		end
 	end)
-	delListBtn:SetPoint("LEFT", newListBtn, "RIGHT", 4, 0)
+	delListBtn:SetPoint("LEFT", impExpBtn, "RIGHT", 3, 0)
 
-	-- Row 2: Search input + Add to list + Filter toggle + Search button
-	local searchBox = UI:CreateInputBox(container, 198, 22)
-	searchBox:SetPoint("TOPLEFT", container, "TOPLEFT", 0, -28)
+	-- Row 2: Search input + Search + Add to list + Filter + Recent Searches
+	local searchBox = UI:CreateInputBox(container, 162, 22)
+	searchBox:SetPoint("TOPLEFT", container, "TOPLEFT", 0, -26)
 
 	local function BuildCurrentFilter()
 		local v = PluribusHiveAuctionator.views.shop
@@ -1759,6 +2638,8 @@ function PluribusHiveAuctionator:BuildShoppingView(panel)
 			if tonumber(v.minLvlBox:GetText()) then f.minLevel = tonumber(v.minLvlBox:GetText()) end
 			if tonumber(v.maxLvlBox:GetText()) then f.maxLevel = tonumber(v.maxLvlBox:GetText()) end
 			if tonumber(v.minIlvlBox:GetText()) then f.minIlvl = tonumber(v.minIlvlBox:GetText()) end
+			if tonumber(v.maxIlvlBox:GetText()) then f.maxIlvl = tonumber(v.maxIlvlBox:GetText()) end
+			if tonumber(v.minPriceGBox:GetText()) then f.minPrice = math.floor(tonumber(v.minPriceGBox:GetText()) * 10000) end
 			if tonumber(v.maxPriceGBox:GetText()) then f.maxPrice = math.floor(tonumber(v.maxPriceGBox:GetText()) * 10000) end
 			if v.exactChecked then f.exact = true end
 			if v.usableChecked then f.usableOnly = true end
@@ -1767,32 +2648,42 @@ function PluribusHiveAuctionator:BuildShoppingView(panel)
 		return f
 	end
 
-	local goSearchBtn = UI:CreateButton(container, "Suchen", 56, 22, function()
+	local goSearchBtn = UI:CreateButton(container, "Suchen", 52, 22, function()
 		PluribusHiveAuctionator.batchActive = false
+		local rawTxt = searchBox:GetText() or ""
+		if rawTxt:match("%S") then
+			PluribusHiveAuctionator:RecordRecentSearch(rawTxt)
+		end
 		local f = BuildCurrentFilter()
 		PluribusHiveAuctionator:RunAHQuery(f, "shop", 0)
 	end, true)
-	goSearchBtn:SetPoint("LEFT", searchBox, "RIGHT", 4, 0)
+	goSearchBtn:SetPoint("LEFT", searchBox, "RIGHT", 3, 0)
 
-	local addTermBtn = UI:CreateButton(container, "+ Eintrag", 62, 22, function()
+	local addTermBtn = UI:CreateButton(container, "+Eintr.", 50, 22, function()
 		local txt = searchBox:GetText() or ""
 		if txt:match("%S") then
 			PluribusHiveAuctionator:AddTermToActiveShoppingList(txt)
 			PluribusHiveAuctionator:RefreshActiveView()
 		end
 	end)
-	addTermBtn:SetPoint("LEFT", goSearchBtn, "RIGHT", 4, 0)
+	addTermBtn:SetPoint("LEFT", goSearchBtn, "RIGHT", 3, 0)
 
-	local filterToggleBtn = UI:CreateButton(container, "Filter", 52, 22, function()
+	local filterToggleBtn = UI:CreateButton(container, "Filter", 46, 22, function()
 		PluribusHiveAuctionator.showAdvancedFilters = not PluribusHiveAuctionator.showAdvancedFilters
 		PluribusHiveAuctionator:LayoutShoppingLists()
 	end)
-	filterToggleBtn:SetPoint("LEFT", addTermBtn, "RIGHT", 4, 0)
+	filterToggleBtn:SetPoint("LEFT", addTermBtn, "RIGHT", 3, 0)
+
+	local recentBtn = UI:CreateButton(container, "Verlauf", 58, 22, function()
+		PluribusHiveAuctionator.showRecentSearches = not PluribusHiveAuctionator.showRecentSearches
+		PluribusHiveAuctionator:RefreshActiveView()
+	end)
+	recentBtn:SetPoint("LEFT", filterToggleBtn, "RIGHT", 3, 0)
 
 	-- Collapsible Advanced Filters Card
 	local filterCard = CreateFrame("Frame", nil, container, BackdropTemplateMixin and "BackdropTemplate" or nil)
-	filterCard:SetSize(384, 78)
-	filterCard:SetPoint("TOPLEFT", container, "TOPLEFT", 0, -54)
+	filterCard:SetSize(384, 80)
+	filterCard:SetPoint("TOPLEFT", container, "TOPLEFT", 0, -52)
 	UI:ApplyBackdrop(filterCard, 0.08, 0.11, 0.16, 0.96, 0.24, 0.34, 0.48, 0.85)
 	filterCard:Hide()
 
@@ -1804,45 +2695,76 @@ function PluribusHiveAuctionator:BuildShoppingView(panel)
 		belowMarketChecked = false,
 	}
 
-	local catDrop = UI:CreateFlatDropdown(filterCard, 130, 20, FILTER_CATEGORIES, "ALL", function(k)
+	local catDrop = UI:CreateFlatDropdown(filterCard, 118, 20, FILTER_CATEGORIES, "ALL", function(k)
 		shopState.selectedCategory = k
 	end)
 	catDrop:SetPoint("TOPLEFT", filterCard, "TOPLEFT", 6, -6)
 
-	local qualDrop = UI:CreateFlatDropdown(filterCard, 130, 20, FILTER_QUALITIES, -1, function(k)
+	local qualDrop = UI:CreateFlatDropdown(filterCard, 114, 20, FILTER_QUALITIES, -1, function(k)
 		shopState.selectedQuality = tonumber(k) or -1
 	end)
-	qualDrop:SetPoint("LEFT", catDrop, "RIGHT", 6, 0)
+	qualDrop:SetPoint("LEFT", catDrop, "RIGHT", 5, 0)
 
-	local maxPLbl = UI:CreateLabel(filterCard, "Max G:", 0.72, 0.82, 0.94, "GameFontHighlightSmall")
-	maxPLbl:SetPoint("LEFT", qualDrop, "RIGHT", 8, 0)
-	local maxPriceGBox = UI:CreateInputBox(filterCard, 50, 20)
-	maxPriceGBox:SetPoint("LEFT", maxPLbl, "RIGHT", 4, 0)
+	local priceLbl = UI:CreateLabel(filterCard, "G:", 0.72, 0.82, 0.94, "GameFontHighlightSmall")
+	priceLbl:SetPoint("LEFT", qualDrop, "RIGHT", 6, 0)
+	local minPriceGBox = UI:CreateInputBox(filterCard, 44, 20)
+	minPriceGBox:SetPoint("LEFT", priceLbl, "RIGHT", 3, 0)
+	local pDash = UI:CreateLabel(filterCard, "-", 0.72, 0.82, 0.94, "GameFontHighlightSmall")
+	pDash:SetPoint("LEFT", minPriceGBox, "RIGHT", 2, 0)
+	local maxPriceGBox = UI:CreateInputBox(filterCard, 44, 20)
+	maxPriceGBox:SetPoint("LEFT", pDash, "RIGHT", 2, 0)
 
 	local lvlLbl = UI:CreateLabel(filterCard, "Lvl:", 0.72, 0.82, 0.94, "GameFontHighlightSmall")
 	lvlLbl:SetPoint("TOPLEFT", filterCard, "TOPLEFT", 6, -32)
-	local minLvlBox = UI:CreateInputBox(filterCard, 34, 20)
+	local minLvlBox = UI:CreateInputBox(filterCard, 32, 20)
 	minLvlBox:SetPoint("LEFT", lvlLbl, "RIGHT", 4, 0)
 	local dashLbl = UI:CreateLabel(filterCard, "-", 0.72, 0.82, 0.94, "GameFontHighlightSmall")
 	dashLbl:SetPoint("LEFT", minLvlBox, "RIGHT", 2, 0)
-	local maxLvlBox = UI:CreateInputBox(filterCard, 34, 20)
+	local maxLvlBox = UI:CreateInputBox(filterCard, 32, 20)
 	maxLvlBox:SetPoint("LEFT", dashLbl, "RIGHT", 2, 0)
 
-	local ilvlLbl = UI:CreateLabel(filterCard, "Min iLvl:", 0.72, 0.82, 0.94, "GameFontHighlightSmall")
+	local ilvlLbl = UI:CreateLabel(filterCard, "iLvl:", 0.72, 0.82, 0.94, "GameFontHighlightSmall")
 	ilvlLbl:SetPoint("LEFT", maxLvlBox, "RIGHT", 8, 0)
-	local minIlvlBox = UI:CreateInputBox(filterCard, 36, 20)
+	local minIlvlBox = UI:CreateInputBox(filterCard, 32, 20)
 	minIlvlBox:SetPoint("LEFT", ilvlLbl, "RIGHT", 4, 0)
+	local iDash = UI:CreateLabel(filterCard, "-", 0.72, 0.82, 0.94, "GameFontHighlightSmall")
+	iDash:SetPoint("LEFT", minIlvlBox, "RIGHT", 2, 0)
+	local maxIlvlBox = UI:CreateInputBox(filterCard, 32, 20)
+	maxIlvlBox:SetPoint("LEFT", iDash, "RIGHT", 2, 0)
+
+	local resetFilterBtn = UI:CreateButton(filterCard, "Reset", 54, 20, function()
+		shopState.selectedCategory = "ALL"
+		shopState.selectedQuality = -1
+		shopState.exactChecked = false
+		shopState.usableChecked = false
+		shopState.belowMarketChecked = false
+		minLvlBox:SetText("")
+		maxLvlBox:SetText("")
+		minIlvlBox:SetText("")
+		maxIlvlBox:SetText("")
+		minPriceGBox:SetText("")
+		maxPriceGBox:SetText("")
+		if catDrop.SetOptions then catDrop:SetOptions(FILTER_CATEGORIES, "ALL") end
+		if qualDrop.SetOptions then qualDrop:SetOptions(FILTER_QUALITIES, -1) end
+		if PluribusHiveAuctionator.views.shop then
+			local sv = PluribusHiveAuctionator.views.shop
+			if sv.exactCB and sv.exactCB.SetChecked then sv.exactCB:SetChecked(false) end
+			if sv.usableCB and sv.usableCB.SetChecked then sv.usableCB:SetChecked(false) end
+			if sv.dealCB and sv.dealCB.SetChecked then sv.dealCB:SetChecked(false) end
+		end
+	end)
+	resetFilterBtn:SetPoint("RIGHT", filterCard, "RIGHT", -6, -4)
 
 	local exactCB = UI:CreateCheckbox(filterCard, "Exakt", false, function(val) shopState.exactChecked = val end)
-	exactCB:SetPoint("TOPLEFT", filterCard, "TOPLEFT", 6, -54)
+	exactCB:SetPoint("TOPLEFT", filterCard, "TOPLEFT", 6, -56)
 	local usableCB = UI:CreateCheckbox(filterCard, "Benutzbar", false, function(val) shopState.usableChecked = val end)
-	usableCB:SetPoint("LEFT", exactCB, "RIGHT", 58, 0)
+	usableCB:SetPoint("LEFT", exactCB, "RIGHT", 56, 0)
 	local dealCB = UI:CreateCheckbox(filterCard, "Unter Marktpreis", false, function(val) shopState.belowMarketChecked = val end)
-	dealCB:SetPoint("LEFT", usableCB, "RIGHT", 76, 0)
+	dealCB:SetPoint("LEFT", usableCB, "RIGHT", 74, 0)
 
-	-- Active Shopping List / To-Do items virtual list
+	-- Active Shopping List / To-Do / Recent Searches virtual list
 	local listHeaderLbl = UI:CreateLabel(container, "|cff4ade80Aktive Einkaufsliste:|r", 1, 1, 1, "GameFontHighlightSmall")
-	listHeaderLbl:SetPoint("TOPLEFT", container, "TOPLEFT", 2, -56)
+	listHeaderLbl:SetPoint("TOPLEFT", container, "TOPLEFT", 2, -54)
 
 	local listVList = UI:CreateVirtualScrollList(container, {
 		width = 384,
@@ -1853,19 +2775,33 @@ function PluribusHiveAuctionator:BuildShoppingView(panel)
 		createRow = function(vp, idx, w, h)
 			local row = UI:CreateListRow(vp, w, h, idx, function()
 				if row._entry then
-					local f = PluribusHiveAuctionator:ParseSearchTerm(row._entry.term or row._entry.name or "")
+					local raw = row._entry.term or row._entry.name or ""
+					local f = PluribusHiveAuctionator:ParseSearchTerm(raw)
 					if row._entry.isTodo then f.exact = true end
-					searchBox:SetText(row._entry.term or row._entry.name or "")
+					searchBox:SetText(raw)
+					PluribusHiveAuctionator:RecordRecentSearch(raw)
 					PluribusHiveAuctionator.batchActive = false
 					PluribusHiveAuctionator:RunAHQuery(f, "shop", 0)
 				end
 			end)
+			row:SetScript("OnEnter", function(selfRow)
+				if selfRow._entry and selfRow._entry.itemID then
+					ShowAuctionatorItemTooltip(selfRow, selfRow._entry.itemID, selfRow._entry.link, "|cff38bdf8Klick: Sofort im AH suchen|r")
+				end
+			end)
+			row:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+
 			local nameL = UI:CreateLabel(row, "", 1, 1, 1, "GameFontHighlightSmall")
 			nameL:SetPoint("LEFT", row, "LEFT", 6, 0)
 			row._nameL = nameL
 
 			local rmBtn = UI:CreateButton(row, "X", 20, 18, function()
-				if row._entry then
+				if not row._entry then return end
+				if row._entry.isRecent then
+					PluribusHiveAuctionator:AddTermToActiveShoppingList(row._entry.term)
+					PluribusHiveAuctionator.showRecentSearches = false
+					PluribusHiveAuctionator:RefreshActiveView()
+				else
 					PluribusHiveAuctionator:RemoveItemFromActiveShoppingList(row._entryIndex, row._entry.itemID)
 					PluribusHiveAuctionator:RefreshActiveView()
 				end
@@ -1882,23 +2818,30 @@ function PluribusHiveAuctionator:BuildShoppingView(panel)
 		bindRow = function(row, item, dataIdx)
 			row._entry = item
 			row._entryIndex = dataIdx
-			if item.isTodo then
+			if item.isRecent then
+				row._nameL:SetText("|cff94a3b8[Verlauf]|r " .. tostring(item.term or ""):sub(1, 26))
+				row._metaL:SetText("|cff38bdf8Klick: Suchen|r")
+				if row._rmBtn.SetText then row._rmBtn:SetText("+") end
+				row._rmBtn:Show()
+			elseif item.isTodo then
 				local okTag = (item.missing == 0) and "|cff4ade80[OK]|r " or (item.mode == "FARM" and "|cff38bdf8[Farm]|r " or "|cfffbbf24[Kauf]|r ")
 				local qCol = PluribusUtils:GetQualityColor(item.quality or 1)
 				row._nameL:SetText(okTag .. qCol .. tostring(item.name or ""):sub(1, 20) .. "|r")
 				local pStr = (item.marketCopper and item.marketCopper > 0) and (" ~" .. PluribusUtils:FormatGold(item.marketCopper)) or ""
 				row._metaL:SetText(string.format("%d/%d%s", item.owned or 0, item.qty or 1, pStr))
+				if row._rmBtn.SetText then row._rmBtn:SetText("X") end
 				if item.direct then row._rmBtn:Show() else row._rmBtn:Hide() end
 			else
 				row._nameL:SetText("|cffcbd5e1" .. tostring(item.name or item.term or ""):sub(1, 28) .. "|r")
 				row._metaL:SetText(item.qty and ("x" .. tostring(item.qty)) or "")
+				if row._rmBtn.SetText then row._rmBtn:SetText("X") end
 				row._rmBtn:Show()
 			end
 		end,
 	})
 
-	-- Live AH Search Results virtual list
-	local resHeaderLbl = UI:CreateLabel(container, "|cff38bdf8Live AH Ergebnisse (Klick: Sofortkauf / +To-Do):|r", 1, 1, 1, "GameFontHighlightSmall")
+	-- Live AH Search Results virtual list (Bid + Buyout + To-Do + Hover Tooltip)
+	local resHeaderLbl = UI:CreateLabel(container, "|cff38bdf8Live AH Ergebnisse (Bieten / Sofortkauf / +To-Do):|r", 1, 1, 1, "GameFontHighlightSmall")
 
 	local resVList = UI:CreateVirtualScrollList(container, {
 		width = 384,
@@ -1908,29 +2851,49 @@ function PluribusHiveAuctionator:BuildShoppingView(panel)
 		wheelStep = 2,
 		createRow = function(vp, idx, w, h)
 			local row = UI:CreateListRow(vp, w, h, idx)
+			row:SetScript("OnEnter", function(selfRow)
+				if selfRow._res then
+					local r = selfRow._res
+					local extra = string.format("Verkäufer: %s  |  Stapel: x%d", tostring(r.owner or "?"), r.count or 1)
+					if r.deDeal then
+						extra = extra .. string.format("\n|cffa855f7DE Deal! Ø %s (+%s)|r", PluribusUtils:FormatGold(r.deDeal.meanDE), PluribusUtils:FormatGold(r.deDeal.profit))
+					end
+					ShowAuctionatorItemTooltip(selfRow, r.itemID, r.link, extra)
+				end
+			end)
+			row:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+
 			local nameL = UI:CreateLabel(row, "", 1, 1, 1, "GameFontHighlightSmall")
-			nameL:SetPoint("LEFT", row, "LEFT", 6, 0)
+			nameL:SetPoint("LEFT", row, "LEFT", 5, 0)
 			row._nameL = nameL
 
-			local buyBtn = UI:CreateButton(row, "Kauf", 42, 18, function()
+			local buyBtn = UI:CreateButton(row, "Kauf", 38, 18, function()
 				if row._res and row._res.buyout and row._res.buyout > 0 then
 					PluribusHiveAuctionator:BuyoutListing(row._res.index, row._res.buyout, row._res.name)
 				end
 			end, true)
-			buyBtn:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+			buyBtn:SetPoint("RIGHT", row, "RIGHT", -3, 0)
 			row._buyBtn = buyBtn
 
-			local todoBtn = UI:CreateButton(row, "+TD", 32, 18, function()
+			local bidBtn = UI:CreateButton(row, "Biet", 34, 18, function()
+				if row._res then
+					PluribusHiveAuctionator:PlaceBidOnListing(row._res.index, row._res.minBid, row._res.bidAmount, row._res.name)
+				end
+			end)
+			bidBtn:SetPoint("RIGHT", buyBtn, "LEFT", -2, 0)
+			row._bidBtn = bidBtn
+
+			local todoBtn = UI:CreateButton(row, "+TD", 28, 18, function()
 				if row._res and row._res.itemID then
 					PluribusHiveAuctionator:ToggleItemInTodo(row._res.itemID, 20)
 					PluribusHiveAuctionator:RefreshActiveView()
 				end
 			end)
-			todoBtn:SetPoint("RIGHT", buyBtn, "LEFT", -3, 0)
+			todoBtn:SetPoint("RIGHT", bidBtn, "LEFT", -2, 0)
 			row._todoBtn = todoBtn
 
 			local priceL = UI:CreateLabel(row, "", 1, 1, 1, "GameFontHighlightSmall")
-			priceL:SetPoint("RIGHT", todoBtn, "LEFT", -6, 0)
+			priceL:SetPoint("RIGHT", todoBtn, "LEFT", -5, 0)
 			row._priceL = priceL
 			row:Hide()
 			return row
@@ -1938,8 +2901,8 @@ function PluribusHiveAuctionator:BuildShoppingView(panel)
 		bindRow = function(row, r)
 			row._res = r
 			local qCol = PluribusUtils:GetQualityColor(r.quality or 1)
-			local deTag = r.deDeal and " |cffa855f7[DE+]|r" or ""
-			row._nameL:SetText(qCol .. tostring(r.name or ""):sub(1, 17) .. "|r x" .. tostring(r.count or 1) .. deTag)
+			local deTag = r.deDeal and " |cffa855f7[DE]|r" or ""
+			row._nameL:SetText(qCol .. tostring(r.name or ""):sub(1, 14) .. "|r x" .. tostring(r.count or 1) .. deTag)
 			local p = (r.unitBuyout > 0 and r.unitBuyout) or r.unitPrice or 0
 			local pctCol = "|cffcbd5e1"
 			local pctTxt = ""
@@ -1967,7 +2930,12 @@ function PluribusHiveAuctionator:BuildShoppingView(panel)
 		minLvlBox = minLvlBox,
 		maxLvlBox = maxLvlBox,
 		minIlvlBox = minIlvlBox,
+		maxIlvlBox = maxIlvlBox,
+		minPriceGBox = minPriceGBox,
 		maxPriceGBox = maxPriceGBox,
+		exactCB = exactCB,
+		usableCB = usableCB,
+		dealCB = dealCB,
 		selectedCategory = shopState.selectedCategory,
 		selectedQuality = shopState.selectedQuality,
 		exactChecked = shopState.exactChecked,
@@ -1975,7 +2943,6 @@ function PluribusHiveAuctionator:BuildShoppingView(panel)
 		belowMarketChecked = shopState.belowMarketChecked,
 		stateRef = shopState,
 	}
-	-- Sync state getters cleanly
 	self.views.shop.syncState = function()
 		self.views.shop.selectedCategory = shopState.selectedCategory
 		self.views.shop.selectedQuality = shopState.selectedQuality
@@ -1993,15 +2960,15 @@ function PluribusHiveAuctionator:LayoutShoppingLists()
 	if self.showAdvancedFilters then
 		v.filterCard:Show()
 		v.listHeaderLbl:ClearAllPoints()
-		v.listHeaderLbl:SetPoint("TOPLEFT", v.filterCard, "BOTTOMLEFT", 2, -6)
+		v.listHeaderLbl:SetPoint("TOPLEFT", v.filterCard, "BOTTOMLEFT", 2, -5)
 		v.listVList:SetHeight(98)
 		v.resVList:SetHeight(112)
 	else
 		v.filterCard:Hide()
 		v.listHeaderLbl:ClearAllPoints()
-		v.listHeaderLbl:SetPoint("TOPLEFT", v.root, "TOPLEFT", 2, -56)
+		v.listHeaderLbl:SetPoint("TOPLEFT", v.root, "TOPLEFT", 2, -54)
 		v.listVList:SetHeight(136)
-		v.resVList:SetHeight(150)
+		v.resVList:SetHeight(152)
 	end
 	v.listVList:ClearAllPoints()
 	v.listVList:SetPoint("TOPLEFT", v.listHeaderLbl, "BOTTOMLEFT", -2, -3)
@@ -2018,7 +2985,7 @@ function PluribusHiveAuctionator:BuildDisenchantView(panel)
 	container:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -10, 10)
 	container:Hide()
 
-	local scanBtn = UI:CreateButton(container, "Live AH Entzauber-Scan", 170, 24, function()
+	local scanBtn = UI:CreateButton(container, "Live AH Entzauber-Scan", 168, 24, function()
 		if PluribusHiveAuctionator.deLiveScanActive then
 			PluribusHiveAuctionator:StopLiveDisenchantScan()
 		else
@@ -2027,7 +2994,7 @@ function PluribusHiveAuctionator:BuildDisenchantView(panel)
 	end, true)
 	scanBtn:SetPoint("TOPLEFT", container, "TOPLEFT", 0, 0)
 
-	local cacheBtn = UI:CreateButton(container, "Cache prüfen", 104, 24, function()
+	local cacheBtn = UI:CreateButton(container, "Cache prüfen", 98, 24, function()
 		PluribusHiveAuctionator:ScanCachedDisenchantDeals()
 		PluribusHiveAuctionator:RefreshActiveView()
 	end)
@@ -2040,12 +3007,37 @@ function PluribusHiveAuctionator:BuildDisenchantView(panel)
 	end)
 	cutCB:SetPoint("LEFT", cacheBtn, "RIGHT", 8, 0)
 
-	local statusLbl = UI:CreateLabel(container, "|cffa855f7Zeigt Items, die günstiger sind als ihr mittlerer Entzauberungswert.|r", 0.8, 0.85, 0.95, "GameFontHighlightSmall")
-	statusLbl:SetPoint("TOPLEFT", container, "TOPLEFT", 2, -30)
+	-- Row 2: Min Profit (Silver) & Min Margin (%) inline filters
+	local mpLbl = UI:CreateLabel(container, "Min Gewinn (s):", 0.72, 0.82, 0.94, "GameFontHighlightSmall")
+	mpLbl:SetPoint("TOPLEFT", container, "TOPLEFT", 2, -31)
+	local minProfSBox = UI:CreateInputBox(container, 40, 20)
+	minProfSBox:SetPoint("LEFT", mpLbl, "RIGHT", 4, 0)
+	minProfSBox:SetText(tostring(math.floor((EnsureDB().dePrefs.minProfitCopper or 100) / 100)))
+
+	local mmLbl = UI:CreateLabel(container, "Min Marge (%):", 0.72, 0.82, 0.94, "GameFontHighlightSmall")
+	mmLbl:SetPoint("LEFT", minProfSBox, "RIGHT", 10, 0)
+	local minMargBox = UI:CreateInputBox(container, 36, 20)
+	minMargBox:SetPoint("LEFT", mmLbl, "RIGHT", 4, 0)
+	minMargBox:SetText(tostring(EnsureDB().dePrefs.minMarginPct or 5))
+
+	local applyDeBtn = UI:CreateButton(container, "Filter anwenden", 100, 20, function()
+		local sVal = math.max(0, tonumber(minProfSBox:GetText()) or 0)
+		local mVal = math.max(0, tonumber(minMargBox:GetText()) or 0)
+		EnsureDB().dePrefs.minProfitCopper = math.floor(sVal * 100)
+		EnsureDB().dePrefs.minMarginPct = math.floor(mVal)
+		PluribusHiveAuctionator:ScanCachedDisenchantDeals()
+		PluribusHiveAuctionator:RefreshActiveView()
+	end)
+	applyDeBtn:SetPoint("RIGHT", container, "RIGHT", 0, 0)
+	applyDeBtn:ClearAllPoints()
+	applyDeBtn:SetPoint("LEFT", minMargBox, "RIGHT", 10, 0)
+
+	local statusLbl = UI:CreateLabel(container, "|cffa855f7Zeigt Items unter ihrem mittleren Entzauberungswert (Maus: Details).|r", 0.8, 0.85, 0.95, "GameFontHighlightSmall")
+	statusLbl:SetPoint("TOPLEFT", container, "TOPLEFT", 2, -55)
 
 	local deVList = UI:CreateVirtualScrollList(container, {
 		width = 384,
-		height = 336,
+		height = 314,
 		rowHeight = 40,
 		rowGap = 2,
 		wheelStep = 2,
@@ -2055,6 +3047,13 @@ function PluribusHiveAuctionator:BuildDisenchantView(panel)
 					_G.PluribusHiveAuction:SearchNativeAH(row._deal.name)
 				end
 			end)
+			row:SetScript("OnEnter", function(selfRow)
+				if selfRow._deal then
+					ShowDisenchantBreakdownTooltip(selfRow, selfRow._deal)
+				end
+			end)
+			row:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+
 			local topL = UI:CreateLabel(row, "", 1, 1, 1, "GameFontHighlightSmall")
 			topL:SetPoint("TOPLEFT", row, "TOPLEFT", 6, -4)
 			local subL = UI:CreateLabel(row, "", 0.72, 0.82, 0.94, "GameFontHighlightSmall")
@@ -2098,13 +3097,15 @@ function PluribusHiveAuctionator:BuildDisenchantView(panel)
 			end
 		end,
 	})
-	deVList:SetPoint("TOPLEFT", container, "TOPLEFT", 0, -48)
+	deVList:SetPoint("TOPLEFT", container, "TOPLEFT", 0, -72)
 
 	self.views.de = {
 		root = container,
 		scanBtn = scanBtn,
 		statusLbl = statusLbl,
 		deVList = deVList,
+		minProfSBox = minProfSBox,
+		minMargBox = minMargBox,
 	}
 	return container
 end
@@ -2114,6 +3115,7 @@ function PluribusHiveAuctionator:AttachToPanel(panel)
 	panel._plbAuctionatorBuilt = true
 	self:BuildSellView(panel)
 	self:BuildShoppingView(panel)
+	self:BuildCancellingView(panel)
 	self:BuildDisenchantView(panel)
 end
 
@@ -2134,6 +3136,10 @@ function PluribusHiveAuctionator:ShowMode(mode)
 	elseif mode == "shop" and self.views.shop then
 		self.views.shop.root:Show()
 		self:RefreshActiveView()
+	elseif mode == "cancel" and self.views.cancel then
+		self.views.cancel.root:Show()
+		self:ScanOwnerAuctions()
+		self:RefreshActiveView()
 	elseif mode == "de" and self.views.de then
 		self.views.de.root:Show()
 		self:ScanCachedDisenchantDeals()
@@ -2147,6 +3153,7 @@ function PluribusHiveAuctionator:OpenShoppingForItem(itemName)
 	local v = self.views.shop
 	if v and v.searchBox and itemName and itemName ~= "" then
 		v.searchBox:SetText(itemName)
+		self:RecordRecentSearch(itemName)
 		local f = self:ParseSearchTerm('"' .. tostring(itemName) .. '"')
 		self:RunAHQuery(f, "shop", 0)
 	end
@@ -2156,34 +3163,63 @@ end
 function PluribusHiveAuctionator:RefreshActiveView()
 	if self.activeMode == "sell" and self.views.sell then
 		local v = self.views.sell
-		if self.sellSubView == "owner" then
-			v.bagVList:SetData(self.ownerAuctions or {}, false)
-		else
-			v.bagVList:SetData(self.bagItems or {}, false)
-		end
+		v.bagVList:SetData(self.bagItems or {}, false)
 		v.compVList:SetData(self.competingListings or {}, false)
+		self:UpdateSellSummaryLabel()
+	elseif self.activeMode == "cancel" and self.views.cancel then
+		local v = self.views.cancel
+		local list = self.cancelAuctions or {}
+		local totalVal, undercutCnt = 0, 0
+		for _, o in ipairs(list) do
+			totalVal = totalVal + ((o.buyout and o.buyout > 0) and o.buyout or (o.minBid or 0))
+			if o.isUndercut then undercutCnt = undercutCnt + 1 end
+		end
+		if v.scanBtn and v.scanBtn.SetText then
+			v.scanBtn:SetText(self.undercutScanActive and "Scan stoppen" or "Unterboten-Scan")
+		end
+		if self.undercutScanActive then
+			v.statusLbl:SetText(string.format(
+				"|cff38bdf8Prüfe %d/%d Items...|r  Unterboten: |cfff87171%d|r  |  Wert: |cfffbbf24%s|r",
+				self.undercutChecked or 0, self.undercutTotal or 0, undercutCnt, PluribusUtils:FormatGold(totalVal)
+			))
+		else
+			v.statusLbl:SetText(string.format(
+				"Aktiv: |cffe2e8f0%d|r  |  Unterboten: |cfff87171%d|r  |  Gesamtwert: |cfffbbf24%s|r",
+				#list, undercutCnt, PluribusUtils:FormatGold(totalVal)
+			))
+		end
+		v.cancelVList:SetData(list, false)
 	elseif self.activeMode == "shop" and self.views.shop then
 		local v = self.views.shop
 		if v.syncState then v.syncState() end
-		local sl = self:GetActiveShoppingList()
-		local items = (sl and sl.items) or {}
-		if sl and sl.isVirtualTodo then
-			local remCost = 0
-			local remCount = 0
-			for _, it in ipairs(items) do
-				if (it.missing or 0) > 0 and it.mode ~= "FARM" then
-					remCount = remCount + 1
-					remCost = remCost + (it.missing * (it.marketCopper or 0))
-				end
+		if self.showRecentSearches then
+			local recRows = {}
+			for _, term in ipairs(EnsureDB().recentSearches or {}) do
+				recRows[#recRows + 1] = { term = term, name = term, isRecent = true }
 			end
-			v.listHeaderLbl:SetText(string.format(
-				"|cff4ade80★ To-Do Liste (Live):|r %d offen |cfffbbf24(~%s)|r",
-				remCount, PluribusUtils:FormatGold(remCost)
-			))
+			v.listHeaderLbl:SetText("|cff38bdf8Letzte Suchen (" .. tostring(#recRows) .. ")|r |cff94a3b8(+ fügt zur Liste hinzu)|r")
+			v.listVList:SetData(recRows, false)
 		else
-			v.listHeaderLbl:SetText("|cff38bdf8Einkaufsliste:|r " .. tostring(sl and sl.name or "") .. " (" .. tostring(#items) .. ")")
+			local sl = self:GetActiveShoppingList()
+			local items = (sl and sl.items) or {}
+			if sl and sl.isVirtualTodo then
+				local remCost = 0
+				local remCount = 0
+				for _, it in ipairs(items) do
+					if (it.missing or 0) > 0 and it.mode ~= "FARM" then
+						remCount = remCount + 1
+						remCost = remCost + (it.missing * (it.marketCopper or 0))
+					end
+				end
+				v.listHeaderLbl:SetText(string.format(
+					"|cff4ade80★ To-Do Liste (Live):|r %d offen |cfffbbf24(~%s)|r",
+					remCount, PluribusUtils:FormatGold(remCost)
+				))
+			else
+				v.listHeaderLbl:SetText("|cff38bdf8Einkaufsliste:|r " .. tostring(sl and sl.name or "") .. " (" .. tostring(#items) .. ")")
+			end
+			v.listVList:SetData(items, false)
 		end
-		v.listVList:SetData(items, false)
 		v.resVList:SetData(self.shoppingResults or {}, false)
 	elseif self.activeMode == "de" and self.views.de then
 		local v = self.views.de
@@ -2200,12 +3236,32 @@ function PluribusHiveAuctionator:RefreshActiveView()
 end
 
 -- ============================================================================
--- INITIALIZATION & LIVE EVENT SYNC
+-- INITIALIZATION, TAINT-FREE BAG ALT+CLICK HOOK & LIVE EVENT SYNC
 -- ============================================================================
+function PluribusHiveAuctionator:InstallBlizzardBagHook()
+	if self._bagHookInstalled or not hooksecurefunc then return end
+	if _G.ContainerFrameItemButton_OnModifiedClick then
+		self._bagHookInstalled = true
+		pcall(hooksecurefunc, "ContainerFrameItemButton_OnModifiedClick", function(btn, button)
+			if button == "LeftButton" and IsAltKeyDown and IsAltKeyDown() then
+				if _G.PluribusHiveAuction and _G.PluribusHiveAuction.ahOpen and btn and btn.GetParent and btn.GetID then
+					local parent = btn:GetParent()
+					local bag = parent and parent.GetID and parent:GetID()
+					local slot = btn:GetID()
+					if bag ~= nil and slot ~= nil then
+						PluribusHiveAuctionator:SelectBagItemByLocation(bag, slot)
+					end
+				end
+			end
+		end)
+	end
+end
+
 function PluribusHiveAuctionator:Initialize()
 	if self.initialized then return end
 	self.initialized = true
 	EnsureDB()
+	self:InstallBlizzardBagHook()
 
 	-- Seamless To-Do List live sync!
 	if _G.PluribusMessaging and _G.PluribusMessaging.Subscribe then
@@ -2226,7 +3282,7 @@ function PluribusHiveAuctionator:Initialize()
 				PluribusHiveAuctionator:OnAuctionListUpdate()
 			end
 		elseif event == "AUCTION_OWNED_LIST_UPDATE" then
-			if PluribusHiveAuctionator.activeMode == "sell" and PluribusHiveAuctionator.sellSubView == "owner" then
+			if PluribusHiveAuctionator.activeMode == "cancel" then
 				PluribusHiveAuctionator:ScanOwnerAuctions()
 				PluribusHiveAuctionator:RefreshActiveView()
 			end
@@ -2239,8 +3295,10 @@ function PluribusHiveAuctionator:Initialize()
 			end
 		elseif event == "AUCTION_HOUSE_CLOSED" then
 			PluribusHiveAuctionator.deLiveScanActive = false
+			PluribusHiveAuctionator.undercutScanActive = false
 			PluribusHiveAuctionator.batchActive = false
 			PluribusHiveAuctionator.pendingQueryKind = nil
+			PluribusHiveAuctionator.pendingBuyConfirm = nil
 		end
 	end)
 end

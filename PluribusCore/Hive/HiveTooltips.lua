@@ -1,7 +1,15 @@
--- PluribusHive Item & Unit (Mob/NPC Quest) Tooltips Integration
+-- ============================================================================
+-- Pluribus Entity Tips (HiveTooltips) — Item, Unit, Spell & Aura Inspector
 -- Multi-API hooks for Warcraft Forever 1.60.1 (TooltipDataProcessor + OnTooltipSetItem/Unit + direct Set* hooks)
--- Displays on Items: You/Alts/Guild Bag+Bank counts, Guild Profession Needs, AH Market Price, Hive DB & GearAdvisor
--- Displays on Mobs/NPCs: Available Quests they give (!), Ready Turn-Ins (?), and Active Quest Objectives (• 3/10)
+-- Displays on Items: You/Alts/Guild Bag+Bank counts, Guild Profession Needs, AH Market Price,
+--                    Hive DB, GearAdvisor, and idTip (ItemID, EnchantID, iLvl, Stack, IconID)
+-- Displays on Mobs/NPCs: Questie objectives, NPC ID, and WowheadDB info
+-- Displays on Spells/Auras: Spell ID & WowheadDB spell summary
+--
+-- Credits & Community Inspiration:
+--   - idTip (by Silverwind) for item/spell/NPC/enchant/icon tooltip ID inspection
+--   - Questie, Auctionator, AtlasLootClassic, and Sharpie's Gear Judge for contextual overlays
+-- ============================================================================
 
 PluribusHiveTooltips = {
 	initialized = false,
@@ -9,6 +17,7 @@ PluribusHiveTooltips = {
 	_lastObjSnapshot = {},
 }
 _G.PluribusHiveTooltips = PluribusHiveTooltips
+_G.PluribusEntityTips = PluribusHiveTooltips
 
 local function L(key, ...)
 	if _G.PluribusL and _G.PluribusL.Get then
@@ -40,7 +49,7 @@ local function TooltipAlreadyHasPluribus(tooltip)
 	for i = math.max(1, num - 12), num do
 		local leftFS = _G[name .. "TextLeft" .. i]
 		local txt = leftFS and leftFS.GetText and leftFS:GetText()
-		if type(txt) == "string" and (txt:find("AH Price:", 1, true) or txt:find("Hive Bags:", 1, true) or txt:find("GearAdvisor:", 1, true)) then
+		if type(txt) == "string" and (txt:find("AH Price:", 1, true) or txt:find("Hive Bags:", 1, true) or txt:find("GearAdvisor:", 1, true) or txt:find("AtlasLoot:", 1, true)) then
 			return true
 		end
 	end
@@ -468,10 +477,45 @@ function PluribusHiveTooltips:EnrichUnitTooltip(tooltip, unitToken, explicitGUID
 		unit = "mouseover"
 	end
 
-	-- Never annotate player characters with mob quest info
+	-- For player characters: enrich with Guild Roster Manager (GRM) Main/Alt, Join Date, Note & Ban-List info (never mob quests!)
 	if unit and UnitIsPlayer then
 		local okP, isPlayer = pcall(UnitIsPlayer, unit)
-		if okP and isPlayer then return end
+		if okP and isPlayer then
+			if _G.PluribusHiveGRM and _G.PluribusHiveGRM.GetPlayerTooltipLines and UnitName then
+				local okN, pName = pcall(UnitName, unit)
+				if okN and type(pName) == "string" and pName ~= "" then
+					-- Guard against duplicate GRM injection on same tooltip pass
+					local alreadyGRM = false
+					if tooltip.GetName and tooltip.NumLines then
+						local tName = tooltip:GetName()
+						local num = tooltip:NumLines() or 0
+						for i = math.max(1, num - 10), num do
+							local fs = _G[tName .. "TextLeft" .. i]
+							local txt = fs and fs.GetText and fs:GetText()
+							if type(txt) == "string" and (txt:find("GRM Gilde:", 1, true) or txt:find("GRM BAN-LISTE:", 1, true) or txt:find("GRM Main:", 1, true)) then
+								alreadyGRM = true
+								break
+							end
+						end
+					end
+					if not alreadyGRM then
+						self._enrichingUnit = true
+						pcall(function()
+							local gLines = _G.PluribusHiveGRM:GetPlayerTooltipLines(pName)
+							if gLines and #gLines > 0 then
+								tooltip:AddLine(" ")
+								for _, ln in ipairs(gLines) do
+									tooltip:AddDoubleLine(ln.left, ln.right, 1, 1, 1, 1, 1, 1)
+								end
+								tooltip:Show()
+							end
+						end)
+						self._enrichingUnit = false
+					end
+				end
+			end
+			return
+		end
 	end
 
 	local unitName = nil
@@ -502,9 +546,13 @@ function PluribusHiveTooltips:EnrichUnitTooltip(tooltip, unitToken, explicitGUID
 	self._enrichingUnit = true
 	local okErr = pcall(function()
 		local starts, ends, objectives = PluribusHiveTooltips:GetUnitQuestInfo(unitName, npcID)
-		if #starts == 0 and #ends == 0 and #objectives == 0 then return end
+		local showNpcId = (cfg.showIdTip ~= false and cfg.showIdTipNpc ~= false and npcID and npcID > 0)
+		if #starts == 0 and #ends == 0 and #objectives == 0 and not showNpcId then return end
 
 		tooltip:AddLine(" ")
+		if showNpcId then
+			tooltip:AddDoubleLine("|cff64748bNPC ID:|r", "|cffcbd5e1" .. tostring(npcID) .. "|r", 1, 1, 1, 1, 1, 1)
+		end
 		local maxPerSection = 4
 		for i, q in ipairs(ends) do
 			if i > maxPerSection then break end
@@ -766,7 +814,7 @@ function PluribusHiveTooltips:_DoEnrichItemTooltip(tooltip, itemID, stackCount, 
 		end
 	end
 
-	-- 3. Guild-Synced AH Market Price (always displays unit + stack price, or vendor/scan status)
+	-- 3. Guild-Synced AH Market Price, Price History, Vendor & Mean Disenchant Value (Auctionator parity)
 	if cfg.showTooltipPrices ~= false and _G.PluribusHiveAuction then
 		local price = _G.PluribusHiveAuction:GetPrice(itemID)
 		local qty = tonumber(stackCount) or 1
@@ -789,17 +837,35 @@ function PluribusHiveTooltips:_DoEnrichItemTooltip(tooltip, itemID, stackCount, 
 				right = "|cff94a3b8Open AH to auto-scan|r",
 			})
 		end
-		-- Also show Vendor Sell Value if item has one (handy for vendor-vs-AH decisions)
-		local sellPrice = select(11, PluribusUtils:GetItemInfo(itemID))
-		if tonumber(sellPrice) and tonumber(sellPrice) > 0 then
-			local vQty = (qty > 1) and (" |cff94a3b8(x" .. qty .. ": " .. PluribusUtils:FormatGold(sellPrice * qty) .. ")|r") or ""
-			table.insert(lines, {
-				left = "|cff94a3b8Vendor:|r",
-				right = "|cffcbd5e1" .. PluribusUtils:FormatGold(sellPrice) .. "|r" .. vQty,
-			})
+		-- Price History (multi-day average & trend %)
+		if cfg.showTooltipPriceHistory ~= false and _G.PluribusHiveAuctionator and _G.PluribusHiveAuctionator.GetPriceHistoryStats then
+			local hist = _G.PluribusHiveAuctionator:GetPriceHistoryStats(itemID)
+			if hist and hist.avgCopper and hist.avgCopper > 0 and hist.days >= 1 then
+				local trendStr = ""
+				if hist.trendPct ~= nil then
+					local tCol = (hist.trendPct < 0) and "|cff4ade80" or (hist.trendPct > 0 and "|cfff87171" or "|cff94a3b8")
+					local tSign = (hist.trendPct > 0) and "+" or ""
+					trendStr = string.format(" %s(%s%d%%)|r", tCol, tSign, hist.trendPct)
+				end
+				table.insert(lines, {
+					left = "|cff93c5fdAH Verlauf:|r",
+					right = string.format("|cffcbd5e1Ø%dT %s|r%s", hist.days, PluribusUtils:FormatGold(hist.avgCopper), trendStr),
+				})
+			end
 		end
-		-- Show Mean Disenchant Value for equippable green/blue/epic items
-		if _G.PluribusHiveAuctionator and _G.PluribusHiveAuctionator.CalculateMeanDisenchantValue then
+		-- Vendor Sell Value (unit + stack)
+		if cfg.showTooltipVendor ~= false then
+			local sellPrice = select(11, PluribusUtils:GetItemInfo(itemID))
+			if tonumber(sellPrice) and tonumber(sellPrice) > 0 then
+				local vQty = (qty > 1) and (" |cff94a3b8(x" .. qty .. ": " .. PluribusUtils:FormatGold(sellPrice * qty) .. ")|r") or ""
+				table.insert(lines, {
+					left = "|cff94a3b8Vendor:|r",
+					right = "|cffcbd5e1" .. PluribusUtils:FormatGold(sellPrice) .. "|r" .. vQty,
+				})
+			end
+		end
+		-- Mean Disenchant Value for equippable green/blue/epic items
+		if cfg.showTooltipDisenchant ~= false and _G.PluribusHiveAuctionator and _G.PluribusHiveAuctionator.CalculateMeanDisenchantValue then
 			local deInfo = _G.PluribusHiveAuctionator:CalculateMeanDisenchantValue(itemID)
 			if deInfo and deInfo.meanCopper and deInfo.meanCopper > 0 then
 				local dealTag = (price and price.copper and price.copper > 0 and price.copper < deInfo.meanCopper)
@@ -820,7 +886,44 @@ function PluribusHiveTooltips:_DoEnrichItemTooltip(tooltip, itemID, stackCount, 
 		})
 	end
 
-	-- 4. Wowhead / Guild P2P Network Game Data (on-demand P2P lookup on miss)
+	-- 4. AtlasLoot Drop Source & Multi-List Wishlist Indicator
+	if _G.PluribusHiveAtlasLoot then
+		if cfg.showTooltipWishlist ~= false and _G.PluribusHiveAtlasLoot.GetWishlistListsForItem then
+			local wLists = _G.PluribusHiveAtlasLoot:GetWishlistListsForItem(itemID)
+			if wLists and #wLists > 0 then
+				local wNames = {}
+				for _, wl in ipairs(wLists) do
+					local noteStr = (wl.note and wl.note ~= "") and (" [" .. wl.note:sub(1, 20) .. "]") or ""
+					table.insert(wNames, tostring(wl.name) .. noteStr)
+				end
+				table.insert(lines, {
+					left = "|cfffbbf24★ Wunschliste:|r",
+					right = "|cfffef08a" .. table.concat(wNames, ", "):sub(1, 56) .. "|r",
+				})
+			end
+		end
+		if cfg.showTooltipAtlasLoot ~= false and _G.PluribusHiveAtlasLoot.FormatPrimarySource then
+			local alSrc = _G.PluribusHiveAtlasLoot:FormatPrimarySource(itemID)
+			if alSrc and alSrc ~= "" then
+				table.insert(lines, {
+					left = "|cff38bdf8AtlasLoot:|r",
+					right = "|cffe2e8f0" .. alSrc:sub(1, 58) .. "|r",
+				})
+			end
+		end
+	end
+
+	-- 4a. GearQuest Forever Tracked Hunt & Upgrade Source Badge
+	if _G.PluribusHiveForever and _G.PluribusHiveForever.GetItemTooltipLines then
+		local gqLines = _G.PluribusHiveForever:GetItemTooltipLines(itemID)
+		if gqLines then
+			for _, gl in ipairs(gqLines) do
+				table.insert(lines, gl)
+			end
+		end
+	end
+
+	-- 4b. Wowhead / Guild P2P Network Game Data (on-demand P2P lookup on miss)
 	if cfg.showTooltipGameDB and _G.PluribusHiveNetworkDB then
 		local entry = _G.PluribusHiveNetworkDB:GetItem(itemID)
 		if entry and entry.source and entry.source ~= "" then
@@ -888,10 +991,45 @@ function PluribusHiveTooltips:_DoEnrichItemTooltip(tooltip, itemID, stackCount, 
 
 	if #lines == 0 then return end
 
+	-- 6. idTip Entity Inspector (ItemID, EnchantID, IconID, iLvl & MaxStack)
+	if cfg.showIdTip ~= false and cfg.showIdTipItem ~= false then
+		local idParts = { "ItemID: |cffffffff" .. tostring(itemID) .. "|r" }
+		local enchID = type(itemLink) == "string" and tonumber(itemLink:match("item:%d+:(%d+)")) or nil
+		if enchID and enchID > 0 and cfg.showIdTipEnchant ~= false then
+			table.insert(idParts, "Enchant: |cff38bdf8" .. tostring(enchID) .. "|r")
+		end
+		if GetItemInfo then
+			local _, _, _, ilvl, _, _, _, maxStack, _, iconTex = GetItemInfo(itemLink or itemID)
+			if ilvl and ilvl > 0 then table.insert(idParts, "iLvl: " .. tostring(ilvl)) end
+			if maxStack and maxStack > 1 then table.insert(idParts, "Stack: " .. tostring(maxStack)) end
+			if iconTex and cfg.showIdTipIcon == true then table.insert(idParts, "Icon: " .. tostring(iconTex)) end
+		end
+		table.insert(lines, {
+			left = "|cff64748bEntity IDs:|r",
+			right = "|cff94a3b8" .. table.concat(idParts, "  ·  ") .. "|r",
+		})
+	end
+
 	tooltip:AddLine(" ")
 	for _, ln in ipairs(lines) do
 		tooltip:AddDoubleLine(ln.left, ln.right, 1, 1, 1, 1, 1, 1)
 	end
+	tooltip:Show()
+end
+
+function PluribusHiveTooltips:InjectSpellIDLine(tooltip, spellID, label)
+	spellID = tonumber(spellID)
+	if not IsAllowedPlayerTooltip(tooltip) or not spellID or spellID <= 0 then return end
+	local cfg = PluribusHive:GetConfig()
+	if cfg.showTooltips == false or cfg.showIdTip == false or cfg.showIdTipSpell == false then return end
+	if tooltip._plbInjectedSpell == spellID then return end
+	tooltip._plbInjectedSpell = spellID
+	local iconPart = ""
+	if cfg.showIdTipIcon == true and GetSpellTexture then
+		local tex = GetSpellTexture(spellID)
+		if tex then iconPart = "  ·  Icon: " .. tostring(tex) end
+	end
+	tooltip:AddDoubleLine("|cff64748b" .. tostring(label or "Spell ID") .. ":|r", "|cffcbd5e1" .. tostring(spellID) .. iconPart .. "|r", 1, 1, 1, 1, 1, 1)
 	tooltip:Show()
 end
 
@@ -968,6 +1106,20 @@ function PluribusHiveTooltips:Initialize()
 				end)
 			end)
 		end
+		if Enum.TooltipDataType.Spell then
+			pcall(function()
+				TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Spell, function(tooltip, data)
+					if data and data.id then PluribusHiveTooltips:InjectSpellIDLine(tooltip, data.id, "Spell ID") end
+				end)
+			end)
+		end
+		if Enum.TooltipDataType.UnitAura then
+			pcall(function()
+				TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.UnitAura, function(tooltip, data)
+					if data and data.id then PluribusHiveTooltips:InjectSpellIDLine(tooltip, data.id, "Aura Spell ID") end
+				end)
+			end)
+		end
 	end
 
 	-- 2. Classic / Warcraft Forever GameTooltip & ItemRefTooltip script hooks + direct method hooks
@@ -977,10 +1129,12 @@ function PluribusHiveTooltips:Initialize()
 			pcall(tt.HookScript, tt, "OnTooltipCleared", function(selfTT)
 				selfTT._plbInjectedItem = nil
 				selfTT._plbInjectedUnit = nil
+				selfTT._plbInjectedSpell = nil
 			end)
 			pcall(tt.HookScript, tt, "OnHide", function(selfTT)
 				selfTT._plbInjectedItem = nil
 				selfTT._plbInjectedUnit = nil
+				selfTT._plbInjectedSpell = nil
 			end)
 			pcall(tt.HookScript, tt, "OnTooltipSetItem", function(selfTT)
 				EnrichFromTooltipGetItem(selfTT)
@@ -1051,6 +1205,54 @@ function PluribusHiveTooltips:Initialize()
 						EnrichFromTooltipGetItem(selfTT)
 					end)
 				end
+			end
+			-- Classic idTip Spell & Aura hooks
+			if tt.SetSpellByID then
+				pcall(hooksecurefunc, tt, "SetSpellByID", function(selfTT, spellID)
+					if spellID then
+						InjectSpellIDLine(selfTT, spellID)
+					end
+				end)
+			end
+			if tt.SetSpellBookItem then
+				pcall(hooksecurefunc, tt, "SetSpellBookItem", function(selfTT)
+					if selfTT.GetSpell then
+						local ok, _, spellID = pcall(selfTT.GetSpell, selfTT)
+						if ok and spellID then InjectSpellIDLine(selfTT, spellID) end
+					end
+				end)
+			end
+			if tt.SetAction then
+				pcall(hooksecurefunc, tt, "SetAction", function(selfTT)
+					if selfTT.GetSpell then
+						local ok, _, spellID = pcall(selfTT.GetSpell, selfTT)
+						if ok and spellID then InjectSpellIDLine(selfTT, spellID) end
+					end
+				end)
+			end
+			if tt.SetUnitBuff then
+				pcall(hooksecurefunc, tt, "SetUnitBuff", function(selfTT, unit, index, filter)
+					if UnitBuff then
+						local ok, _, _, _, _, _, _, _, _, _, spellID = pcall(UnitBuff, unit, index, filter)
+						if ok and spellID then InjectSpellIDLine(selfTT, spellID) end
+					end
+				end)
+			end
+			if tt.SetUnitDebuff then
+				pcall(hooksecurefunc, tt, "SetUnitDebuff", function(selfTT, unit, index, filter)
+					if UnitDebuff then
+						local ok, _, _, _, _, _, _, _, _, _, spellID = pcall(UnitDebuff, unit, index, filter)
+						if ok and spellID then InjectSpellIDLine(selfTT, spellID) end
+					end
+				end)
+			end
+			if tt.SetUnitAura then
+				pcall(hooksecurefunc, tt, "SetUnitAura", function(selfTT, unit, index, filter)
+					if UnitAura then
+						local ok, _, _, _, _, _, _, _, _, _, spellID = pcall(UnitAura, unit, index, filter)
+						if ok and spellID then InjectSpellIDLine(selfTT, spellID) end
+					end
+				end)
 			end
 		end
 	end

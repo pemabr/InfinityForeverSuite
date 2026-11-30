@@ -95,6 +95,9 @@ function PluribusHiveAuction:RecordPrice(itemID, unitCopper, reporter, broadcast
 		seenAt = now,
 	}
 	self:BumpPriceRevision()
+	if _G.PluribusHiveAuctionator and _G.PluribusHiveAuctionator.RecordDailyPrice then
+		_G.PluribusHiveAuctionator:RecordDailyPrice(itemID, unitCopper)
+	end
 
 	if broadcast and PluribusHive:GetConfig().shareAuctionPrices then
 		PluribusHive:Send("AH", string.format("%d|%d|%d", itemID, avg, now), "GUILD")
@@ -258,6 +261,9 @@ function PluribusHiveAuction:FinishFullScan(aborted)
 				reporter = me,
 				seenAt = now,
 			}
+			if _G.PluribusHiveAuctionator and _G.PluribusHiveAuctionator.RecordDailyPrice then
+				_G.PluribusHiveAuctionator:RecordDailyPrice(itemID, unitPrice)
+			end
 			commitIdx = commitIdx + 1
 			if (commitIdx % 120) == 0 then
 				local spent = (debugprofilestop and debugprofilestop() or (GetTime() * 1000)) - startMs
@@ -1179,6 +1185,7 @@ function PluribusHiveAuction:OpenTab(mode)
 	local titles = {
 		sell   = "|cff38bdf8Verkaufen (Auctionator)|r",
 		shop   = "|cff4ade80Einkaufslisten & To-Do|r",
+		cancel = "|cfff87171Unterboten & Abbrechen|r",
 		de     = "|cffa855f7Entzaubern-Schnäppchen|r",
 		needs  = "|cff4ade80Gildenbedarf|r",
 		prices = "|cff38bdf8Gilden-AH Preise|r",
@@ -1188,7 +1195,7 @@ function PluribusHiveAuction:OpenTab(mode)
 	end
 	self.panel:Show()
 
-	if mode == "sell" or mode == "shop" or mode == "de" then
+	if mode == "sell" or mode == "shop" or mode == "cancel" or mode == "de" then
 		self:CancelMarketQuery("ahDrawer")
 		if self.panel.searchBox then self.panel.searchBox:Hide() end
 		if self.panel._needsVList then self.panel._needsVList:Hide() end
@@ -1415,13 +1422,14 @@ function PluribusHiveAuction:AttachToAuctionHouse()
 			_G.PluribusUIFramework:LayoutSideTabs(host, {
 				self.sideTabs.sell,
 				self.sideTabs.shop,
+				self.sideTabs.cancel,
 				self.sideTabs.de,
 				self.sideTabs.needs,
 				self.sideTabs.prices,
 			}, {
 				preferredY = -48,
 				minYOffset = -48,
-				spacing = 42,
+				spacing = 40,
 				drawer = self.panel,
 				drawerGap = 48,
 				drawerYOffset = -14,
@@ -1548,49 +1556,56 @@ function PluribusHiveAuction:AttachToAuctionHouse()
 	local sSell = UI:CreateSideTab(host, 1, {
 		icon = "Interface\\Icons\\INV_Misc_Coin_01",
 		title = "Verkaufen (Auctionator)",
-		tooltip = "Taschen-Items schnell verkaufen, Konkurrenz unterbieten & eigene Auktionen prüfen.",
+		tooltip = "Taschen-Items schnell verkaufen (Alt+Klick), Favoriten & Auto-Undercut.",
 		yOffset = -48,
 		onClick = function() ToggleSide("sell") end,
 	})
 	local sShop = UI:CreateSideTab(host, 2, {
 		icon = "Interface\\Icons\\INV_Scroll_03",
 		title = "Einkaufslisten & To-Do",
-		tooltip = "Einkaufslisten, erweiterte Filter & Live-Sync mit deiner Pluribus To-Do Liste.",
-		yOffset = -90,
+		tooltip = "Einkaufslisten, Verlauf, Import/Export, Filter & Live-Sync mit der To-Do Liste.",
+		yOffset = -88,
 		onClick = function() ToggleSide("shop") end,
 	})
-	local sDE = UI:CreateSideTab(host, 3, {
+	local sCancel = UI:CreateSideTab(host, 3, {
+		icon = "Interface\\Icons\\Spell_ChargeNegative",
+		title = "Unterboten & Abbrechen",
+		tooltip = "Live Unterboten-Scan deiner Auktionen mit Gebots-Schutz & 1-Klick Abbruch.",
+		yOffset = -128,
+		onClick = function() ToggleSide("cancel") end,
+	})
+	local sDE = UI:CreateSideTab(host, 4, {
 		icon = "Interface\\Icons\\INV_Enchant_Disenchant",
 		title = "Entzaubern-Schnäppchen",
 		tooltip = "Findet AH-Items, deren Kaufpreis unter ihrem mittleren Entzauberungswert liegt.",
-		yOffset = -132,
+		yOffset = -168,
 		onClick = function() ToggleSide("de") end,
 	})
-	local sNeeds = UI:CreateSideTab(host, 4, {
+	local sNeeds = UI:CreateSideTab(host, 5, {
 		icon = "Interface\\Icons\\INV_Misc_Bag_10_Green",
 		title = "Gildenbedarf",
 		tooltip = "Materialien, die Gildenmitglieder für Berufe benötigen — Klick sucht im AH.",
-		yOffset = -174,
+		yOffset = -208,
 		onClick = function() ToggleSide("needs") end,
 	})
-	local sPrices = UI:CreateSideTab(host, 5, {
+	local sPrices = UI:CreateSideTab(host, 6, {
 		icon = "Interface\\Icons\\INV_Misc_Coin_02",
 		title = "Gilden-AH Preise",
 		tooltip = "Gilden-synchronisierte Marktpreise (Auto-Full-Scan alle 20m).",
-		yOffset = -216,
+		yOffset = -248,
 		onClick = function() ToggleSide("prices") end,
 	})
-	self.sideTabs = { sell = sSell, shop = sShop, de = sDE, needs = sNeeds, prices = sPrices }
+	self.sideTabs = { sell = sSell, shop = sShop, cancel = sCancel, de = sDE, needs = sNeeds, prices = sPrices }
 	self.panel = panel
 
 	if _G.PluribusHiveAuctionator and _G.PluribusHiveAuctionator.AttachToPanel then
 		_G.PluribusHiveAuctionator:AttachToPanel(panel)
 	end
 
-	UI:LayoutSideTabs(host, { sSell, sShop, sDE, sNeeds, sPrices }, {
+	UI:LayoutSideTabs(host, { sSell, sShop, sCancel, sDE, sNeeds, sPrices }, {
 		preferredY = -48,
 		minYOffset = -48,
-		spacing = 42,
+		spacing = 40,
 		drawer = panel,
 		drawerGap = 48,
 		drawerYOffset = -14,

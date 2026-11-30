@@ -20,9 +20,10 @@ PluribusHiveTerrainMesh = {
 }
 _G.PluribusHiveTerrainMesh = PluribusHiveTerrainMesh
 
-local MESH_CELL_SIZE = 1.5 -- 1.5% map cell resolution (~35-65 yards depending on zone size)
-local MAX_MESH_CELLS_PER_ZONE = 180
-local MAX_MESH_EDGES_PER_ZONE = 360
+local MESH_CELL_SIZE = 0.8 -- 0.8% map cell resolution (~16-30 yards, 3.5x finer than legacy 1.5%!)
+local MAX_MESH_CELLS_PER_ZONE = 420
+local MAX_MESH_EDGES_PER_ZONE = 960
+local MAX_GRID_IDX = math.floor(100 / MESH_CELL_SIZE) + 1
 
 -- Accurate Classic Azeroth zone dimensions in world yards (width, height)
 -- Automatically refined at runtime via C_Map.GetWorldPosFromMapPos whenever available!
@@ -590,6 +591,337 @@ local EXTRA_ZONE_BARRIERS = {
 }
 
 -- ============================================================================
+-- MICRO-TOPOLOGY OVERLAY: ELEVATORS, CAVES, TUNNELS, CITY INTERIORS & PASSES
+-- Merged into ALL existing zones (both HivePathfinder.ZONE_ROADS & EXTRA_ZONE_ROADS)
+-- ============================================================================
+local MICRO_TOPOLOGY_ADDITIONS = {
+	["Stormwind City"] = {
+		nodes = {
+			bank_sw      = { x = 57.2, y = 72.5, label = "Bank von Sturmwind", indoor = true },
+			tram_entry   = { x = 66.8, y = 34.4, label = "Tiefenbahn-Eingang (Sturmwind)", indoor = true },
+			mage_tower   = { x = 49.0, y = 87.0, label = "Magierturm / Portalrampe", indoor = true },
+			stockade     = { x = 42.5, y = 65.5, label = "Das Verlies (Eingang)", indoor = true },
+			sw_flight    = { x = 66.3, y = 62.1, label = "Greifenmeister Sturmwind" },
+			park_bridge  = { x = 38.5, y = 60.5, label = "Parkbrücke Sturmwind" },
+			si7_hall     = { x = 75.5, y = 60.0, label = "SI:7 Halle (Altstadt)", indoor = true },
+		},
+		edges = {
+			{ "trade", "bank_sw" }, { "bank_sw", "valley" }, { "trade", "sw_flight" },
+			{ "sw_flight", "old_town" }, { "old_town", "si7_hall" },
+			{ "dwarven", "tram_entry" }, { "mage_q", "mage_tower" },
+			{ "mage_q", "park_bridge" }, { "canal_n", "stockade" }, { "stockade", "park_bridge" },
+		},
+		barriers = {
+			{ 53.0, 64.0, 56.0, 69.0, "Bank- & AH-Gebäudeblock" },
+		},
+	},
+	["Ironforge"] = {
+		nodes = {
+			tram_if      = { x = 76.5, y = 51.2, label = "Tiefenbahn-Eingang (Eisenschmiede)", indoor = true },
+			if_flight    = { x = 55.6, y = 47.8, label = "Greifenmeister Eisenschmiede" },
+			hall_arms    = { x = 70.5, y = 84.0, label = "Halle der Waffen", indoor = true },
+			hall_myst    = { x = 26.0, y = 8.5,  label = "Halle der Mysterien", indoor = true },
+			forge_br_w   = { x = 42.5, y = 50.0, label = "Schmiedebrücke West" },
+			forge_br_e   = { x = 58.0, y = 48.0, label = "Schmiedebrücke Ost" },
+			forge_br_n   = { x = 49.5, y = 33.5, label = "Schmiedebrücke Nord" },
+			forge_br_s   = { x = 49.5, y = 59.0, label = "Schmiedebrücke Süd" },
+		},
+		edges = {
+			{ "tinker", "tram_if" }, { "great_forge", "if_flight" },
+			{ "military", "hall_arms" }, { "mystic", "hall_myst" },
+			{ "bank", "forge_br_w" }, { "forge_br_w", "great_forge" },
+			{ "tinker", "forge_br_e" }, { "forge_br_e", "great_forge" },
+			{ "forlorn", "forge_br_n" }, { "forge_br_n", "great_forge" },
+			{ "commons", "forge_br_s" }, { "forge_br_s", "great_forge" },
+		},
+		barriers = {
+			-- Central molten lava trench around The Great Forge (forces crossing the 4 bridges!)
+			{ 43.0, 36.0, 48.0, 36.0, "Lavagraben Eisenschmiede NW" },
+			{ 52.0, 36.0, 57.0, 36.0, "Lavagraben Eisenschmiede NO" },
+			{ 43.0, 56.0, 48.0, 56.0, "Lavagraben Eisenschmiede SW" },
+			{ 52.0, 56.0, 57.0, 56.0, "Lavagraben Eisenschmiede SO" },
+		},
+	},
+	["Undercity"] = {
+		nodes = {
+			lift_north   = { x = 66.0, y = 44.0, label = "Aufzug Unterstadt (Nord)", indoor = true },
+			lift_west    = { x = 51.0, y = 44.0, label = "Aufzug Unterstadt (West)", indoor = true },
+			lift_south   = { x = 55.5, y = 59.0, label = "Aufzug Unterstadt (Süd)", indoor = true },
+			courtyard    = { x = 66.0, y = 10.5, label = "Innenhof Ruinen von Lordaeron" },
+			ruins_gate   = { x = 66.0, y = 2.5,  label = "Haupttor Lordaeron" },
+			sewer_tunnel = { x = 27.0, y = 56.0, label = "Abwasserkanal-Hintereingang", indoor = true },
+			uc_flight    = { x = 63.3, y = 48.5, label = "Fledermausführer Unterstadt", indoor = true },
+			royal_q      = { x = 58.0, y = 91.0, label = "Königliches Viertel (Sylvanas)", indoor = true },
+			canal_br_n   = { x = 66.0, y = 32.0, label = "Kanalbrücke Nord" },
+			canal_br_s   = { x = 66.0, y = 56.5, label = "Kanalbrücke Süd" },
+			canal_br_w   = { x = 53.5, y = 44.0, label = "Kanalbrücke West" },
+			canal_br_e   = { x = 78.5, y = 44.0, label = "Kanalbrücke Ost" },
+		},
+		edges = {
+			{ "ruins_gate", "courtyard" }, { "courtyard", "lift_north" },
+			{ "lift_north", "uc_flight" }, { "lift_west", "uc_flight" }, { "lift_south", "uc_flight" },
+			{ "uc_flight", "canal_br_n" }, { "uc_flight", "canal_br_s" },
+			{ "uc_flight", "canal_br_w" }, { "uc_flight", "canal_br_e" },
+			{ "canal_br_s", "royal_q" }, { "canal_br_w", "sewer_tunnel" },
+		},
+		barriers = {
+			{ 56.0, 36.0, 56.0, 42.0, "Schleimkanal West-Nord" },
+			{ 56.0, 46.0, 56.0, 52.0, "Schleimkanal West-Süd" },
+			{ 76.0, 36.0, 76.0, 42.0, "Schleimkanal Ost-Nord" },
+			{ 76.0, 46.0, 76.0, 52.0, "Schleimkanal Ost-Süd" },
+		},
+	},
+	["Thunder Bluff"] = {
+		nodes = {
+			lift_west    = { x = 31.0, y = 66.0, label = "West-Aufzug Donnerfels" },
+			lift_east    = { x = 47.5, y = 68.0, label = "Ost-Aufzug Donnerfels" },
+			lower_rise   = { x = 43.0, y = 58.0, label = "Untere Anhöhe" },
+			middle_rise  = { x = 46.0, y = 52.0, label = "Mittlere Anhöhe (Rampe)" },
+			high_rise    = { x = 58.0, y = 51.0, label = "Hohe Anhöhe (Cairne)" },
+			tb_flight    = { x = 47.0, y = 49.8, label = "Windreitermeister (Turm)" },
+			spirit_br    = { x = 32.0, y = 34.0, label = "Brücke zur Geisteranhöhe" },
+			spirit_rise  = { x = 25.0, y = 24.0, label = "Anhöh. der Geister" },
+			elder_br     = { x = 61.5, y = 36.0, label = "Brücke zur Ältestenanhöhe" },
+			elder_rise   = { x = 73.0, y = 28.0, label = "Anhöhe der Ältesten" },
+			hunter_br    = { x = 52.5, y = 68.5, label = "Brücke zur Jägeranhöhe" },
+			hunter_rise  = { x = 58.5, y = 80.5, label = "Anhöhe der Jäger" },
+		},
+		edges = {
+			{ "lift_west", "lower_rise" }, { "lift_east", "lower_rise" },
+			{ "lower_rise", "middle_rise" }, { "middle_rise", "tb_flight" },
+			{ "middle_rise", "high_rise" }, { "lower_rise", "spirit_br" },
+			{ "spirit_br", "spirit_rise" }, { "high_rise", "elder_br" },
+			{ "elder_br", "elder_rise" }, { "lower_rise", "hunter_br" },
+			{ "hunter_br", "hunter_rise" },
+		},
+		barriers = {
+			{ 44.0, 74.0, 51.0, 82.0, "Schlucht Jägeranhöhe West" },
+			{ 63.0, 62.0, 74.0, 74.0, "Schlucht Jägeranhöhe Ost" },
+		},
+	},
+	["Orgrimmar"] = {
+		nodes = {
+			og_ah        = { x = 54.0, y = 73.5, label = "Auktionshaus Orgrimmar", indoor = true },
+			og_bank      = { x = 49.5, y = 69.0, label = "Bank von Orgrimmar", indoor = true },
+			og_flight    = { x = 45.2, y = 63.8, label = "Windreiterturm Orgrimmar" },
+			drag_tunnel  = { x = 56.0, y = 46.0, label = "Die Gasse (Tunnel)", indoor = true },
+			cleft_ramp   = { x = 48.0, y = 46.0, label = "Kluft der Schatten (Eingang)", indoor = true },
+			rfc_portal   = { x = 52.5, y = 49.0, label = "Flammenschlund (RFC Eingang)", indoor = true },
+			spirits_br   = { x = 38.5, y = 72.0, label = "Tal der Geister Brücke" },
+			west_gate    = { x = 16.5, y = 63.0, label = "Westtor Orgrimmar (Eschental)" },
+		},
+		edges = {
+			{ "og_ah", "og_bank" }, { "og_bank", "og_flight" },
+			{ "og_bank", "drag_tunnel" }, { "drag_tunnel", "cleft_ramp" },
+			{ "cleft_ramp", "rfc_portal" }, { "og_flight", "spirits_br" },
+			{ "spirits_br", "west_gate" },
+		},
+		barriers = {
+			{ 32.0, 52.0, 42.0, 60.0, "Orgrimmar West-Canyon" },
+		},
+	},
+	["Darnassus"] = {
+		nodes = {
+			pink_portal  = { x = 30.5, y = 41.5, label = "Portal nach Rut'theran", indoor = true },
+			temple_br    = { x = 38.0, y = 76.0, label = "Brücke Tempel des Mondes" },
+			temple_moon  = { x = 38.0, y = 84.0, label = "Tempel des Mondes", indoor = true },
+			cenarion     = { x = 35.0, y = 14.0, label = "Enklave des Cenarius" },
+			craftsmen    = { x = 60.0, y = 24.0, label = "Terrasse der Handwerker" },
+			tradesmen    = { x = 62.0, y = 66.0, label = "Terrasse der Händler" },
+			warriors     = { x = 58.0, y = 42.0, label = "Terrasse der Krieger" },
+		},
+		edges = {
+			{ "pink_portal", "warriors" }, { "warriors", "craftsmen" },
+			{ "warriors", "tradesmen" }, { "warriors", "cenarion" },
+			{ "warriors", "temple_br" }, { "temple_br", "temple_moon" },
+		},
+		barriers = {
+			{ 43.0, 68.0, 52.0, 74.0, "Tempelgraben Ost" },
+		},
+	},
+	["Burning Steppes"] = {
+		nodes = {
+			brm_south    = { x = 29.2, y = 38.2, label = "Schwarzfels Südeingang (Rampe)" },
+			brm_chain    = { x = 26.8, y = 36.2, label = "Schwarzfels Kette / Innenring", indoor = true },
+			brm_brd      = { x = 25.6, y = 37.6, label = "Schwarzfelstiefen (BRD Tunnel)", indoor = true },
+			brm_mc       = { x = 27.0, y = 36.8, label = "Lothos / Geschmolzener Kern", indoor = true },
+			brm_ubrs     = { x = 28.0, y = 35.2, label = "Schwarzfelsspitze (LBRS/UBRS Balkon)", indoor = true },
+			brm_bwl      = { x = 28.6, y = 35.8, label = "Pechschwingenhort (BWL Kugel)", indoor = true },
+			brm_north    = { x = 29.0, y = 33.5, label = "Schwarzfels Nordausgang (Sengende Schlucht)", indoor = true },
+			dreadmaul    = { x = 79.0, y = 44.0, label = "Schreckensfels-Pass" },
+		},
+		edges = {
+			{ "brm_south", "brm_chain" }, { "brm_chain", "brm_brd" },
+			{ "brm_chain", "brm_mc" }, { "brm_chain", "brm_ubrs" },
+			{ "brm_ubrs", "brm_bwl" }, { "brm_chain", "brm_north" },
+		},
+		barriers = {
+			{ 20.0, 38.0, 27.5, 42.0, "Schwarzfels Südmassiv West" },
+			{ 31.0, 38.0, 38.0, 42.0, "Schwarzfels Südmassiv Ost" },
+		},
+	},
+	["Thousand Needles"] = {
+		nodes = {
+			great_lift_t = { x = 32.2, y = 22.0, label = "Der Große Aufzug (Oben / Brachland)" },
+			great_lift_b = { x = 32.2, y = 25.0, label = "Der Große Aufzug (Talboden)" },
+			freewind_lft = { x = 47.0, y = 50.8, label = "Freiwindposten Aufzug" },
+			shimmer_gate = { x = 72.0, y = 73.0, label = "Schimmernde Ebene Einfahrt" },
+			tanaris_pass = { x = 76.0, y = 95.0, label = "Pass nach Tanaris" },
+		},
+		edges = {
+			{ "great_lift_t", "great_lift_b" }, { "great_lift_b", "freewind_lft" },
+			{ "freewind_lft", "shimmer_gate" }, { "shimmer_gate", "tanaris_pass" },
+		},
+	},
+	["Dun Morogh"] = {
+		nodes = {
+			coldridge_tn = { x = 34.0, y = 71.0, label = "Eisklammtal-Tunnel", indoor = true },
+			gnomeregan   = { x = 24.5, y = 39.5, label = "Gnomeregan Haupteingang", indoor = true },
+			north_gate   = { x = 84.0, y = 51.0, label = "Nordtor-Pass (Tunnel nach Loch Modan)", indoor = true },
+			south_gate   = { x = 85.0, y = 53.0, label = "Südtor-Pass (Tunnel nach Loch Modan)", indoor = true },
+			if_ramp      = { x = 53.5, y = 35.5, label = "Eisenschmiede-Rampe" },
+		},
+		edges = {
+			{ "coldridge_tn", "gnomeregan" }, { "if_ramp", "north_gate" },
+			{ "north_gate", "south_gate" },
+		},
+	},
+	["Loch Modan"] = {
+		nodes = {
+			dun_algaz_s  = { x = 25.0, y = 18.0, label = "Dun Algaz Tunnel Süd (Sumpfland)", indoor = true },
+			stonewrought = { x = 48.0, y = 12.0, label = "Steinwerkdamm" },
+			badlands_ps  = { x = 47.0, y = 85.0, label = "Pass ins Ödland" },
+		},
+		edges = {
+			{ "dun_algaz_s", "stonewrought" },
+		},
+		barriers = {
+			{ 40.0, 32.0, 56.0, 62.0, "Der Loch (See)" },
+		},
+	},
+	["Felwood"] = {
+		nodes = {
+			timbermaw_s  = { x = 64.8, y = 8.2,  label = "Holzschlundfeste Tunnel (Eingang)", indoor = true },
+			timbermaw_hub= { x = 65.2, y = 5.0,  label = "Holzschlundfeste Kreuzung (Winterquell/Mondlichtung)", indoor = true },
+			jaedenar_cv  = { x = 36.0, y = 56.0, label = "Jaedenar Schattenfeste (Höhle)", indoor = true },
+		},
+		edges = {
+			{ "timbermaw_s", "timbermaw_hub" },
+		},
+		barriers = {
+			{ 56.0, 10.0, 63.5, 10.0, "Holzschlund-Gebirge West" },
+			{ 67.0, 10.0, 76.0, 14.0, "Holzschlund-Gebirge Ost" },
+		},
+	},
+	["Winterspring"] = {
+		nodes = {
+			timbermaw_ws = { x = 27.8, y = 34.5, label = "Holzschlundfeste Ausgang (Winterquell)", indoor = true },
+			darkwhisper  = { x = 59.0, y = 78.0, label = "Dunkelflüsterschlucht Brücke" },
+		},
+		edges = {
+			{ "timbermaw_ws", "darkwhisper" },
+		},
+	},
+	["Elwynn Forest"] = {
+		nodes = {
+			fargodeep    = { x = 39.0, y = 82.0, label = "Tiefenschachtmine (Eingang)", indoor = true },
+			jasperlode   = { x = 61.8, y = 54.0, label = "Jaspismine (Eingang)", indoor = true },
+		},
+		edges = {
+			{ "goldshire", "fargodeep" }, { "east_road1", "jasperlode" },
+		},
+	},
+	["Redridge Mountains"] = {
+		nodes = {
+			lakeshire_br = { x = 30.5, y = 53.5, label = "Brücke von Seenhain" },
+			stonewatch_br= { x = 71.0, y = 58.0, label = "Steinwacht-Brücke" },
+		},
+		edges = {
+			{ "lakeshire_br", "stonewatch_br" },
+		},
+	},
+	["Duskwood"] = {
+		nodes = {
+			raven_hill   = { x = 20.0, y = 54.0, label = "Rabenflucht Friedhof" },
+			twilight_rmp = { x = 47.0, y = 39.0, label = "Dämmerungshain Rampe" },
+		},
+		edges = {
+			{ "raven_hill", "twilight_rmp" },
+		},
+	},
+	["Stranglethorn Vale"] = {
+		nodes = {
+			bb_tunnel    = { x = 30.8, y = 68.5, label = "Beutebucht Tunnel", indoor = true },
+			zg_bridge    = { x = 53.5, y = 17.5, label = "Zul'Gurub Brücke" },
+			nesingwary_br= { x = 35.6, y = 10.8, label = "Nesingwary Lager Brücke" },
+			gurubashi    = { x = 30.0, y = 47.5, label = "Arena der Gurubashi" },
+		},
+		edges = {
+			{ "nesingwary_br", "zg_bridge" }, { "gurubashi", "bb_tunnel" },
+		},
+	},
+	["Searing Gorge"] = {
+		nodes = {
+			cauldron_w   = { x = 34.0, y = 50.0, label = "Kessel-Rampe West" },
+			cauldron_e   = { x = 55.5, y = 48.0, label = "Kessel-Rampe Ost" },
+			sg_gate      = { x = 63.5, y = 62.5, label = "Tor zur Sengenden Schlucht" },
+		},
+		edges = {
+			{ "cauldron_w", "cauldron_e" }, { "cauldron_e", "sg_gate" },
+		},
+	},
+	["Tirisfal Glades"] = {
+		nodes = {
+			sm_courtyard = { x = 85.2, y = 32.8, label = "Scharlachrotes Kloster (Vorhof)", indoor = true },
+			bulwark_br   = { x = 83.0, y = 70.0, label = "Das Bollwerk (Übergang WPL)" },
+			uc_sewer_out = { x = 51.8, y = 72.5, label = "Unterstadt Abwasserkanal-Ausgang", indoor = true },
+		},
+		edges = {
+			{ "bulwark_br", "sm_courtyard" },
+		},
+	},
+	["Western Plaguelands"] = {
+		nodes = {
+			caer_bridge  = { x = 65.5, y = 73.5, label = "Brücke nach Caer Darrow (Scholomance)" },
+			scholo_entry = { x = 69.0, y = 73.0, label = "Scholomance Eingang", indoor = true },
+		},
+		edges = {
+			{ "caer_bridge", "scholo_entry" },
+		},
+	},
+	["Eastern Plaguelands"] = {
+		nodes = {
+			strat_main   = { x = 31.0, y = 16.5, label = "Stratholme Haupttor", indoor = true },
+			strat_serv   = { x = 47.8, y = 23.5, label = "Stratholme Dienstboteneingang", indoor = true },
+		},
+		edges = {
+			{ "strat_main", "strat_serv" },
+		},
+	},
+	["Desolace"] = {
+		nodes = {
+			maraudon_cv  = { x = 29.0, y = 62.5, label = "Maraudon Höhleneingang (Lila/Orange)", indoor = true },
+		},
+		edges = {},
+	},
+	["Feralas"] = {
+		nodes = {
+			dm_courtyard = { x = 60.5, y = 35.0, label = "Düsterbruch Innenhof (Ost/Nord/West)" },
+		},
+		edges = {},
+	},
+	["Un'Goro Crater"] = {
+		nodes = {
+			ungoro_ramp  = { x = 29.0, y = 6.0,  label = "Un'Goro Nordrampe (Tanaris)" },
+			silithus_ps  = { x = 28.0, y = 79.0, label = "Pass nach Silithus" },
+		},
+		edges = {
+			{ "ungoro_ramp", "silithus_ps" },
+		},
+	},
+}
+
+-- ============================================================================
 -- REAL WORLD-YARD DISTANCE CALIBRATION (C_Map.GetWorldPosFromMapPos + Fallback)
 -- ============================================================================
 function PluribusHiveTerrainMesh:CalibrateCurrentZoneDims()
@@ -742,12 +1074,13 @@ function PluribusHiveTerrainMesh:GetMeshDB()
 	return self._fallbackMesh
 end
 
-local function QuantizeCell(x, y)
-	local gx = math.max(0, math.min(66, math.floor((tonumber(x) or 50) / MESH_CELL_SIZE)))
-	local gy = math.max(0, math.min(66, math.floor((tonumber(y) or 50) / MESH_CELL_SIZE)))
+local function QuantizeCell(x, y, indoor)
+	local gx = math.max(0, math.min(MAX_GRID_IDX, math.floor((tonumber(x) or 50) / MESH_CELL_SIZE)))
+	local gy = math.max(0, math.min(MAX_GRID_IDX, math.floor((tonumber(y) or 50) / MESH_CELL_SIZE)))
 	local cx = math.floor(((gx + 0.5) * MESH_CELL_SIZE) * 10 + 0.5) / 10
 	local cy = math.floor(((gy + 0.5) * MESH_CELL_SIZE) * 10 + 0.5) / 10
-	return gx, gy, cx, cy, tostring(gx) .. ":" .. tostring(gy)
+	local layerTag = indoor and "I" or "O"
+	return gx, gy, cx, cy, tostring(gx) .. ":" .. tostring(gy) .. ":" .. layerTag, layerTag
 end
 
 local function CanonicalMeshEdgeKey(k1, k2)
@@ -761,58 +1094,64 @@ function PluribusHiveTerrainMesh:GetZoneMesh(zoneName, createIfMissing)
 	if cz == "" then return nil end
 	local mdb = self:GetMeshDB()
 	if not mdb[cz] and createIfMissing then
-		mdb[cz] = { cells = {}, edges = {}, cellCount = 0, edgeCount = 0 }
+		mdb[cz] = { cells = {}, edges = {}, cellCount = 0, edgeCount = 0, indoorCount = 0 }
 	end
 	return mdb[cz]
 end
 
-function PluribusHiveTerrainMesh:RecordWalkableEdge(zoneName, x1, y1, x2, y2, surface, broadcast)
+function PluribusHiveTerrainMesh:RecordWalkableEdge(zoneName, x1, y1, x2, y2, surface, broadcast, indoor1, indoor2, subzone1, subzone2)
 	local pf = _G.PluribusHivePathfinder
 	local cz = (pf and pf.CanonicalZone and pf:CanonicalZone(zoneName)) or tostring(zoneName or "")
 	if cz == "" then return false end
 
-	local gx1, gy1, cx1, cy1, k1 = QuantizeCell(x1, y1)
-	local gx2, gy2, cx2, cy2, k2 = QuantizeCell(x2, y2)
+	local gx1, gy1, cx1, cy1, k1, l1 = QuantizeCell(x1, y1, indoor1 == true)
+	local gx2, gy2, cx2, cy2, k2, l2 = QuantizeCell(x2, y2, indoor2 == true)
 	if k1 == k2 then return false end
-	-- Reject teleports / jumps across non-adjacent cells (must be within 2 cells Chebyshev distance)
-	if math.abs(gx2 - gx1) > 2 or math.abs(gy2 - gy1) > 2 then return false end
+	-- Reject teleports / jumps across non-adjacent cells (must be within 3 fine cells Chebyshev distance)
+	if math.abs(gx2 - gx1) > 3 or math.abs(gy2 - gy1) > 3 then return false end
 
+	local isPortal = (l1 ~= l2) or (subzone1 and subzone2 and subzone1 ~= "" and subzone2 ~= "" and subzone1 ~= subzone2)
 	local zm = self:GetZoneMesh(cz, true)
 	local now = time()
 
 	if not zm.cells[k1] then
 		if (zm.cellCount or 0) >= MAX_MESH_CELLS_PER_ZONE then return false end
-		zm.cells[k1] = { x = cx1, y = cy1, hits = 1, surface = surface or "ground", t = now }
+		zm.cells[k1] = { x = cx1, y = cy1, hits = 1, surface = surface or "ground", indoor = (l1 == "I"), subzone = subzone1 or "", t = now }
 		zm.cellCount = (zm.cellCount or 0) + 1
+		if l1 == "I" then zm.indoorCount = (zm.indoorCount or 0) + 1 end
 	else
 		zm.cells[k1].hits = math.min(255, (zm.cells[k1].hits or 1) + 1)
 		zm.cells[k1].t = now
+		if subzone1 and subzone1 ~= "" then zm.cells[k1].subzone = subzone1 end
 	end
 
 	if not zm.cells[k2] then
 		if (zm.cellCount or 0) >= MAX_MESH_CELLS_PER_ZONE then return false end
-		zm.cells[k2] = { x = cx2, y = cy2, hits = 1, surface = surface or "ground", t = now }
+		zm.cells[k2] = { x = cx2, y = cy2, hits = 1, surface = surface or "ground", indoor = (l2 == "I"), subzone = subzone2 or "", t = now }
 		zm.cellCount = (zm.cellCount or 0) + 1
+		if l2 == "I" then zm.indoorCount = (zm.indoorCount or 0) + 1 end
 	else
 		zm.cells[k2].hits = math.min(255, (zm.cells[k2].hits or 1) + 1)
 		zm.cells[k2].t = now
+		if subzone2 and subzone2 ~= "" then zm.cells[k2].subzone = subzone2 end
 	end
 
 	local ek = CanonicalMeshEdgeKey(k1, k2)
 	local edge = zm.edges[ek]
 	if not edge then
 		if (zm.edgeCount or 0) >= MAX_MESH_EDGES_PER_ZONE then return false end
-		zm.edges[ek] = { a = k1, b = k2, hits = 1, surface = surface or "ground", t = now }
+		zm.edges[ek] = { a = k1, b = k2, hits = 1, surface = surface or "ground", isPortal = isPortal == true, t = now }
 		zm.edgeCount = (zm.edgeCount or 0) + 1
 		edge = zm.edges[ek]
 	else
 		edge.hits = math.min(255, (edge.hits or 1) + 1)
+		if isPortal then edge.isPortal = true end
 		edge.t = now
 	end
 
-	-- Share verified walkable ground corridor with guildmates once traversed twice (zero spam!)
+	-- Share verified walkable ground/doorway corridor with guildmates once traversed twice (zero spam!)
 	if broadcast and edge.hits == 2 and PluribusHive and PluribusHive.SendBackground then
-		local surfCode = (surface == "water") and "W" or "G"
+		local surfCode = (surface == "water") and "W" or (isPortal and "P" or "G")
 		local payload = string.format("%s|%s|%s|%s", cz, k1, k2, surfCode)
 		PluribusHive:SendBackground("MESHEDGE", payload, "ME:" .. cz .. ":" .. ek, "GUILD")
 	end
@@ -820,16 +1159,202 @@ function PluribusHiveTerrainMesh:RecordWalkableEdge(zoneName, x1, y1, x2, y2, su
 end
 
 function PluribusHiveTerrainMesh:ImportGuildMeshEdge(zoneName, k1, k2, surfCode)
-	local gx1, gy1 = tostring(k1 or ""):match("^(%d+):(%d+)$")
-	local gx2, gy2 = tostring(k2 or ""):match("^(%d+):(%d+)$")
+	-- Backwards-compatible: supports both legacy "gx:gy" and new "gx:gy:O" / "gx:gy:I" indoor/outdoor cell keys
+	local gx1, gy1, l1 = tostring(k1 or ""):match("^(%d+):(%d+):?([IO]?)$")
+	local gx2, gy2, l2 = tostring(k2 or ""):match("^(%d+):(%d+):?([IO]?)$")
 	gx1, gy1, gx2, gy2 = tonumber(gx1), tonumber(gy1), tonumber(gx2), tonumber(gy2)
 	if not (gx1 and gy1 and gx2 and gy2) then return false end
-	if gx1 > 66 or gy1 > 66 or gx2 > 66 or gy2 > 66 then return false end
-	local x1 = (gx1 + 0.5) * MESH_CELL_SIZE
-	local y1 = (gy1 + 0.5) * MESH_CELL_SIZE
-	local x2 = (gx2 + 0.5) * MESH_CELL_SIZE
-	local y2 = (gy2 + 0.5) * MESH_CELL_SIZE
-	return self:RecordWalkableEdge(zoneName, x1, y1, x2, y2, (surfCode == "W") and "water" or "ground", false)
+	if gx1 > MAX_GRID_IDX or gy1 > MAX_GRID_IDX or gx2 > MAX_GRID_IDX or gy2 > MAX_GRID_IDX then return false end
+	local cellScale = (l1 == "" and l2 == "") and 1.5 or MESH_CELL_SIZE
+	local x1 = (gx1 + 0.5) * cellScale
+	local y1 = (gy1 + 0.5) * cellScale
+	local x2 = (gx2 + 0.5) * cellScale
+	local y2 = (gy2 + 0.5) * cellScale
+	local surf = (surfCode == "W") and "water" or "ground"
+	return self:RecordWalkableEdge(zoneName, x1, y1, x2, y2, surf, false, l1 == "I", l2 == "I")
+end
+
+-- ============================================================================
+-- SEAMLESS SHORTESTPATHFOREVER (SPF) BRIDGE (AUTO-DETECT + PATH QUERY + SYNC)
+-- ============================================================================
+local function IsAddOnLoadedSafe(name)
+	if C_AddOns and C_AddOns.IsAddOnLoaded then
+		local ok, loaded = pcall(C_AddOns.IsAddOnLoaded, name)
+		if ok and loaded then return true end
+	end
+	if IsAddOnLoaded then
+		local ok, loaded = pcall(IsAddOnLoaded, name)
+		if ok and loaded then return true end
+	end
+	return false
+end
+
+local function IsAddOnInstalledSafe(name)
+	if C_AddOns and C_AddOns.GetAddOnInfo then
+		local ok, n = pcall(C_AddOns.GetAddOnInfo, name)
+		if ok and n then return true end
+	end
+	if GetAddOnInfo then
+		local ok, n = pcall(GetAddOnInfo, name)
+		if ok and n then return true end
+	end
+	return false
+end
+
+function PluribusHiveTerrainMesh:DetectSPF()
+	local addonLoaded = IsAddOnLoadedSafe("ShortestPathForever") or IsAddOnLoadedSafe("ShortestPath") or IsAddOnLoadedSafe("SPF")
+	local addonInstalled = addonLoaded or IsAddOnInstalledSafe("ShortestPathForever") or IsAddOnInstalledSafe("ShortestPath") or IsAddOnInstalledSafe("SPF")
+	local api = _G.ShortestPathForever or _G.SPF or _G.ShortestPath
+	local loaded = addonLoaded or (type(api) == "table")
+
+	local pathFn, pushFn, clearFn = nil, nil, nil
+	if type(api) == "table" then
+		pathFn = api.CalculatePath or api.ComputePath or api.FindPath or api.GetPath or api.Path
+		pushFn = api.SetDestination or api.SetTarget or api.NavigateTo or api.StartPath or api.SetWaypoint
+		clearFn = api.ClearPath or api.ClearDestination or api.StopPath or api.Clear
+	end
+
+	local mode = "none"
+	if type(pathFn) == "function" then
+		mode = "path_api"
+	elseif type(pushFn) == "function" then
+		mode = "target_push"
+	elseif loaded then
+		mode = "detected"
+	end
+
+	return {
+		installed = addonInstalled,
+		loaded = loaded,
+		api = api,
+		pathFn = pathFn,
+		pushFn = pushFn,
+		clearFn = clearFn,
+		mode = mode,
+	}
+end
+
+function PluribusHiveTerrainMesh:IsSPFBridgeEnabled()
+	local cfg = (_G.PluribusHive and _G.PluribusHive.GetConfig) and _G.PluribusHive:GetConfig() or {}
+	return cfg.navUseSPFBridge ~= false
+end
+
+function PluribusHiveTerrainMesh:QuerySPFPath(zone, sx, sy, dx, dy, speeds, opts)
+	if not self:IsSPFBridgeEnabled() then return nil end
+	local info = self:DetectSPF()
+	if not (info.loaded and type(info.pathFn) == "function") then return nil end
+
+	local pf = _G.PluribusHivePathfinder
+	local cz = pf and pf:CanonicalZone(zone) or tostring(zone or "")
+	local landSpeed = (speeds and speeds.landSpeed) or 7.0
+
+	-- Safely attempt calling SPF's path solver (supports both module:Fn(...) and module.Fn(...))
+	local ok, rawPath = pcall(info.pathFn, info.api, cz, sx, sy, cz, dx, dy)
+	if not ok or type(rawPath) ~= "table" or #rawPath == 0 then
+		ok, rawPath = pcall(info.pathFn, cz, sx, sy, cz, dx, dy)
+	end
+	if not ok or type(rawPath) ~= "table" or #rawPath == 0 then
+		return nil
+	end
+
+	local legs = {}
+	local totalEta = 0
+	local lastX, lastY = sx, sy
+	local learnEnabled = ((_G.PluribusHive and _G.PluribusHive.GetConfig) and _G.PluribusHive:GetConfig().navLearnMesh ~= false)
+
+	for i, wp in ipairs(rawPath) do
+		local wx = tonumber(type(wp) == "table" and (wp.x or wp[1]) or nil)
+		local wy = tonumber(type(wp) == "table" and (wp.y or wp[2]) or nil)
+		if wx and wy then
+			if wx > 0 and wx <= 1.0 and wy > 0 and wy <= 1.0 then
+				wx, wy = wx * 100, wy * 100
+			end
+			local dYds = self:DistanceYards(cz, lastX, lastY, wx, wy)
+			if dYds >= 10 or i == #rawPath then
+				local legEta = math.max(1, math.floor(dYds / landSpeed))
+				table.insert(legs, {
+					label = (type(wp) == "table" and wp.label) or (i == #rawPath and (opts and opts.destName or cz)) or ("SPF Pfad #" .. i),
+					zone = cz,
+					x = wx,
+					y = wy,
+					mode = "road",
+					isRoad = true,
+					viaSPF = true,
+					distYards = math.floor(dYds),
+					etaSec = legEta,
+				})
+				if learnEnabled and i > 1 then
+					self:RecordWalkableEdge(cz, lastX, lastY, wx, wy, "ground", false, false, false)
+				end
+				totalEta = totalEta + legEta
+				lastX, lastY = wx, wy
+			end
+		end
+	end
+
+	if #legs > 0 then
+		return legs, totalEta
+	end
+	return nil
+end
+
+function PluribusHiveTerrainMesh:SyncRouteToSPF(destZone, dx, dy, destName)
+	if not self:IsSPFBridgeEnabled() then return false end
+	local info = self:DetectSPF()
+	if not (info.loaded and type(info.pushFn) == "function") then return false end
+	local pf = _G.PluribusHivePathfinder
+	local cz = pf and pf:CanonicalZone(destZone) or tostring(destZone or "")
+	local ok = pcall(info.pushFn, info.api, cz, dx, dy, destName or cz)
+	if not ok then
+		ok = pcall(info.pushFn, cz, dx, dy, destName or cz)
+	end
+	return ok == true
+end
+
+function PluribusHiveTerrainMesh:ClearSPFRoute()
+	local info = self:DetectSPF()
+	if info.loaded and type(info.clearFn) == "function" then
+		pcall(info.clearFn, info.api)
+	end
+end
+
+function PluribusHiveTerrainMesh:GetBackendStatus()
+	local pf = _G.PluribusHivePathfinder
+	local roadNodes, barrierCount = 0, 0
+	if pf and pf.ZONE_ROADS then
+		for _, rd in pairs(pf.ZONE_ROADS) do
+			for _ in pairs(rd.nodes or {}) do roadNodes = roadNodes + 1 end
+		end
+	end
+	if pf and pf.ZONE_BARRIERS then
+		for _, bl in pairs(pf.ZONE_BARRIERS) do barrierCount = barrierCount + #bl end
+	end
+	local macroNodes = 0
+	if pf and pf.NODES then
+		for _ in pairs(pf.NODES) do macroNodes = macroNodes + 1 end
+	end
+	local learnedCells, learnedEdges, indoorCells = 0, 0, 0
+	local mdb = self:GetMeshDB()
+	for _, zm in pairs(mdb or {}) do
+		learnedCells = learnedCells + (zm.cellCount or 0)
+		learnedEdges = learnedEdges + (zm.edgeCount or 0)
+		indoorCells = indoorCells + (zm.indoorCount or 0)
+	end
+	local spf = self:DetectSPF()
+	return {
+		macroNodes = macroNodes,
+		staticRoadNodes = roadNodes,
+		totalStaticNodes = macroNodes + roadNodes,
+		staticBarriers = barrierCount,
+		learnedCells = learnedCells,
+		learnedEdges = learnedEdges,
+		indoorCells = indoorCells,
+		cellSizePct = MESH_CELL_SIZE,
+		spfInstalled = spf.installed,
+		spfLoaded = spf.loaded,
+		spfMode = spf.mode,
+		spfEnabled = self:IsSPFBridgeEnabled(),
+	}
 end
 
 -- ============================================================================
@@ -937,6 +1462,14 @@ function PluribusHiveTerrainMesh:ComputeTerrainPath(zone, sx, sy, dx, dy, speeds
 	local directDist = self:DistanceYards(cz, sx, sy, dx, dy)
 	local directBlocked, blockedBy = self:SegmentBlocked(cz, sx, sy, dx, dy)
 
+	-- Optional High-Resolution ShortestPathForever (SPF) Bridge (when SPF is installed & exposes path solver)
+	if directDist > 45 and not opts.skipSPF then
+		local spfLegs, spfEta = self:QuerySPFPath(cz, sx, sy, dx, dy, speeds, opts)
+		if spfLegs and #spfLegs > 0 then
+			return spfLegs, spfEta, (directBlocked == true), blockedBy
+		end
+	end
+
 	local roadNet = pf.ZONE_ROADS and pf.ZONE_ROADS[cz]
 	local zoneMesh = self:GetZoneMesh(cz, false)
 	local internalNodes = self:ScanInternalMapWaypoints(opts.mapID, cz)
@@ -962,20 +1495,21 @@ function PluribusHiveTerrainMesh:ComputeTerrainPath(zone, sx, sy, dx, dy, speeds
 	end
 
 	-- Assemble unified multi-layer zone navmesh:
-	--   Layer A: Built-in Roads, Bridges, Gates, Tunnels & Mountain Passes (0.68x cost)
-	--   Layer B: Verified Walkable Breadcrumb Mesh (learned + guild-synced) (0.82x cost)
+	--   Layer A: Built-in Roads, Bridges, Gates, Elevators, Caves, Tunnels & Mountain Passes (0.68x cost)
+	--   Layer B: Verified Walkable 0.8% Breadcrumb Mesh (indoor/outdoor-separated, guild-synced) (0.82x cost)
 	--   Layer C: Game-Internal MapLinks / AreaPOIs / TaxiNodes (auto-bridged unobstructed)
 	--   Layer D: Unverified Off-Road Fallback (1.55x cost, 35.0x blocked through walls/mountains!)
+	local startIndoor = (IsIndoors and IsIndoors()) and true or false
 	local pts = {
-		__START__ = { x = sx, y = sy, label = "Start", layer = "end" },
-		__END__   = { x = dx, y = dy, label = opts.destName or cz, layer = "end" },
+		__START__ = { x = sx, y = sy, label = "Start", layer = "end", indoor = startIndoor },
+		__END__   = { x = dx, y = dy, label = opts.destName or cz, layer = "end", indoor = opts.destIndoor == true },
 	}
 	local allNodeIds = {}
 
 	if roadNet and roadNet.nodes then
 		for rid, rn in pairs(roadNet.nodes) do
 			local nid = "r:" .. tostring(rid)
-			pts[nid] = { x = rn.x, y = rn.y, label = rn.label or rid, layer = "road" }
+			pts[nid] = { x = rn.x, y = rn.y, label = rn.label or rid, layer = "road", indoor = rn.indoor == true }
 			table.insert(allNodeIds, nid)
 		end
 	end
@@ -983,7 +1517,10 @@ function PluribusHiveTerrainMesh:ComputeTerrainPath(zone, sx, sy, dx, dy, speeds
 	if hasMesh and zoneMesh.cells then
 		for ck, cell in pairs(zoneMesh.cells) do
 			local nid = "m:" .. tostring(ck)
-			pts[nid] = { x = cell.x, y = cell.y, label = "Pfad (" .. cz .. ")", layer = "mesh", surface = cell.surface }
+			local lbl = (cell.subzone and cell.subzone ~= "")
+				and ((cell.indoor and "Innen: " or "Pfad: ") .. cell.subzone)
+				or (cell.indoor and ("Innenraum (" .. cz .. ")") or ("Pfad (" .. cz .. ")"))
+			pts[nid] = { x = cell.x, y = cell.y, label = lbl, layer = "mesh", surface = cell.surface, indoor = cell.indoor == true }
 			table.insert(allNodeIds, nid)
 		end
 	end
@@ -1064,13 +1601,16 @@ function PluribusHiveTerrainMesh:ComputeTerrainPath(zone, sx, sy, dx, dy, speeds
 		end
 	end
 
-	-- 4. Connect __START__ and __END__ to unobstructed road/mesh/internal nodes (strictly penalizing barriers!)
+	-- 4. Connect __START__ and __END__ to unobstructed road/mesh/internal nodes (strictly penalizing barriers & indoor wall-bleeding!)
+	local WALL_LAYER_PENALTY = 6.5
 	for _, nid in ipairs(allNodeIds) do
 		local np = pts[nid]
 		local ds = self:DistanceYards(cz, sx, sy, np.x, np.y)
 		if np.layer == "road" or np.layer == "internal" or ds <= 650 then
 			local sHit = self:SegmentBlocked(cz, sx, sy, np.x, np.y)
-			local sCost = (ds / landSpeed) * (sHit and BARRIER_PENALTY or OFFROAD_MULT)
+			local layerMismatch = (np.layer == "mesh" and (np.indoor == true) ~= startIndoor)
+			local sMult = sHit and BARRIER_PENALTY or (layerMismatch and WALL_LAYER_PENALTY or OFFROAD_MULT)
+			local sCost = (ds / landSpeed) * sMult
 			AddLocalEdge("__START__", nid, sCost, "road", false, ds)
 		end
 
@@ -1241,24 +1781,29 @@ function PluribusHiveTerrainMesh:PollPlayerTerrain()
 	local now = (GetTime and GetTime()) or 0
 	local speed = (GetUnitSpeed and GetUnitSpeed("player")) or 0
 	local surface = (IsSwimming and IsSwimming()) and "water" or "ground"
+	local isIndoor = (IsIndoors and IsIndoors()) and true or false
+	local subzone = (GetSubZoneText and GetSubZoneText()) or (GetMinimapZoneText and GetMinimapZoneText()) or ""
+	local learnEnabled = not (_G.PluribusHive and _G.PluribusHive.GetConfig and _G.PluribusHive:GetConfig().navLearnMesh == false)
 
-	-- 1. Walkable NavMesh Breadcrumb Recorder
-	local gx, gy, _, _, ck = QuantizeCell(px, py)
-	local prev = self.lastCell
-	if prev and prev.zone == curZone then
-		local dt = now - (prev.t or 0)
-		local movedYds = self:DistanceYards(curZone, prev.x, prev.y, px, py)
-		if dt > 0.15 and dt <= 6.0 and movedYds <= math.max(120, dt * 45) then
-			if ck ~= prev.ck then
-				self:RecordWalkableEdge(curZone, prev.x, prev.y, px, py, surface, true)
-				self.lastCell = { zone = curZone, gx = gx, gy = gy, ck = ck, x = px, y = py, t = now, surface = surface }
+	-- 1. Walkable 0.8% NavMesh Breadcrumb Recorder (Indoor/Outdoor & Subzone Doorway aware!)
+	if learnEnabled then
+		local gx, gy, _, _, ck = QuantizeCell(px, py, isIndoor)
+		local prev = self.lastCell
+		if prev and prev.zone == curZone then
+			local dt = now - (prev.t or 0)
+			local movedYds = self:DistanceYards(curZone, prev.x, prev.y, px, py)
+			if dt > 0.15 and dt <= 6.0 and movedYds <= math.max(120, dt * 45) then
+				if ck ~= prev.ck then
+					self:RecordWalkableEdge(curZone, prev.x, prev.y, px, py, surface, true, prev.indoor == true, isIndoor, prev.subzone, subzone)
+					self.lastCell = { zone = curZone, gx = gx, gy = gy, ck = ck, x = px, y = py, t = now, surface = surface, indoor = isIndoor, subzone = subzone }
+				end
+			elseif movedYds > 180 or dt > 6.0 then
+				-- Teleport / Hearthstone / lag spike -> reset anchor cleanly
+				self.lastCell = { zone = curZone, gx = gx, gy = gy, ck = ck, x = px, y = py, t = now, surface = surface, indoor = isIndoor, subzone = subzone }
 			end
-		elseif movedYds > 180 or dt > 6.0 then
-			-- Teleport / Hearthstone / lag spike -> reset anchor cleanly
-			self.lastCell = { zone = curZone, gx = gx, gy = gy, ck = ck, x = px, y = py, t = now, surface = surface }
+		else
+			self.lastCell = { zone = curZone, gx = gx, gy = gy, ck = ck, x = px, y = py, t = now, surface = surface, indoor = isIndoor, subzone = subzone }
 		end
-	else
-		self.lastCell = { zone = curZone, gx = gx, gy = gy, ck = ck, x = px, y = py, t = now, surface = surface }
 	end
 
 	-- 2. Stuck / Wall-Bump Detection & Automatic Off-Route Re-Routing (only while actively navigating!)
@@ -1323,6 +1868,52 @@ function PluribusHiveTerrainMesh:MergeTopologyIntoPathfinder()
 		end
 	end
 
+	-- Merge MICRO_TOPOLOGY_ADDITIONS (elevators, caves, tunnels, city interiors, BRM, Timbermaw) into ALL zones!
+	if not pf._microTopologyMerged then
+		pf._microTopologyMerged = true
+		for zName, add in pairs(MICRO_TOPOLOGY_ADDITIONS) do
+			pf.ZONE_ROADS[zName] = pf.ZONE_ROADS[zName] or { nodes = {}, edges = {} }
+			local zr = pf.ZONE_ROADS[zName]
+			zr.nodes = zr.nodes or {}
+			zr.edges = zr.edges or {}
+
+			local existingIds = {}
+			for nid in pairs(zr.nodes) do existingIds[#existingIds + 1] = nid end
+
+			for nid, nd in pairs(add.nodes or {}) do
+				if not zr.nodes[nid] then
+					zr.nodes[nid] = nd
+					-- Auto-stitch micro node to nearest unobstructed existing road node if it has no explicit link to base roads
+					local bestBase, bestD = nil, 460
+					for _, eid in ipairs(existingIds) do
+						local en = zr.nodes[eid]
+						if en then
+							local d = self:DistanceYards(zName, nd.x, nd.y, en.x, en.y)
+							if d < bestD and not pf:SegmentHitsBarrier(zName, nd.x, nd.y, en.x, en.y) then
+								bestD = d
+								bestBase = eid
+							end
+						end
+					end
+					if bestBase then
+						table.insert(zr.edges, { nid, bestBase })
+					end
+				end
+			end
+			for _, e in ipairs(add.edges or {}) do
+				if zr.nodes[e[1]] and zr.nodes[e[2]] then
+					table.insert(zr.edges, { e[1], e[2] })
+				end
+			end
+			if add.barriers and #add.barriers > 0 then
+				pf.ZONE_BARRIERS[zName] = pf.ZONE_BARRIERS[zName] or {}
+				for _, b in ipairs(add.barriers) do
+					table.insert(pf.ZONE_BARRIERS[zName], b)
+				end
+			end
+		end
+	end
+
 	pf.ZONE_CONTINENT_BOUNDS = pf.ZONE_CONTINENT_BOUNDS or {}
 	for zName, b in pairs(EXTRA_CONTINENT_BOUNDS) do
 		if not pf.ZONE_CONTINENT_BOUNDS[zName] then
@@ -1350,10 +1941,10 @@ function PluribusHiveTerrainMesh:Initialize()
 	self:MergeTopologyIntoPathfinder()
 	self:CalibrateCurrentZoneDims()
 
-	-- Receive guild-synced walkable terrain mesh edges over PLBHIVE
+	-- Receive guild-synced walkable terrain mesh edges over PLBHIVE (supports G=ground, W=water, P=doorway/portal)
 	if PluribusHive and PluribusHive.RegisterHandler then
 		PluribusHive:RegisterHandler("MESHEDGE", function(_, body)
-			local zName, k1, k2, surf = tostring(body or ""):match("^([^|]+)|([^|]+)|([^|]+)|([GW])$")
+			local zName, k1, k2, surf = tostring(body or ""):match("^([^|]+)|([^|]+)|([^|]+)|([GWP])$")
 			if zName and k1 and k2 then
 				PluribusHiveTerrainMesh:ImportGuildMeshEdge(zName, k1, k2, surf)
 			end

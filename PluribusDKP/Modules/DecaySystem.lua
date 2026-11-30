@@ -117,13 +117,16 @@ function DecaySystem:NotifyGuildAboutDecay()
 		self.config.decayTime,
 		self.config.decayRate * 100
 	)
+	local plainMsg = string.format(
+		"[Pluribus DKP] Decay Alert: Decay will be applied to all members at %02d:00 server time (%.1f%%).",
+		self.config.decayTime,
+		self.config.decayRate * 100
+	)
 	
-	-- Send to guild chat if officer
-	if CanEditPublicNote() then
-		SendChatMessage(message, "GUILD")
+	if not (InCombatLockdown and InCombatLockdown()) and SendChatMessage and IsInGuild and IsInGuild() and CanEditPublicNote and CanEditPublicNote() then
+		pcall(SendChatMessage, plainMsg, "GUILD")
 	end
 	
-	-- Notify via system message
 	print(message)
 end
 
@@ -220,12 +223,15 @@ function DecaySystem:AnnounceDecayResults(decayLog)
 		"|cff00ff00DKP Decay Complete:|r %d members affected. Total decayed: %.1f DKP. Range: %.1f-%.1f DKP",
 		#decayLog, totalDecay, minDecay, maxDecay
 	)
+	local plainMsg = string.format(
+		"[Pluribus DKP] Decay Complete: %d members affected. Total decayed: %.1f DKP.",
+		#decayLog, totalDecay
+	)
 	
 	print(message)
 	
-	-- Send to guild chat if officer
-	if CanEditPublicNote() then
-		SendChatMessage(message, "GUILD")
+	if not (InCombatLockdown and InCombatLockdown()) and SendChatMessage and IsInGuild and IsInGuild() and CanEditPublicNote and CanEditPublicNote() then
+		pcall(SendChatMessage, plainMsg, "GUILD")
 	end
 end
 

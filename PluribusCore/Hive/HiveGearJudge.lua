@@ -1,11 +1,9 @@
--- Pluribus GearAdvisor & Cap Guardian Engine (Warcraft Forever 1.60.1)
--- Genuine Classic 1.60.1 theorycrafting & gear evaluation suite:
---   1. Dual EN + DE Hidden Tooltip + GetItemStats Parser (accurate Spell/Heal Power, School Power, Hit/Crit %, MP5, Defense, Weapon DPS & Speed)
---   2. Authentic Classic 1.60.1 Profiles for ALL 9 Classes & Major Specs + User-Editable Custom Stat Weights
---   3. Accurate Slot Logic: 2H vs MH+OH combined evaluation, weaker Ring/Trinket/1H comparison, slow-MH weapon bonus
---   4. Live Cap Guardian: Hit / Spell Hit / Defense caps with below-cap drop warnings
---   5. Equippable Bag Upgrade Scanner with 1-Click Equip + Green Bag Arrows + Look-Ahead
---   6. Stat Laboratory, Dungeon/Raid Upgrade Roadmap, Talent Builds, and Floating /xpbar
+-- Pluribus GearAdvisor, Cap Guardian & Live Loot Tracker
+-- Original Pluribus Suite implementation for WoW Classic 1.12–1.15 & Warcraft Forever 1.60.1.
+-- Credits & Community Inspiration:
+--   * Sharpie's Gear Judge (equippable bag upgrade arrows, quest reward upgrade badges, cap guardian & stat scoring)
+--   * Classic Loot Tracker (floating real-time session loot feed, quality filter, AH loot valuation & gold/hour)
+-- Strict Lua 5.1, zero CLEU, 100% Blizzard-taint-free.
 
 PluribusGearAdvisor = {
 	initialized = false,
@@ -13,6 +11,8 @@ PluribusGearAdvisor = {
 	labSlot = "INVTYPE_CHEST",
 	labCandidateLink = nil,
 	xpBarFrame = nil,
+	lootTrackerFrame = nil,
+	lootMinQuality = 0,  -- 0 = All, 2 = Uncommon+, 3 = Rare+
 	scanTooltip = nil,
 	statCache = {},
 	session = {
@@ -21,10 +21,12 @@ PluribusGearAdvisor = {
 		copperLooted = 0,
 		ahValueLooted = 0,
 		itemsLooted = 0,
+		lootLog = {},
 	},
 }
 _G.PluribusGearAdvisor = PluribusGearAdvisor
-_G.PluribusHiveGearJudge = PluribusGearAdvisor -- Backward-compatible global alias for internal hooks
+_G.PluribusHiveGearJudge = PluribusGearAdvisor
+_G.PluribusLootTracker = PluribusGearAdvisor
 
 local function L(key, ...)
 	if _G.PluribusL and _G.PluribusL.Get then
@@ -1382,11 +1384,17 @@ function PluribusGearAdvisor:RenderPanel(parent, width, height, onRefresh)
 
 	else
 		local r = self:GetSessionRates()
-		local toggleBtn = UI:CreateButton(scroll.content, (self.xpBarFrame and self.xpBarFrame:IsVisible()) and "Hide /xpbar" or "Show /xpbar", 180, 26, function()
+		local toggleBtn = UI:CreateButton(scroll.content, (self.xpBarFrame and self.xpBarFrame:IsVisible()) and "Hide /xpbar" or "Show /xpbar", 150, 26, function()
 			PluribusGearAdvisor:ToggleXPBar()
 			if onRefresh then onRefresh() end
 		end, true)
 		toggleBtn:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 2, y)
+
+		local ltBtn = UI:CreateButton(scroll.content, (self.lootTrackerFrame and self.lootTrackerFrame:IsVisible()) and "Hide Loot-Tracker" or "Show Loot-Tracker", 160, 26, function()
+			PluribusGearAdvisor:ToggleLootTracker()
+			if onRefresh then onRefresh() end
+		end)
+		ltBtn:SetPoint("LEFT", toggleBtn, "RIGHT", 8, 0)
 		y = y - 36
 
 		local statCard = UI:CreateCard(scroll.content, w - 28, 76, "Session XP & Loot")
@@ -1413,10 +1421,140 @@ function PluribusGearAdvisor:RenderPanel(parent, width, height, onRefresh)
 	scroll.content:SetHeight(math.max(300, math.abs(y) + 14))
 end
 
+-- ============================================================================
+-- Sharpie's Gear Judge: Quest Reward Upgrade Badges & Live Floating Loot Tracker
+-- ============================================================================
+function PluribusGearAdvisor:RefreshQuestRewardBadges()
+	local numChoices = (GetNumQuestChoices and GetNumQuestChoices()) or 0
+	if numChoices <= 0 then return end
+	local bestIdx, bestPct = nil, 0.5
+	for i = 1, math.min(6, numChoices) do
+		local link = GetQuestItemLink and GetQuestItemLink("choice", i)
+		if link then
+			local ev = self:EvaluateItem(link)
+			if ev and ev.equippable and (ev.pctDelta or ev.pct or 0) > bestPct then
+				bestPct = ev.pctDelta or ev.pct or 0
+				bestIdx = i
+			end
+		end
+	end
+	for i = 1, 6 do
+		local btn = _G["QuestInfoRewardsFrameQuestInfoItem" .. i] or _G["QuestRewardItem" .. i]
+		if btn then
+			if not btn._plbUpgradeTag then
+				local tag = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+				tag:SetPoint("TOPLEFT", btn, "TOPLEFT", 2, -2)
+				btn._plbUpgradeTag = tag
+			end
+			if bestIdx and i == bestIdx then
+				btn._plbUpgradeTag:SetText(string.format("|cff4ade80+%.0f%% UP|r", bestPct))
+				btn._plbUpgradeTag:Show()
+			else
+				btn._plbUpgradeTag:Hide()
+			end
+		end
+	end
+end
+
+function PluribusGearAdvisor:ToggleLootTracker(forceShow)
+	local UI = _G.PluribusUIFramework
+	if not UI then return end
+	if not self.lootTrackerFrame then
+		local f = CreateFrame("Frame", "PluribusLootTrackerWindow", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+		f:SetSize(272, 224)
+		f:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", -24, 140)
+		f:SetMovable(true)
+		f:EnableMouse(true)
+		f:SetClampedToScreen(true)
+		f:RegisterForDrag("LeftButton")
+		f:SetScript("OnDragStart", f.StartMoving)
+		f:SetScript("OnDragStop", f.StopMovingOrSizing)
+		UI:ApplyBackdrop(f, 0.05, 0.07, 0.11, 0.94, 0.22, 0.74, 0.52, 0.92)
+
+		local hdr = UI:CreateLabel(f, "|cff4ade80Pluribus Loot Tracker|r", 1, 1, 1, "GameFontHighlightSmall")
+		hdr:SetPoint("TOPLEFT", f, "TOPLEFT", 8, -6)
+
+		local closeB = UI:CreateButton(f, "x", 16, 15, function()
+			f:Hide()
+			PluribusGearAdvisor:GetGearDB().showLootTracker = false
+		end)
+		closeB:SetPoint("TOPRIGHT", f, "TOPRIGHT", -4, -4)
+
+		local rstB = UI:CreateButton(f, "Reset", 40, 15, function()
+			PluribusGearAdvisor.session.startedAt = time()
+			PluribusGearAdvisor.session.copperLooted = 0
+			PluribusGearAdvisor.session.ahValueLooted = 0
+			PluribusGearAdvisor.session.itemsLooted = 0
+			PluribusGearAdvisor.session.lootLog = {}
+			PluribusGearAdvisor:RefreshLootTracker()
+		end)
+		rstB:SetPoint("RIGHT", closeB, "LEFT", -3, 0)
+
+		local fltB
+		fltB = UI:CreateButton(f, "Alle", 36, 15, function()
+			local nxt = { [0] = 2, [2] = 3, [3] = 0 }
+			PluribusGearAdvisor.lootMinQuality = nxt[PluribusGearAdvisor.lootMinQuality or 0] or 0
+			local lbl = (PluribusGearAdvisor.lootMinQuality == 3 and "Blau+") or (PluribusGearAdvisor.lootMinQuality == 2 and "Grün+") or "Alle"
+			fltB:SetText(lbl)
+			PluribusGearAdvisor:RefreshLootTracker()
+		end)
+		fltB:SetPoint("RIGHT", rstB, "LEFT", -3, 0)
+
+		local sumL = UI:CreateLabel(f, "", 0.88, 0.94, 1.0, "GameFontHighlightSmall")
+		sumL:SetPoint("TOPLEFT", f, "TOPLEFT", 8, -24)
+		sumL:SetWidth(256)
+		sumL:SetJustifyH("LEFT")
+		f.sumL = sumL
+
+		local feedL = UI:CreateLabel(f, "", 0.86, 0.90, 0.96, "GameFontHighlightSmall")
+		feedL:SetPoint("TOPLEFT", f, "TOPLEFT", 8, -56)
+		feedL:SetWidth(256)
+		feedL:SetJustifyH("LEFT")
+		f.feedL = feedL
+
+		f:Hide()
+		self.lootTrackerFrame = f
+	end
+
+	local gdb = self:GetGearDB()
+	if forceShow == true or not self.lootTrackerFrame:IsVisible() then
+		gdb.showLootTracker = true
+		self.lootTrackerFrame:Show()
+		self:RefreshLootTracker()
+	else
+		gdb.showLootTracker = false
+		self.lootTrackerFrame:Hide()
+	end
+end
+
+function PluribusGearAdvisor:RefreshLootTracker()
+	local f = self.lootTrackerFrame
+	if not f or not f:IsVisible() then return end
+	local r = self:GetSessionRates()
+	local totVal = (self.session.copperLooted or 0) + (self.session.ahValueLooted or 0)
+	f.sumL:SetText(string.format("Loot: |cffffd700%s|r  ·  |cff4ade80%s/Std|r\nItems: |cffffffff%d|r  ·  Bargeld: %s",
+		PluribusUtils:FormatGold(totVal), PluribusUtils:FormatGold(r.goldHr), self.session.itemsLooted or 0, PluribusUtils:FormatGold(self.session.copperLooted or 0)))
+
+	local lines = {}
+	local minQ = self.lootMinQuality or 0
+	for _, entry in ipairs(self.session.lootLog or {}) do
+		if (entry.quality or 1) >= minQ and #lines < 10 then
+			local upTag = (entry.upgradePct and entry.upgradePct > 0.5) and string.format(" |cff4ade80+%.0f%%|r", entry.upgradePct) or ""
+			local valTag = (entry.valueCopper and entry.valueCopper > 0) and (" |cffffd700" .. PluribusUtils:FormatGold(entry.valueCopper) .. "|r") or ""
+			table.insert(lines, string.format("%dx %s%s%s", entry.qty or 1, tostring(entry.link or entry.name), upTag, valTag))
+		end
+	end
+	if #lines == 0 then
+		table.insert(lines, "|cff64748bNoch kein Loot in dieser Session.|r")
+	end
+	f.feedL:SetText(table.concat(lines, "\n"))
+end
+
 function PluribusGearAdvisor:Initialize()
 	if self.initialized then return end
 	self.initialized = true
 	self.session.startedAt = time()
+	self.session.lootLog = self.session.lootLog or {}
 	self:GetGearDB()
 
 	local f = CreateFrame("Frame")
@@ -1428,6 +1566,8 @@ function PluribusGearAdvisor:Initialize()
 		"CHAT_MSG_MONEY",
 		"CHAT_MSG_LOOT",
 		"QUEST_TURNED_IN",
+		"QUEST_COMPLETE",
+		"QUEST_DETAIL",
 	}) do
 		pcall(f.RegisterEvent, f, ev)
 	end
@@ -1438,12 +1578,21 @@ function PluribusGearAdvisor:Initialize()
 			if PluribusGearAdvisor:GetGearDB().showXpBar then
 				PluribusGearAdvisor:ToggleXPBar(true)
 			end
+			if PluribusGearAdvisor:GetGearDB().showLootTracker then
+				PluribusGearAdvisor:ToggleLootTracker(true)
+			end
 		elseif event == "PLAYER_EQUIPMENT_CHANGED" then
 			PluribusGearAdvisor.statCache = {}
 			PluribusGearAdvisor:SnapshotMyGearForAlts()
 			PluribusGearAdvisor:RefreshBagUpgradeArrows()
 		elseif event == "BAG_UPDATE_DELAYED" then
 			PluribusGearAdvisor:RefreshBagUpgradeArrows()
+		elseif event == "QUEST_COMPLETE" or event == "QUEST_DETAIL" then
+			if C_Timer and C_Timer.After then
+				C_Timer.After(0.1, function() PluribusGearAdvisor:RefreshQuestRewardBadges() end)
+			else
+				PluribusGearAdvisor:RefreshQuestRewardBadges()
+			end
 		elseif event == "CHAT_MSG_COMBAT_XP_GAIN" and type(arg1) == "string" then
 			local xp = tonumber(arg1:match("(%d+)%s+experience")) or tonumber(arg1:match("(%d+)%s+Erfahrung")) or tonumber(arg1:match("(%d+)")) or 0
 			PluribusGearAdvisor.session.xpGained = (PluribusGearAdvisor.session.xpGained or 0) + xp
@@ -1455,17 +1604,37 @@ function PluribusGearAdvisor:Initialize()
 			local s = tonumber(arg1:match("(%d+)%s*Silver")) or tonumber(arg1:match("(%d+)%s*Silber")) or 0
 			local c = tonumber(arg1:match("(%d+)%s*Copper")) or tonumber(arg1:match("(%d+)%s*Kupfer")) or 0
 			PluribusGearAdvisor.session.copperLooted = (PluribusGearAdvisor.session.copperLooted or 0) + g * 10000 + s * 100 + c
+			PluribusGearAdvisor:RefreshLootTracker()
 		elseif event == "CHAT_MSG_LOOT" and type(arg1) == "string" then
+			local itemLink = arg1:match("(|c%x+|Hitem:[^|]+|h%[[^%]]+%]|h|r)")
 			local id = tonumber(arg1:match("item:(%d+)"))
 			if id then
 				local qty = tonumber(arg1:match("x(%d+)")) or 1
 				PluribusGearAdvisor.session.itemsLooted = (PluribusGearAdvisor.session.itemsLooted or 0) + qty
+				local unitCopper = 0
 				if _G.PluribusHiveAuction and _G.PluribusHiveAuction.GetPrice then
 					local p = _G.PluribusHiveAuction:GetPrice(id)
-					if p and p.copper and p.copper > 0 then
-						PluribusGearAdvisor.session.ahValueLooted = (PluribusGearAdvisor.session.ahValueLooted or 0) + (p.copper * qty)
-					end
+					if p and p.copper and p.copper > 0 then unitCopper = p.copper end
 				end
+				local totalVal = unitCopper * qty
+				if totalVal > 0 then
+					PluribusGearAdvisor.session.ahValueLooted = (PluribusGearAdvisor.session.ahValueLooted or 0) + totalVal
+				end
+				local nm, _, qual = nil, nil, 1
+				if GetItemInfo then nm, _, qual = GetItemInfo(itemLink or id) end
+				local ev = itemLink and PluribusGearAdvisor:EvaluateItem(itemLink) or nil
+				table.insert(PluribusGearAdvisor.session.lootLog, 1, {
+					id = id,
+					name = nm or ("Item #" .. id),
+					link = itemLink or nm or ("Item #" .. id),
+					quality = qual or 1,
+					qty = qty,
+					valueCopper = totalVal,
+					upgradePct = (ev and ev.equippable and (ev.pctDelta or ev.pct)) or 0,
+					ts = time(),
+				})
+				while #PluribusGearAdvisor.session.lootLog > 40 do table.remove(PluribusGearAdvisor.session.lootLog) end
+				PluribusGearAdvisor:RefreshLootTracker()
 			end
 		end
 	end)

@@ -60,13 +60,23 @@ local function InitializeRosterManager()
 		end
 		
 		if not args or #args == 0 then
+			if _G.PluribusHiveGRM and _G.PluribusHiveGRM.Toggle then
+				_G.PluribusHiveGRM:Toggle()
+				return
+			end
 			local info = PluribusRosterManager:GetGuildInfo()
 			PluribusUtils:Info("=== " .. info.name .. " ===", ADDON_NAME)
 			PluribusUtils:Info("Members: " .. info.totalMembers, ADDON_NAME)
 		else
 			local subcommand = string.lower(args[1] or "")
-			if subcommand == "scan" then
+			if subcommand == "grm" or subcommand == "ui" or subcommand == "open" then
+				if _G.PluribusHiveGRM and _G.PluribusHiveGRM.Toggle then
+					_G.PluribusHiveGRM:Toggle()
+					return
+				end
+			elseif subcommand == "scan" then
 				PluribusRosterManager:ScanGuild()
+				if _G.PluribusHiveGRM and _G.PluribusHiveGRM.ScanRoster then _G.PluribusHiveGRM:ScanRoster(true) end
 				PluribusUtils:Info("Guild roster scanned", ADDON_NAME)
 			elseif subcommand == "stats" then
 				local stats = PluribusRosterManager:GetRosterStats()
@@ -102,6 +112,10 @@ local function InitializeRosterManager()
 	
 	-- Register keybind
 	PluribusCommandRegistry:RegisterKeybind("SHOW_ROSTER", "Show Guild Roster", function()
+		if _G.PluribusHiveGRM and _G.PluribusHiveGRM.Toggle then
+			_G.PluribusHiveGRM:Toggle()
+			return
+		end
 		local info = PluribusRosterManager:GetGuildInfo()
 		PluribusUtils:Info("Guild: " .. info.name .. " (" .. info.totalMembers .. " members)", ADDON_NAME)
 	end)

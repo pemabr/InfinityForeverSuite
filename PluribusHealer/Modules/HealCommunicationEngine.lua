@@ -57,11 +57,10 @@ function HealCommunicationEngine:BroadcastHeal(targetUnit, spellName, healAmount
         isCrit and "1" or "0"
     )
     
-    if GetNumGroupMembers() > 0 then
-        if IsInRaid() then
-            SendChatMessage(message, self.config.broadcast_channel)
-        elseif IsInGroup() then
-            SendChatMessage(message, "PARTY")
+    if GetNumGroupMembers and GetNumGroupMembers() > 0 then
+        local ch = (IsInRaid and IsInRaid()) and "RAID" or "PARTY"
+        if _G.PluribusHive and _G.PluribusHive.Send then
+            _G.PluribusHive:Send("HEALCOMM", message, ch)
         end
     end
     

@@ -186,16 +186,16 @@ end
 
 function FocusIndicatorEngine:SetFocus(unitID)
     if unitID then
-        SetFocusUnit(unitID)
-        self:Log("Focus set to: " .. UnitName(unitID))
+        self:Log("Focus display updated: " .. tostring((UnitName and UnitName(unitID)) or unitID))
         self:UpdateFocusFrame()
     end
 end
 
 function FocusIndicatorEngine:ClearFocus()
-    ClearFocus()
-    self.focus_frame.frame:Hide()
-    self:Log("Focus cleared")
+    if self.focus_frame and self.focus_frame.frame and not (InCombatLockdown and InCombatLockdown()) then
+        self.focus_frame.frame:Hide()
+    end
+    self:Log("Focus display cleared")
 end
 
 function FocusIndicatorEngine:MoveFocusFrame(x, y)

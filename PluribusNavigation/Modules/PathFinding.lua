@@ -4,13 +4,16 @@
 local PluribusPathFinding = {}
 _G.PluribusPathFinding = PluribusPathFinding
 
-PluribusPathFinding.shortestPathAvailable = _G.SPF ~= nil
+PluribusPathFinding.shortestPathAvailable = (_G.ShortestPathForever ~= nil) or (_G.SPF ~= nil) or (_G.ShortestPath ~= nil)
 PluribusPathFinding.tomtomAvailable = _G.TomTom ~= nil
 
 function PluribusPathFinding:Initialize()
-	self.shortestPathAvailable = _G.SPF ~= nil
+	local spfInfo = (_G.PluribusHiveTerrainMesh and _G.PluribusHiveTerrainMesh.DetectSPF)
+		and _G.PluribusHiveTerrainMesh:DetectSPF() or nil
+	self.shortestPathAvailable = (spfInfo and spfInfo.loaded) or (_G.ShortestPathForever ~= nil) or (_G.SPF ~= nil) or (_G.ShortestPath ~= nil)
 	self.tomtomAvailable = _G.TomTom ~= nil
-	PluribusUtils:Info("Path finding initialized (TerrainNavMesh + Roads active).", "Navigation")
+	local suffix = self.shortestPathAvailable and " + ShortestPathForever-Bridge aktiv" or ""
+	PluribusUtils:Info("Path finding initialized (TerrainNavMesh 0.8% + Micro-Topologie" .. suffix .. ").", "Navigation")
 end
 
 local function NormalizePct(val)
@@ -25,7 +28,7 @@ function PluribusPathFinding:CalculatePath(startX, startY, startZone, endX, endY
 	local sx, sy = NormalizePct(startX), NormalizePct(startY)
 	local ex, ey = NormalizePct(endX), NormalizePct(endY)
 
-	-- Primary: PluribusHivePathfinder + TerrainMesh (roads, passes, barriers, internal map waypoints, navmesh)
+	-- Primary: PluribusHivePathfinder + TerrainMesh (auto-bridges ShortestPathForever if installed + 0.8% Indoor/Outdoor NavMesh + Micro-Topology)
 	if _G.PluribusHivePathfinder and _G.PluribusHivePathfinder.ComputeRoute then
 		local route = _G.PluribusHivePathfinder:ComputeRoute(sZone, sx, sy, eZone, ex, ey, { destName = destName or eZone })
 		if route and route.legs and #route.legs > 0 then
@@ -33,11 +36,11 @@ function PluribusPathFinding:CalculatePath(startX, startY, startZone, endX, endY
 		end
 	end
 
-	-- Optional external ShortestPathFinder fallback if present
-	if self.shortestPathAvailable and SPF and SPF.Path then
-		local path = SPF.Path(sZone, sx, sy, eZone, ex, ey)
-		if path then
-			return path
+	-- Direct ShortestPathForever bridge fallback if HivePathfinder isn't ready yet
+	if _G.PluribusHiveTerrainMesh and _G.PluribusHiveTerrainMesh.QuerySPFPath and sZone == eZone then
+		local spfLegs = _G.PluribusHiveTerrainMesh:QuerySPFPath(sZone, sx, sy, ex, ey, nil, { destName = destName or eZone })
+		if spfLegs and #spfLegs > 0 then
+			return spfLegs
 		end
 	end
 

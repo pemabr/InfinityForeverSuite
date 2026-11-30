@@ -39,6 +39,31 @@ function PluribusHiveDistress:GetPlayerPosition()
 	return mapID, x, y, zone
 end
 
+local function SafeUnitHealthPct(unit)
+	if not UnitHealth or not UnitHealthMax then return 100, 1, 1 end
+	local ok1, hp = pcall(UnitHealth, unit)
+	local ok2, maxHp = pcall(UnitHealthMax, unit)
+	if not ok1 or not ok2 then return 100, 1, 1 end
+	if _G.PluribusUtils and _G.PluribusUtils.IsSecret then
+		if _G.PluribusUtils:IsSecret(hp) or _G.PluribusUtils:IsSecret(maxHp) then
+			return 100, 1, 1
+		end
+	end
+	if type(hp) ~= "number" or type(maxHp) ~= "number" or maxHp <= 0 then
+		return 100, 1, 1
+	end
+	return math.floor((hp / maxHp) * 100), hp, maxHp
+end
+
+function PluribusHiveDistress:IsPlayerInDanger()
+	if InCombatLockdown and InCombatLockdown() then return true end
+	if UnitAffectingCombat and UnitAffectingCombat("player") then return true end
+	if UnitIsDeadOrGhost and UnitIsDeadOrGhost("player") then return true end
+	local pct = SafeUnitHealthPct("player")
+	if pct < 65 then return true end
+	return false
+end
+
 function PluribusHiveDistress:BroadcastSOS(isManual)
 	if not self:IsOpenWorld() then return false end
 	local cfg = PluribusHive:GetConfig()
@@ -49,12 +74,15 @@ function PluribusHiveDistress:BroadcastSOS(isManual)
 	self.lastSOSSentAt = now
 
 	local mapID, x, y, zone = self:GetPlayerPosition()
-	local hp = UnitHealth and UnitHealth("player") or 1
-	local maxHp = math.max(1, UnitHealthMax and UnitHealthMax("player") or 100)
-	local hpPct = math.floor((hp / maxHp) * 100)
-	local attacker = (UnitExists and UnitExists("target") and UnitCanAttack and UnitCanAttack("player", "target") and UnitName("target")) or "Hostile"
-	if PluribusUtils and PluribusUtils.IsSecret and PluribusUtils:IsSecret(attacker) then
-		attacker = "Hostile"
+	local hpPct = SafeUnitHealthPct("player")
+	local attacker = "Hostile"
+	if UnitExists and UnitExists("target") and UnitCanAttack and UnitCanAttack("player", "target") and UnitName then
+		local okN, tName = pcall(UnitName, "target")
+		if okN and type(tName) == "string" and tName ~= "" then
+			if not (PluribusUtils and PluribusUtils.IsSecret and PluribusUtils:IsSecret(tName)) then
+				attacker = tName
+			end
+		end
 	end
 	local cls = PluribusHive:GetPlayerClass()
 	local lvl = (UnitLevel and UnitLevel("player")) or 60
@@ -66,18 +94,25 @@ function PluribusHiveDistress:BroadcastSOS(isManual)
 		cls, lvl
 	)
 
+	-- Pure addon-channel broadcast (C_ChatInfo.SendAddonMessage): 100% combat-safe, never triggers Blizzard ADDON_ACTION_BLOCKED
 	PluribusHive:Send("SOS", payload, "GUILD", nil, true)
 	PluribusHive:AddFeedEvent("SOS", string.format("You sent open-world SOS in %s (%d%% HP)", zone, hpPct))
-	if isManual and _G.PluribusUIFramework then
+	if isManual and _G.PluribusUIFramework and not (InCombatLockdown and InCombatLockdown()) then
 		local L = _G.PluribusL
 		_G.PluribusUIFramework:ShowNotification("|cfff87171" .. (L and L:Get("SOS_SENT") or "Open-world SOS sent to nearby guildmates!") .. "|r", 3)
 	end
 	return true
 end
 
--- Helper: Invite player cross-API (Classic 1.60.1 InviteUnit + modern C_PartyInfo.InviteUnit)
+-- Helper: Invite player cross-API (strictly guarded against InCombatLockdown to prevent Blizzard action blocks)
 function PluribusHiveDistress:InvitePlayer(playerName)
 	if not playerName or playerName == "" then return false end
+	if InCombatLockdown and InCombatLockdown() then
+		if _G.PluribusUIFramework then
+			_G.PluribusUIFramework:ShowNotification("|cfffbbf24Einladung im Kampf blockiert — bitte nach dem Kampf erneut klicken.|r", 2.5)
+		end
+		return false
+	end
 	if C_PartyInfo and C_PartyInfo.InviteUnit then
 		pcall(C_PartyInfo.InviteUnit, playerName)
 		return true
@@ -89,9 +124,14 @@ function PluribusHiveDistress:InvitePlayer(playerName)
 end
 
 -- Dedicated crisp SOS Rescue Popup with 1-Click [Invite + Navigate] & [Navigate Only]
+-- Never appears if the receiver is already in combat/danger (deferred safely until PLAYER_REGEN_ENABLED)
 function PluribusHiveDistress:ShowRescuePopup(alert)
 	local UI = _G.PluribusUIFramework
 	if not UI or not alert then return end
+	if self:IsPlayerInDanger() then
+		self.pendingCombatAlert = alert
+		return
+	end
 	local L = _G.PluribusL
 
 	if not self.sosPopup then
@@ -103,8 +143,14 @@ function PluribusHiveDistress:ShowRescuePopup(alert)
 		f:EnableMouse(true)
 		f:SetClampedToScreen(true)
 		f:RegisterForDrag("LeftButton")
-		f:SetScript("OnDragStart", f.StartMoving)
-		f:SetScript("OnDragStop", f.StopMovingOrSizing)
+		f:SetScript("OnDragStart", function(selfF)
+			if InCombatLockdown and InCombatLockdown() then return end
+			selfF:StartMoving()
+		end)
+		f:SetScript("OnDragStop", function(selfF)
+			if InCombatLockdown and InCombatLockdown() then return end
+			selfF:StopMovingOrSizing()
+		end)
 		UI:ApplyBackdrop(f, 0.08, 0.04, 0.06, 0.97, 0.95, 0.28, 0.30, 1.0)
 
 		local header = UI:CreateLabel(f, "", 1.0, 0.36, 0.38, "GameFontNormal")
@@ -137,8 +183,8 @@ function PluribusHiveDistress:ShowRescuePopup(alert)
 			if _G.PluribusNavigationUI and _G.PluribusNavigationUI.SetWaypoint then
 				_G.PluribusNavigationUI:SetWaypoint("SOS: " .. a.sender, a.zone, a.x * 100, a.y * 100, a.mapID)
 			end
-			if SendChatMessage then
-				local msg = (L and L:Get("SOS_WHISPER_OMW")) or "On my way to rescue you! Group invite sent!"
+			if SendChatMessage and not (InCombatLockdown and InCombatLockdown()) then
+				local msg = tostring((L and L:Get("SOS_WHISPER_OMW")) or "On my way to rescue you! Group invite sent!"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
 				pcall(SendChatMessage, msg, "WHISPER", nil, a.sender)
 			end
 			f:Hide()
@@ -152,8 +198,8 @@ function PluribusHiveDistress:ShowRescuePopup(alert)
 			if _G.PluribusNavigationUI and _G.PluribusNavigationUI.SetWaypoint then
 				_G.PluribusNavigationUI:SetWaypoint("SOS: " .. a.sender, a.zone, a.x * 100, a.y * 100, a.mapID)
 			end
-			if SendChatMessage then
-				local msg = (L and L:Get("SOS_WHISPER_NAV")) or "On my way to help! Hold on!"
+			if SendChatMessage and not (InCombatLockdown and InCombatLockdown()) then
+				local msg = tostring((L and L:Get("SOS_WHISPER_NAV")) or "On my way to help! Hold on!"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
 				pcall(SendChatMessage, msg, "WHISPER", nil, a.sender)
 			end
 			f:Hide()
@@ -241,7 +287,16 @@ function PluribusHiveDistress:OnReceiveSOS(sender, body)
 	while #self.activeAlerts > 10 do table.remove(self.activeAlerts) end
 
 	PluribusHive:AddFeedEvent("SOS", string.format("%s needs help in %s (%d%% HP vs %s)", alert.sender, zone, hpPct, attacker))
-	self:ShowRescuePopup(alert)
+	if self:IsPlayerInDanger() then
+		-- Receiver is already in combat or low HP: never interrupt with a popup! Defer cleanly until safe.
+		self.pendingCombatAlert = alert
+		if _G.PluribusUtils and _G.PluribusUtils.Print then
+			_G.PluribusUtils:Print(string.format("|cfff87171[SOS]|r %s braucht Hilfe in %s (%.1f, %.1f · %d%% HP) — Popup pausiert da du im Kampf bist.",
+				alert.sender, zone, rx * 100, ry * 100, hpPct), "SOS")
+		end
+	else
+		self:ShowRescuePopup(alert)
+	end
 end
 
 -- Share rare mob sighting in open world
@@ -336,7 +391,7 @@ function PluribusHiveDistress:Initialize()
 		db.rares[rName] = { name = rName, level = tonumber(lvlStr) or 0, mapID = tonumber(mapStr) or 0, x = tonumber(xStr) or 0, y = tonumber(yStr) or 0, zone = zone or "", reporter = sender, seenAt = time() }
 		PluribusHive:AddFeedEvent("RARE", string.format("%s spotted rare %s in %s", sender, rName, zone or ""))
 
-		if PluribusHiveDistress:IsOpenWorld() and _G.PluribusHiveUI then
+		if PluribusHiveDistress:IsOpenWorld() and not PluribusHiveDistress:IsPlayerInDanger() and _G.PluribusHiveUI then
 			local _, _, _, myZone = PluribusHiveDistress:GetPlayerPosition()
 			if myZone:lower() == tostring(zone or ""):lower() then
 				_G.PluribusHiveUI:ShowToast({
@@ -369,7 +424,7 @@ function PluribusHiveDistress:Initialize()
 	end)
 
 	local f = CreateFrame("Frame")
-	for _, ev in ipairs({ "UNIT_HEALTH", "PLAYER_TARGET_CHANGED", "QUEST_LOG_UPDATE", "PLAYER_ENTERING_WORLD" }) do
+	for _, ev in ipairs({ "UNIT_HEALTH", "PLAYER_REGEN_ENABLED", "PLAYER_TARGET_CHANGED", "QUEST_LOG_UPDATE", "PLAYER_ENTERING_WORLD" }) do
 		pcall(f.RegisterEvent, f, ev)
 	end
 
@@ -378,12 +433,18 @@ function PluribusHiveDistress:Initialize()
 		if event == "UNIT_HEALTH" and unit == "player" then
 			if not PluribusHiveDistress:IsOpenWorld() then return end
 			if not (UnitAffectingCombat and UnitAffectingCombat("player")) then return end
-			local hp = UnitHealth and UnitHealth("player") or 1
-			local maxHp = math.max(1, UnitHealthMax and UnitHealthMax("player") or 1)
-			local pct = (hp / maxHp) * 100
+			local pct, hp = SafeUnitHealthPct("player")
 			local thresh = tonumber(PluribusHive:GetConfig().distressHpThreshold) or 35
 			if hp > 0 and pct <= thresh then
 				PluribusHiveDistress:BroadcastSOS(false)
+			end
+		elseif event == "PLAYER_REGEN_ENABLED" then
+			local pending = PluribusHiveDistress.pendingCombatAlert
+			if pending then
+				PluribusHiveDistress.pendingCombatAlert = nil
+				if (time() - (pending.time or 0)) <= 35 and not PluribusHiveDistress:IsPlayerInDanger() then
+					PluribusHiveDistress:ShowRescuePopup(pending)
+				end
 			end
 		elseif event == "PLAYER_TARGET_CHANGED" then
 			PluribusHiveDistress:CheckTargetForRare()

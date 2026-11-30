@@ -728,8 +728,14 @@ function PluribusNavigationUI:EnsureCompassHUD()
 	hud:EnableMouse(true)
 	hud:SetClampedToScreen(true)
 	hud:RegisterForDrag("LeftButton")
-	hud:SetScript("OnDragStart", function(f) f:StartMoving() end)
-	hud:SetScript("OnDragStop", function(f) f:StopMovingOrSizing() end)
+	hud:SetScript("OnDragStart", function(f)
+		if InCombatLockdown and InCombatLockdown() then return end
+		f:StartMoving()
+	end)
+	hud:SetScript("OnDragStop", function(f)
+		if InCombatLockdown and InCombatLockdown() then return end
+		f:StopMovingOrSizing()
+	end)
 	local p = UI.palette
 	UI:ApplyBackdrop(hud, p.bg[1], p.bg[2], p.bg[3], p.bg[4], p.border[1], p.border[2], p.border[3], p.border[4])
 
@@ -953,7 +959,9 @@ function PluribusNavigationUI:ClearWaypoint()
 	if _G.PluribusHivePathfinder and _G.PluribusHivePathfinder.ClearRoute then
 		_G.PluribusHivePathfinder:ClearRoute()
 	end
-	if C_Map and C_Map.ClearUserWaypoint then pcall(C_Map.ClearUserWaypoint) end
+	if not (InCombatLockdown and InCombatLockdown()) and C_Map and C_Map.ClearUserWaypoint then
+		pcall(C_Map.ClearUserWaypoint)
+	end
 	if self.hudFrame then
 		if self.hudFrame.skipBtn then self.hudFrame.skipBtn:Hide() end
 		self.hudFrame:Hide()
@@ -997,21 +1005,23 @@ function PluribusNavigationUI:SetWaypoint(name, zone, x, y, mapID, opts)
 		end
 	end
 
-	-- Sync WoW's internal UserWaypoint & SuperTrack to the FIRST ACTIVE ROAD/MESH LEG (turn-by-turn, not straight through walls!)
+	-- Sync WoW's internal UserWaypoint & SuperTrack to the FIRST ACTIVE ROAD/MESH LEG (out of combat only)
 	local syncedNativeLeg = false
-	if _G.PluribusHivePathfinder and _G.PluribusHivePathfinder.activeRoute and _G.PluribusHivePathfinder.activeRoute.legs then
-		local firstLeg = _G.PluribusHivePathfinder.activeRoute.legs[1]
-		if firstLeg and _G.PluribusHiveTerrainMesh and _G.PluribusHiveTerrainMesh.SyncNativeWaypointToActiveLeg then
-			syncedNativeLeg = _G.PluribusHiveTerrainMesh:SyncNativeWaypointToActiveLeg(firstLeg)
-		end
-	end
-	if not syncedNativeLeg and mapID and mapID > 0 and C_Map and C_Map.SetUserWaypoint and UiMapPoint and UiMapPoint.CreateFromCoordinates then
-		pcall(function()
-			C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(mapID, nx / 100, ny / 100))
-			if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then
-				C_SuperTrack.SetSuperTrackedUserWaypoint(true)
+	if not (InCombatLockdown and InCombatLockdown()) then
+		if _G.PluribusHivePathfinder and _G.PluribusHivePathfinder.activeRoute and _G.PluribusHivePathfinder.activeRoute.legs then
+			local firstLeg = _G.PluribusHivePathfinder.activeRoute.legs[1]
+			if firstLeg and _G.PluribusHiveTerrainMesh and _G.PluribusHiveTerrainMesh.SyncNativeWaypointToActiveLeg then
+				syncedNativeLeg = _G.PluribusHiveTerrainMesh:SyncNativeWaypointToActiveLeg(firstLeg)
 			end
-		end)
+		end
+		if not syncedNativeLeg and mapID and mapID > 0 and C_Map and C_Map.SetUserWaypoint and UiMapPoint and UiMapPoint.CreateFromCoordinates then
+			pcall(function()
+				C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(mapID, nx / 100, ny / 100))
+				if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then
+					C_SuperTrack.SetSuperTrackedUserWaypoint(true)
+				end
+			end)
+		end
 	end
 	if _G.PluribusNavigator and _G.PluribusNavigator.SetWaypoint then
 		pcall(function() _G.PluribusNavigator:SetWaypoint(nx, ny, self.activeWaypoint.name) end)

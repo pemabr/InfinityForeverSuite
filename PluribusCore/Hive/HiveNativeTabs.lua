@@ -206,7 +206,19 @@ function PluribusHiveNativeTabs:AttachToGuildWindow(host, key)
 		end,
 	})
 
-	local orderedGuildTabs = { tabs.live, tabs.bags, tabs.mail, tabs.tax }
+	tabs.grm = UI:CreateSideTab(host, 5, {
+		icon = "Interface\\Icons\\INV_Misc_Book_09",
+		title = "Guild Roster Manager (GRM)",
+		tooltip = "Öffnet Verlauf, Main/Twink-System, Ban-Liste, Inaktivitäts-Prüfer, Kalender & CSV/Discord-Export (/grm).",
+		yOffset = -454,
+		onClick = function()
+			if _G.PluribusHiveGRM and _G.PluribusHiveGRM.Toggle then
+				_G.PluribusHiveGRM:Toggle()
+			end
+		end,
+	})
+
+	local orderedGuildTabs = { tabs.live, tabs.bags, tabs.mail, tabs.tax, tabs.grm }
 	local function RelayoutGuild()
 		-- Start safely below Blizzard's 4 right-edge native Guild/Communities tabs (-65 to -255)
 		UI:LayoutSideTabs(host, orderedGuildTabs, {
@@ -551,10 +563,23 @@ function PluribusHiveNativeTabs:AttachToDungeonFinder(host, key)
 	})
 	host._plbLFGSideTab = tab
 
+	local alTab = UI:CreateSideTab(host, 2, {
+		icon = "Interface\\Icons\\INV_Box_01",
+		title = "Pluribus AtlasLoot",
+		tooltip = "Öffnet alle Dungeon-, Raid-, Set-, PvP- & Wunschlisten-Loottabellen (/atlasloot).",
+		yOffset = -100,
+		onClick = function()
+			if _G.PluribusHiveAtlasLoot and _G.PluribusHiveAtlasLoot.Toggle then
+				_G.PluribusHiveAtlasLoot:Toggle()
+			end
+		end,
+	})
+	host._plbAtlasLootSideTab = alTab
+
 	local function RelayoutLFG()
 		local posts = (_G.PluribusHiveLFG and _G.PluribusHiveLFG:GetActivePosts()) or {}
 		tab:SetBadge(#posts, 0.12, 0.62, 0.36)
-		UI:LayoutSideTabs(host, { tab }, {
+		UI:LayoutSideTabs(host, { tab, alTab }, {
 			preferredY = -56,
 			minYOffset = -56,
 			spacing = 44,
@@ -572,6 +597,35 @@ function PluribusHiveNativeTabs:AttachToDungeonFinder(host, key)
 	end
 end
 
+function PluribusHiveNativeTabs:AttachForeverQuickTab(host, key, tabDef)
+	if not host or host["_plbForeverTab_" .. key] or not _G.PluribusUIFramework then return end
+	if _G.PluribusHive and _G.PluribusHive:GetConfig().attachSideTabs == false then return end
+	local UI = _G.PluribusUIFramework
+	local tab = UI:CreateSideTab(host, 1, {
+		icon = tabDef.icon,
+		title = tabDef.title,
+		tooltip = tabDef.tooltip,
+		yOffset = tabDef.yOffset or -64,
+		onClick = function()
+			if _G.PluribusHiveForever and _G.PluribusHiveForever.Toggle then
+				_G.PluribusHiveForever:Toggle(tabDef.foreverTab)
+			end
+		end,
+	})
+	host["_plbForeverTab_" .. key] = tab
+	local function Relayout()
+		UI:LayoutSideTabs(host, { tab }, {
+			preferredY = tabDef.yOffset or -64,
+			minYOffset = -44,
+			spacing = 44,
+		})
+	end
+	Relayout()
+	if host.HookScript then
+		pcall(host.HookScript, host, "OnShow", Relayout)
+	end
+end
+
 function PluribusHiveNativeTabs:TryAttachAll()
 	if _G.GuildFrame then self:AttachToGuildWindow(_G.GuildFrame, "guild") end
 	if _G.CommunitiesFrame then self:AttachToGuildWindow(_G.CommunitiesFrame, "communities") end
@@ -580,6 +634,33 @@ function PluribusHiveNativeTabs:TryAttachAll()
 	if _G.PVEFrame then self:AttachToDungeonFinder(_G.PVEFrame, "pve") end
 	if _G.LFGParentFrame then self:AttachToDungeonFinder(_G.LFGParentFrame, "lfgparent") end
 	if _G.GroupFinderFrame then self:AttachToDungeonFinder(_G.GroupFinderFrame, "groupfinder") end
+	if _G.CharacterFrame then
+		self:AttachForeverQuickTab(_G.CharacterFrame, "gearquest", {
+			icon = "Interface\\Icons\\INV_Helmet_25",
+			title = "GearQuest Forever",
+			tooltip = "Öffnet Slot-für-Slot Upgrades (1-60), GearQuest Score & Jagd-Tracker (/gearquest).",
+			foreverTab = "gearquest",
+			yOffset = -66,
+		})
+	end
+	if _G.TradeSkillFrame then
+		self:AttachForeverQuickTab(_G.TradeSkillFrame, "skillup", {
+			icon = "Interface\\Icons\\Trade_Alchemy",
+			title = "SkillUp Forever (1-300)",
+			tooltip = "Öffnet optimale 1-300 Berufs-Routen, Skill-Up-Chancen & Einkaufslisten (/skillup).",
+			foreverTab = "skillup",
+			yOffset = -66,
+		})
+	end
+	if _G.WorldMapFrame then
+		self:AttachForeverQuickTab(_G.WorldMapFrame, "shortestpath", {
+			icon = "Interface\\Icons\\INV_Misc_Map_01",
+			title = "Shortest Path Forever",
+			tooltip = "Shift+Klick auf die Karte plant eine Route! Klicke hier für Dienste & Schiffszeiten (/spf).",
+			foreverTab = "shortestpath",
+			yOffset = -66,
+		})
+	end
 end
 
 function PluribusHiveNativeTabs:Initialize()
@@ -599,6 +680,7 @@ function PluribusHiveNativeTabs:Initialize()
 			or arg1 == "Blizzard_PVEUI"
 			or arg1 == "Blizzard_LookingForGroupUI"
 			or arg1 == "Blizzard_GroupFinder_VanillaStyle"
+			or arg1 == "Blizzard_TradeSkillUI"
 		) then
 			PluribusHiveNativeTabs:TryAttachAll()
 		end

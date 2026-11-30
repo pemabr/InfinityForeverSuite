@@ -4,13 +4,14 @@
 ## Author: Pluribus Suite Team
 ## Version: 1.1.0
 ## SavedVariables: PluribusCoreDB
-## OptionalDeps: Questie, QuestieDB, WowHeadDB, WoWHeadDB, GathererDB, GatherMate2
+## OptionalDeps: PluribusWowheadDB, Questie, QuestieDB, WowHeadDB, WoWHeadDB, GathererDB, GatherMate2
 ## X-Category: Utility
 ## X-License: MIT
 
 Localization\Localization.lua
 
 Core\Constants.lua
+Core\ErrorLogger.lua
 Core\Utilities.lua
 Core\DataManager.lua
 Core\Storage.lua
@@ -54,6 +55,17 @@ Hive\HiveHealBot.lua
 Hive\HiveLFG.lua
 Hive\HiveAuction.lua
 Hive\HiveAuctionator.lua
+Hive\HiveAtlasLootData.lua
+Hive\HiveAtlasLoot.lua
+Hive\HiveConnoisseur.lua
+Hive\HiveRestocker.lua
+Hive\HiveDBMData.lua
+Hive\HiveDBM.lua
+Hive\HiveGRM.lua
+Hive\HiveForeverData.lua
+Hive\HiveForever.lua
+Hive\HiveCodex.lua
+Hive\HiveRaidCommand.lua
 Hive\HiveTooltips.lua
 Hive\HiveUI.lua
 Hive\HiveNativeTabs.lua

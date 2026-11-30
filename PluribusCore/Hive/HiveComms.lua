@@ -102,8 +102,8 @@ end
 
 function PluribusHive:Decompress(input)
 	if type(input) ~= "string" or input == "" then return "" end
-	local out = {}
-	local outStr = ""
+	local chars = {}
+	local outLen = 0
 	local i = 1
 	local len = #input
 
@@ -112,7 +112,8 @@ function PluribusHive:Decompress(input)
 		if ch == "~" then
 			local nxt = input:sub(i + 1, i + 1)
 			if nxt == "~" then
-				outStr = outStr .. "~"
+				outLen = outLen + 1
+				chars[outLen] = "~"
 				i = i + 2
 			elseif i + 3 <= len then
 				local hi = B64_INV[nxt]
@@ -121,35 +122,40 @@ function PluribusHive:Decompress(input)
 				if hi and lo and lc then
 					local dist = hi * 64 + lo
 					local matchLen = lc + 4
-					local startPos = #outStr - dist + 1
+					local startPos = outLen - dist + 1
 					if startPos >= 1 then
-						-- Byte-by-byte copy supports overlapping RLE-style LZ77 matches
+						-- Byte-by-byte copy supports overlapping RLE-style LZ77 matches in O(n)
 						for k = 0, matchLen - 1 do
-							local pos = startPos + k
-							outStr = outStr .. outStr:sub(pos, pos)
+							outLen = outLen + 1
+							chars[outLen] = chars[startPos + k] or ""
 						end
 					end
 					i = i + 4
 				else
-					outStr = outStr .. ch
+					outLen = outLen + 1
+					chars[outLen] = ch
 					i = i + 1
 				end
 			else
-				outStr = outStr .. ch
+				outLen = outLen + 1
+				chars[outLen] = ch
 				i = i + 1
 			end
 		else
 			local nextTilde = input:find("~", i, true)
+			local stopAt = nextTilde and (nextTilde - 1) or len
+			for p = i, stopAt do
+				outLen = outLen + 1
+				chars[outLen] = input:sub(p, p)
+			end
 			if nextTilde then
-				outStr = outStr .. input:sub(i, nextTilde - 1)
 				i = nextTilde
 			else
-				outStr = outStr .. input:sub(i)
 				break
 			end
 		end
 	end
-	return outStr
+	return table.concat(chars)
 end
 
 PluribusHive.DEFAULT_CONFIG = {
@@ -173,6 +179,8 @@ PluribusHive.DEFAULT_CONFIG = {
 	showTooltipProfNeeds = true,
 	showTooltipPrices = true,
 	showTooltipGameDB = true,
+	showTooltipAtlasLoot = true,
+	showTooltipWishlist = true,
 	showCooldownOverlay = true,
 	myRole = "AUTO",
 	-- Native UI integration & unified suite settings
@@ -214,6 +222,9 @@ PluribusHive.DEFAULT_CONFIG = {
 	navAvoidHighLevel = true,
 	-- Smart Pathfinder: consider open-world guild Mages (portals) & Warlocks (summons)
 	navUseGuildTransit = true,
+	-- Smart Pathfinder: seamlessly bridge ShortestPathForever (SPF) if installed + 0.8% indoor/outdoor Guild NavMesh
+	navUseSPFBridge = true,
+	navLearnMesh = true,
 	-- Raid/Party Marker Bar, Ready Check Inspector & On-Screen Cooldown Selection
 	showRaidMarkerBar = true,
 	autoShowReadyCheck = true,
@@ -1263,12 +1274,20 @@ function PluribusHive:Initialize()
 	if _G.PluribusHealDecursive and _G.PluribusHealDecursive.Initialize then pcall(function() _G.PluribusHealDecursive:Initialize() end) end
 	if _G.PluribusHiveLFG and _G.PluribusHiveLFG.Initialize then pcall(function() _G.PluribusHiveLFG:Initialize() end) end
 	if _G.PluribusHiveAuction and _G.PluribusHiveAuction.Initialize then pcall(function() _G.PluribusHiveAuction:Initialize() end) end
+	if _G.PluribusHiveAtlasLoot and _G.PluribusHiveAtlasLoot.Initialize then pcall(function() _G.PluribusHiveAtlasLoot:Initialize() end) end
+	if _G.PluribusHiveConnoisseur and _G.PluribusHiveConnoisseur.Initialize then pcall(function() _G.PluribusHiveConnoisseur:Initialize() end) end
+	if _G.PluribusHiveRestocker and _G.PluribusHiveRestocker.Initialize then pcall(function() _G.PluribusHiveRestocker:Initialize() end) end
+	if _G.PluribusHiveDBM and _G.PluribusHiveDBM.Initialize then pcall(function() _G.PluribusHiveDBM:Initialize() end) end
+	if _G.PluribusHiveGRM and _G.PluribusHiveGRM.Initialize then pcall(function() _G.PluribusHiveGRM:Initialize() end) end
 	if _G.PluribusHiveTooltips and _G.PluribusHiveTooltips.Initialize then pcall(function() _G.PluribusHiveTooltips:Initialize() end) end
 	if _G.PluribusHiveUI and _G.PluribusHiveUI.Initialize then pcall(function() _G.PluribusHiveUI:Initialize() end) end
 	if _G.PluribusHiveNativeTabs and _G.PluribusHiveNativeTabs.Initialize then pcall(function() _G.PluribusHiveNativeTabs:Initialize() end) end
 	if _G.PluribusHiveCompute and _G.PluribusHiveCompute.Initialize then pcall(function() _G.PluribusHiveCompute:Initialize() end) end
 	if _G.PluribusHiveGuildTransit and _G.PluribusHiveGuildTransit.Initialize then pcall(function() _G.PluribusHiveGuildTransit:Initialize() end) end
 	if _G.PluribusHivePathfinder and _G.PluribusHivePathfinder.Initialize then pcall(function() _G.PluribusHivePathfinder:Initialize() end) end
+	if _G.PluribusHiveForever and _G.PluribusHiveForever.Initialize then pcall(function() _G.PluribusHiveForever:Initialize() end) end
+	if _G.PluribusCodex and _G.PluribusCodex.Initialize then pcall(function() _G.PluribusCodex:Initialize() end) end
+	if _G.PluribusRaidCommand and _G.PluribusRaidCommand.Initialize then pcall(function() _G.PluribusRaidCommand:Initialize() end) end
 	if _G.PluribusHiveDynamicRoute and _G.PluribusHiveDynamicRoute.Initialize then pcall(function() _G.PluribusHiveDynamicRoute:Initialize() end) end
 	if _G.PluribusHiveMentions and _G.PluribusHiveMentions.Initialize then pcall(function() _G.PluribusHiveMentions:Initialize() end) end
 	if _G.PluribusHiveGearJudge and _G.PluribusHiveGearJudge.Initialize then pcall(function() _G.PluribusHiveGearJudge:Initialize() end) end

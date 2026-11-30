@@ -527,7 +527,7 @@ function PluribusHiveProfessions:UpdateNativeTradeSkillProfits()
 			lbl:SetPoint("LEFT", bar, "LEFT", 6, 0)
 			bar.lbl = lbl
 
-			local addShopBtn = UI:CreateButton(bar, L("PROF_ADD_TODO"), 64, 20, function()
+			local addShopBtn = UI:CreateButton(bar, L("PROF_ADD_TODO"), 56, 20, function()
 				if bar._selInfo then
 					local activeProf = GetTradeSkillLine and CanonicalProf(GetTradeSkillLine()) or "Profession"
 					PluribusHiveProfessions:AddRecipeToShoppingList({
@@ -540,6 +540,14 @@ function PluribusHiveProfessions:UpdateNativeTradeSkillProfits()
 			end, true)
 			addShopBtn:SetPoint("RIGHT", bar, "RIGHT", -3, 0)
 			bar.addShopBtn = addShopBtn
+
+			local ahMatsBtn = UI:CreateButton(bar, "AH Mats", 54, 20, function()
+				if bar._selInfo and _G.PluribusHiveAuctionator and _G.PluribusHiveAuctionator.SearchRecipeReagentsInAH then
+					_G.PluribusHiveAuctionator:SearchRecipeReagentsInAH(bar._selInfo)
+				end
+			end)
+			ahMatsBtn:SetPoint("RIGHT", addShopBtn, "LEFT", -3, 0)
+			bar.ahMatsBtn = ahMatsBtn
 			detailParent._plbProfitBar = bar
 		end
 

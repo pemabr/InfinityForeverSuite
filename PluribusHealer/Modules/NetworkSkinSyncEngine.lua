@@ -61,9 +61,11 @@ function NetworkSkinSyncEngine:RequestSkin(skinName, fromPlayer)
     
     table.insert(self.sync_requests, request)
     
-    -- Send request via chat
-    local message = string.format("SKINSYNC_REQ:%s:%s", skinName, request.requester)
-    SendChatMessage(message, self.config.sync_channel)
+    -- Send request via addon channel (never spams or triggers chat SendChatMessage restrictions)
+    local message = string.format("SKINSYNC_REQ:%s:%s", tostring(skinName), tostring(request.requester))
+    if _G.PluribusHive and _G.PluribusHive.Send then
+        _G.PluribusHive:Send("SKINSYNC", message, self.config.sync_channel or "GUILD")
+    end
     
     self:Log("Skin request sent: " .. skinName .. " from " .. fromPlayer)
     return true
@@ -89,9 +91,11 @@ function NetworkSkinSyncEngine:ReceiveSkinRequest(skinName, requester)
         return false
     end
     
-    -- Send skin data via chat (chunked if necessary)
-    local message = string.format("SKINSYNC_RES:%s:%s", skinName, requester)
-    SendChatMessage(message, self.config.sync_channel)
+    -- Send skin data via addon channel
+    local message = string.format("SKINSYNC_RES:%s:%s", tostring(skinName), tostring(requester))
+    if _G.PluribusHive and _G.PluribusHive.Send then
+        _G.PluribusHive:Send("SKINSYNC", message, self.config.sync_channel or "GUILD")
+    end
     
     self:Log("Skin sent: " .. skinName .. " to " .. requester)
     return true
@@ -144,9 +148,11 @@ function NetworkSkinSyncEngine:AdvertiseSkin(skinName)
         return false
     end
     
-    -- Send advertisement to group
-    local message = string.format("SKINSYNC_ADV:%s:%s", skinName, skinData.author or "Unknown")
-    SendChatMessage(message, self.config.sync_channel)
+    -- Send advertisement via addon channel
+    local message = string.format("SKINSYNC_ADV:%s:%s", tostring(skinName), tostring(skinData.author or "Unknown"))
+    if _G.PluribusHive and _G.PluribusHive.Send then
+        _G.PluribusHive:Send("SKINSYNC", message, self.config.sync_channel or "GUILD")
+    end
     
     self:Log("Skin advertised: " .. skinName)
     return true

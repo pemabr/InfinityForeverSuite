@@ -368,9 +368,10 @@ function PluribusUIFramework:GetClassColor(className)
 	return c[1], c[2], c[3], c[4]
 end
 
--- Safe Escape-to-close registration
+-- Safe Escape-to-close registration (never mutates UISpecialFrames in combat lockdown)
 function PluribusUIFramework:RegisterEscClose(frameName)
 	if not frameName or type(UISpecialFrames) ~= "table" then return end
+	if InCombatLockdown and InCombatLockdown() then return end
 	for _, existing in ipairs(UISpecialFrames) do
 		if existing == frameName then return end
 	end
@@ -694,10 +695,12 @@ function PluribusUIFramework:CreateFrame(name, parent, width, height, titleText,
 			PluribusUIFramework:BringToFront(frame)
 		end)
 		header:SetScript("OnDragStart", function()
+			if InCombatLockdown and InCombatLockdown() and frame.IsProtected and frame:IsProtected() then return end
 			PluribusUIFramework:BringToFront(frame)
 			frame:StartMoving()
 		end)
 		header:SetScript("OnDragStop", function()
+			if InCombatLockdown and InCombatLockdown() and frame.IsProtected and frame:IsProtected() then return end
 			frame:StopMovingOrSizing()
 			PluribusUIFramework:BringToFront(frame)
 		end)
@@ -708,6 +711,17 @@ function PluribusUIFramework:CreateFrame(name, parent, width, height, titleText,
 		closeBtn:SetPoint("RIGHT", header, "RIGHT", -6, 0)
 		frame.closeBtn = closeBtn
 	end
+
+	-- Guaranteed content container anchored below header so child windows (Forever, Codex, RaidCommand, ErrorLogger) never crash or overlap header
+	local content = CreateFrame("Frame", nil, frame)
+	if header then
+		content:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -42)
+	else
+		content:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
+	end
+	content:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
+	content._plbPreserve = true
+	frame.content = content
 
 	-- Register top-level UIParent windows in the Z-order manager so moving/clicking brings them cleanly on top
 	if not parent or parent == UIParent then
@@ -735,6 +749,11 @@ function PluribusUIFramework:CreateCard(parent, width, height, titleText)
 	end
 
 	return card
+end
+
+-- Create a titled section container (title-first convenience alias of CreateCard)
+function PluribusUIFramework:CreateSection(parent, titleText, width, height)
+	return self:CreateCard(parent, width, height, titleText)
 end
 
 -- Create a compact KPI metric tile

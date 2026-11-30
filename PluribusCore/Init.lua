@@ -7,11 +7,25 @@ local function InitializePluribusCore()
 	end
 
 	_G.PluribusUtils = PluribusUtils
+	if PluribusUtils and PluribusUtils.Error and not PluribusUtils._plbErrHooked then
+		PluribusUtils._plbErrHooked = true
+		local origErr = PluribusUtils.Error
+		PluribusUtils.Error = function(selfU, msg, source, ...)
+			if _G.PluribusErrorLogger and _G.PluribusErrorLogger.Record then
+				local src = source and ("[" .. tostring(source) .. "] ") or ""
+				_G.PluribusErrorLogger:Record("PLURIBUS_ERROR", src .. tostring(msg or ""), nil, true)
+			end
+			return origErr(selfU, msg, source, ...)
+		end
+	end
 
 	if PluribusStorageManager and PluribusStorageManager.Initialize then
 		pcall(function() PluribusStorageManager:Initialize(PluribusCoreDB) end)
 		_G.PluribusStorageManager = PluribusStorageManager
 		_G.PluribusCoreDB = PluribusCoreDB
+		if _G.PluribusErrorLogger and _G.PluribusErrorLogger.SyncPendingToSavedVars then
+			pcall(function() _G.PluribusErrorLogger:SyncPendingToSavedVars() end)
+		end
 	end
 
 	if PluribusDataManager then _G.PluribusDataManager = PluribusDataManager end
@@ -125,6 +139,19 @@ local function InitializePluribusCore()
 		pcall(function() _G.PluribusHive:Initialize() end)
 	end
 
+	-- Clean Pluribus-branded global API aliases (100% backwards-compatible with legacy Hive globals)
+	if _G.PluribusHiveAuctionator then _G.PluribusMarket = _G.PluribusHiveAuctionator end
+	if _G.PluribusHiveAtlasLoot then _G.PluribusLootVault = _G.PluribusHiveAtlasLoot end
+	if _G.PluribusHiveConnoisseur then _G.PluribusProvisions = _G.PluribusHiveConnoisseur end
+	if _G.PluribusHiveRestocker then _G.PluribusQuartermaster = _G.PluribusHiveRestocker end
+	if _G.PluribusHiveDBM then _G.PluribusBossAlerts = _G.PluribusHiveDBM end
+	if _G.PluribusHiveGRM then _G.PluribusRosterChronicle = _G.PluribusHiveGRM end
+	if _G.PluribusHiveForever then _G.PluribusWayfinder = _G.PluribusHiveForever end
+	if _G.PluribusHealDecursive then _G.PluribusVitalGrid = _G.PluribusHealDecursive end
+	if _G.PluribusHiveTooltips then _G.PluribusEntityTips = _G.PluribusHiveTooltips end
+	if _G.PluribusHiveTax then _G.PluribusTreasury = _G.PluribusHiveTax end
+	if _G.PluribusHiveGearJudge then _G.PluribusLootTracker = _G.PluribusHiveGearJudge end
+
 	-- Register core self
 	_G.PluribusCore:RegisterAddon("PluribusCore", {
 		version = PLURIBUS_SUITE_VERSION or "2.0.0",
@@ -192,6 +219,53 @@ local function InitializePluribusCore()
 					end
 					_G.PluribusMainFrame:OpenToTab("HealBot")
 				end
+			elseif sub == "atlasloot" or sub == "al" or sub == "aloot" or sub == "drops" or sub == "lootdb" then
+				if _G.PluribusHiveAtlasLoot and _G.PluribusHiveAtlasLoot.Toggle then
+					_G.PluribusHiveAtlasLoot:Toggle()
+				end
+			elseif sub == "restocker" or sub == "restock" or sub == "rs" then
+				if _G.PluribusHiveRestocker and _G.PluribusHiveRestocker.Toggle then
+					_G.PluribusHiveRestocker:Toggle("restocker")
+				end
+			elseif sub == "connoisseur" or sub == "conn" or sub == "food" or sub == "drink" then
+				if _G.PluribusHiveRestocker and _G.PluribusHiveRestocker.Toggle then
+					_G.PluribusHiveRestocker:Toggle("connoisseur")
+				end
+			elseif sub == "dbm" or sub == "boss" or sub == "bossmods" then
+				if _G.PluribusHiveDBM and _G.PluribusHiveDBM.Toggle then
+					_G.PluribusHiveDBM:Toggle()
+				end
+			elseif sub == "grm" or sub == "rostermgr" or sub == "alts" then
+				if _G.PluribusHiveGRM and _G.PluribusHiveGRM.Toggle then
+					_G.PluribusHiveGRM:Toggle()
+				end
+			elseif sub == "forever" or sub == "spf" or sub == "skillup" or sub == "gearquest" or sub == "advguide" or sub == "gatherguide" then
+				if _G.PluribusHiveForever and _G.PluribusHiveForever.Open then
+					local map = { spf = "shortestpath", skillup = "skillup", gearquest = "gearquest", advguide = "adventure", gatherguide = "gathering" }
+					_G.PluribusHiveForever:Open(map[sub] or "shortestpath")
+				end
+			elseif sub == "codex" or sub == "attune" or sub == "journal" or sub == "atlas" then
+				if _G.PluribusCodex and _G.PluribusCodex.Open then
+					local map = { attune = "attune", journal = "journal", atlas = "atlas" }
+					_G.PluribusCodex:Open(map[sub] or "attune")
+				end
+			elseif sub == "raidcmd" or sub == "mrt" or sub == "raidnote" or sub == "exchange" or sub == "gtc" or sub == "clm" then
+				if _G.PluribusRaidCommand and _G.PluribusRaidCommand.Open then
+					local map = { mrt = "note", raidnote = "note", exchange = "exchange", gtc = "exchange", clm = "clm" }
+					_G.PluribusRaidCommand:Open(map[sub] or "note")
+				end
+			elseif sub == "loottracker" or sub == "lt" then
+				local gj = _G.PluribusGearAdvisor or _G.PluribusHiveGearJudge
+				if gj and gj.ToggleLootTracker then gj:ToggleLootTracker() end
+			elseif sub == "finanzamt" or sub == "ledger" or sub == "cashflow" then
+				if _G.PluribusMainFrame and _G.PluribusMainFrame.OpenToTab then
+					_G.PluribusMainFrame.taxSubTab = "cashflow"
+					_G.PluribusMainFrame:OpenToTab("Guild Tax")
+				end
+			elseif sub == "errors" or sub == "errorlog" or sub == "bugs" or sub == "debuglog" then
+				if _G.PluribusErrorLogger and _G.PluribusErrorLogger.Toggle then
+					_G.PluribusErrorLogger:Toggle()
+				end
 			else
 				if _G.PluribusMainFrame and _G.PluribusMainFrame.Toggle then
 					_G.PluribusMainFrame:Toggle()
@@ -232,6 +306,20 @@ local function InitializePluribusCore()
 				if _G.PluribusMainFrame then _G.PluribusMainFrame:OpenToTab("Market & DB") end
 			elseif sub == "lfg" then
 				if _G.PluribusMainFrame then _G.PluribusMainFrame:OpenToTab("Guild Hub") end
+			elseif sub == "atlasloot" or sub == "al" or sub == "drops" then
+				if _G.PluribusHiveAtlasLoot and _G.PluribusHiveAtlasLoot.Toggle then _G.PluribusHiveAtlasLoot:Toggle() end
+			elseif sub == "restocker" or sub == "restock" or sub == "rs" then
+				if _G.PluribusHiveRestocker and _G.PluribusHiveRestocker.Toggle then _G.PluribusHiveRestocker:Toggle("restocker") end
+			elseif sub == "connoisseur" or sub == "conn" then
+				if _G.PluribusHiveRestocker and _G.PluribusHiveRestocker.Toggle then _G.PluribusHiveRestocker:Toggle("connoisseur") end
+			elseif sub == "dbm" or sub == "boss" then
+				if _G.PluribusHiveDBM and _G.PluribusHiveDBM.Toggle then _G.PluribusHiveDBM:Toggle() end
+			elseif sub == "grm" or sub == "rostermgr" or sub == "alts" then
+				if _G.PluribusHiveGRM and _G.PluribusHiveGRM.Toggle then _G.PluribusHiveGRM:Toggle() end
+			elseif sub == "forever" or sub == "spf" or sub == "skillup" or sub == "gearquest" or sub == "advguide" or sub == "gatherguide" then
+				if _G.PluribusHiveForever and _G.PluribusHiveForever.Toggle then _G.PluribusHiveForever:Toggle() end
+			elseif sub == "errors" or sub == "errorlog" or sub == "bugs" then
+				if _G.PluribusErrorLogger and _G.PluribusErrorLogger.Toggle then _G.PluribusErrorLogger:Toggle() end
 			elseif sub == "settings" or sub == "options" or sub == "privacy" then
 				if _G.PluribusSettingsPanel and _G.PluribusSettingsPanel.Open then
 					_G.PluribusSettingsPanel:Open(sub == "privacy" and "HiveMind Sharing" or nil)
@@ -240,6 +328,157 @@ local function InitializePluribusCore()
 				if _G.PluribusMainFrame then _G.PluribusMainFrame:Toggle() end
 			end
 		end)
+
+		PluribusCommandRegistry:RegisterCommand("restocker", function(args)
+			if not _G.PluribusHiveRestocker then return end
+			local first = (type(args) == "table" and args[1]) or (type(args) == "string" and args) or ""
+			local low = tostring(first):lower()
+			if low == "buy" or low == "vendor" then
+				_G.PluribusHiveRestocker:RestockFromMerchant(true)
+			elseif low == "bank" then
+				_G.PluribusHiveRestocker:RestockFromBank(true)
+			elseif low == "todo" then
+				_G.PluribusHiveRestocker:SendMissingToTodo()
+			elseif low == "presets" then
+				_G.PluribusHiveRestocker:Open("presets")
+			elseif low == "options" or low == "config" or low == "settings" then
+				if _G.PluribusSettingsPanel and _G.PluribusSettingsPanel.Open then
+					_G.PluribusSettingsPanel:Open("Connoisseur & Restocker")
+				end
+			else
+				_G.PluribusHiveRestocker:Toggle("restocker")
+			end
+		end, { "rs", "restock" })
+
+		PluribusCommandRegistry:RegisterCommand("connoisseur", function(args)
+			if not _G.PluribusHiveConnoisseur then return end
+			local first = (type(args) == "table" and args[1]) or (type(args) == "string" and args) or ""
+			local low = tostring(first):lower()
+			if low == "macros" or low == "update" then
+				local n = _G.PluribusHiveConnoisseur:UpdateMacros(true)
+				if _G.PluribusUIFramework then
+					_G.PluribusUIFramework:ShowNotification("|cff4ade80" .. tostring(n) .. " Connoisseur-Makro(s) erstellt/aktualisiert.|r", 2.6)
+				end
+			elseif low == "bar" then
+				local db = _G.PluribusHiveConnoisseur:GetDB()
+				db.showQuickBar = not db.showQuickBar
+				_G.PluribusHiveConnoisseur:RefreshQuickBar()
+			elseif low == "options" or low == "config" or low == "settings" then
+				if _G.PluribusSettingsPanel and _G.PluribusSettingsPanel.Open then
+					_G.PluribusSettingsPanel:Open("Connoisseur & Restocker")
+				end
+			elseif _G.PluribusHiveRestocker and _G.PluribusHiveRestocker.Toggle then
+				_G.PluribusHiveRestocker:Toggle("connoisseur")
+			end
+		end, { "conn", "food", "drink" })
+
+		PluribusCommandRegistry:RegisterCommand("dbm", function(args)
+			local dbm = _G.PluribusHiveDBM
+			if not dbm then return end
+			local a1 = (type(args) == "table" and args[1]) or (type(args) == "string" and args) or ""
+			local sub = tostring(a1):lower()
+			if sub == "pull" then
+				dbm:StartPull(tonumber(type(args) == "table" and args[2]) or 10)
+			elseif sub == "break" or sub == "pause" then
+				dbm:StartBreak(tonumber(type(args) == "table" and args[2]) or 5)
+			elseif sub == "timer" or sub == "pizza" then
+				local sec = tonumber(type(args) == "table" and args[2]) or 60
+				local lbl = (type(args) == "table" and #args >= 3) and table.concat(args, " ", 3) or "Pizza-Timer"
+				dbm:StartCustomTimer(sec, lbl, false)
+			elseif sub == "broadcast" then
+				local bType = tostring(type(args) == "table" and args[2] or ""):lower()
+				if bType == "timer" or bType == "pizza" then
+					local sec = tonumber(args[3]) or 60
+					local lbl = (#args >= 4) and table.concat(args, " ", 4) or "Raid-Timer"
+					dbm:StartCustomTimer(sec, lbl, true)
+				else
+					local sec = tonumber(args[2]) or 60
+					local lbl = (#args >= 3) and table.concat(args, " ", 3) or "Raid-Timer"
+					dbm:StartCustomTimer(sec, lbl, true)
+				end
+			elseif sub == "range" or sub == "radar" then
+				dbm:ToggleRangeCheck(tonumber(type(args) == "table" and args[2]) or 10)
+			elseif sub == "info" or sub == "infoframe" then
+				dbm:ToggleInfoFrame()
+			elseif sub == "test" then
+				dbm:RunTestMode()
+			elseif sub == "unlock" or sub == "move" then
+				dbm:SetAnchorsUnlocked(true)
+			elseif sub == "lock" then
+				dbm:SetAnchorsUnlocked(false)
+			elseif sub == "options" or sub == "config" or sub == "settings" then
+				if _G.PluribusSettingsPanel and _G.PluribusSettingsPanel.Open then
+					_G.PluribusSettingsPanel:Open("Deadly Boss Mods (DBM)")
+				end
+			else
+				dbm:Toggle()
+			end
+		end, { "bossmods", "bigwigs", "bw" })
+
+		PluribusCommandRegistry:RegisterCommand("range", function(args)
+			if not _G.PluribusHiveDBM then return end
+			local y = tonumber((type(args) == "table" and args[1]) or args)
+			_G.PluribusHiveDBM:ToggleRangeCheck(y)
+		end, { "radar", "abstand" })
+
+		PluribusCommandRegistry:RegisterCommand("break", function(args)
+			if not _G.PluribusHiveDBM then return end
+			local m = tonumber((type(args) == "table" and args[1]) or args) or 5
+			_G.PluribusHiveDBM:StartBreak(m)
+		end, { "pause", "raidbreak" })
+
+		PluribusCommandRegistry:RegisterCommand("grm", function(args)
+			local grm = _G.PluribusHiveGRM
+			if not grm then return end
+			local a1 = (type(args) == "table" and args[1]) or (type(args) == "string" and args) or ""
+			local sub = tostring(a1):lower()
+			if sub == "alts" or sub == "twinks" or sub == "main" then
+				grm:Open("alts")
+			elseif sub == "log" or sub == "history" or sub == "verlauf" then
+				grm:Open("log")
+			elseif sub == "inactive" or sub == "inaktiv" or sub == "ban" or sub == "banlist" then
+				grm:Open("inactive")
+			elseif sub == "calendar" or sub == "kalender" or sub == "birthday" then
+				grm:Open("calendar")
+			elseif sub == "export" or sub == "backup" then
+				grm:Open("export")
+			elseif sub == "scan" then
+				grm:ScanRoster(true)
+			elseif sub == "sync" then
+				local n = grm:SyncFullGuildData()
+				if _G.PluribusUtils then _G.PluribusUtils:Info("GRM Guild Sync gesendet (" .. n .. " Datensätze).", "GRM") end
+			elseif sub == "options" or sub == "settings" or sub == "config" then
+				if _G.PluribusSettingsPanel and _G.PluribusSettingsPanel.Open then
+					_G.PluribusSettingsPanel:Open("Guild Roster Manager (GRM)")
+				end
+			else
+				grm:Toggle()
+			end
+		end, { "guildrostermanager", "rostermgr", "alts" })
+
+		PluribusCommandRegistry:RegisterCommand("atlasloot", function(args)
+			if not _G.PluribusHiveAtlasLoot then return end
+			local first = (type(args) == "table" and args[1]) or (type(args) == "string" and args) or ""
+			local low = tostring(first):lower()
+			if low == "wishlist" or low == "wunschliste" or low == "fav" or low == "favs" then
+				_G.PluribusHiveAtlasLoot:Open("wishlist")
+			elseif low == "dungeons" or low == "raids" or low == "pvp" or low == "factions" or low == "crafting" or low == "collections" or low == "worldbosses" then
+				_G.PluribusHiveAtlasLoot:Open(low)
+			elseif low == "options" or low == "settings" or low == "config" then
+				if _G.PluribusSettingsPanel and _G.PluribusSettingsPanel.Open then
+					_G.PluribusSettingsPanel:Open("AtlasLoot & Drops")
+				end
+			elseif first ~= "" then
+				_G.PluribusHiveAtlasLoot.searchQuery = (type(args) == "table") and table.concat(args, " ") or tostring(first)
+				_G.PluribusHiveAtlasLoot:Open()
+				if _G.PluribusHiveAtlasLoot.frame and _G.PluribusHiveAtlasLoot.frame.searchBox then
+					_G.PluribusHiveAtlasLoot.frame.searchBox:SetText(_G.PluribusHiveAtlasLoot.searchQuery)
+				end
+				_G.PluribusHiveAtlasLoot:RefreshUI()
+			else
+				_G.PluribusHiveAtlasLoot:Toggle()
+			end
+		end, { "al", "aloot", "lootdb", "drops" })
 
 		PluribusCommandRegistry:RegisterCommand("sos", function()
 			if _G.PluribusHiveDistress then
@@ -367,12 +606,7 @@ local function InitializePluribusCore()
 			if sub == "frames" or sub == "grid" or sub == "toggle" then
 				if eng then eng:ToggleGrid() end
 			elseif sub == "show" or sub == "on" or sub == "solo" then
-				if eng then
-					eng.config.enabled = true
-					eng.config.showSolo = true
-					eng:SaveConfig()
-					eng:RequestRebuild()
-				end
+				if eng then eng:SetAlwaysShow(true) end
 			elseif sub == "hide" or sub == "off" then
 				if eng then
 					eng.config.enabled = false
@@ -381,6 +615,37 @@ local function InitializePluribusCore()
 				end
 			elseif sub == "muf" or sub == "decursive" then
 				if eng then eng:ToggleCompactMUF() end
+			elseif sub == "test" then
+				if eng then
+					local arg2 = args and args[2] and string.lower(args[2]) or ""
+					if arg2 == "off" or arg2 == "0" then
+						eng:SetTestBars(0)
+					else
+						local cnt = tonumber(arg2) or (eng.testBarCount > 0 and 0 or 20)
+						eng:SetTestBars(cnt)
+					end
+				end
+			elseif sub == "tank" or sub == "pt" then
+				if eng then
+					local nm, added = eng:TogglePrivateTank(args and args[2] or nil)
+					if nm and _G.PluribusUtils then
+						_G.PluribusUtils:Info(added and ("Private Tank hinzugefügt: " .. nm) or ("Private Tank entfernt: " .. nm), "HealBot")
+					end
+				end
+			elseif sub == "skin" then
+				if eng and args and args[2] then
+					local map = { standard = "Standard", raid40 = "Raid40", raid = "Raid40", party = "Party", square = "Square", muf = "MUF" }
+					local sk = map[string.lower(args[2])]
+					if sk then eng:ApplySkin(sk) end
+				end
+			elseif sub == "lock" or sub == "unlock" then
+				if eng then
+					eng.config.locked = (sub == "lock")
+					eng:SaveConfig()
+					if _G.PluribusUtils then _G.PluribusUtils:Info("HealBot-Grid " .. (eng.config.locked and "gesperrt." or "entsperrt."), "HealBot") end
+				end
+			elseif sub == "reset" then
+				if eng then eng:ResetClassDefaults() end
 			elseif _G.PluribusMainFrame and _G.PluribusMainFrame.OpenToTab then
 				_G.PluribusMainFrame:OpenToTab("HealBot")
 			elseif _G.PluribusHealerUI and _G.PluribusHealerUI.Toggle then
@@ -402,6 +667,140 @@ local function InitializePluribusCore()
 				_G.PluribusMainFrame:OpenToTab("HealBot")
 			end
 		end, { "dcr", "decurse" })
+
+		-- Built-in Forever Suite commands (Shortest Path, SkillUp, Adventure Guide, GearQuest, Gathering Guide)
+		PluribusCommandRegistry:RegisterCommand("forever", function(args)
+			local fe = _G.PluribusHiveForever
+			if not fe then return end
+			local sub = args and args[1] and string.lower(args[1]) or ""
+			if sub == "path" or sub == "spf" or sub == "shortest" then
+				fe:Open("shortestpath")
+			elseif sub == "skill" or sub == "skillup" or sub == "prof" then
+				fe:Open("skillup")
+			elseif sub == "adv" or sub == "adventure" or sub == "guide" then
+				fe:Open("adventure")
+			elseif sub == "gear" or sub == "gearquest" or sub == "gq" then
+				fe:Open("gearquest")
+			elseif sub == "gather" or sub == "gathering" or sub == "farm" then
+				fe:Open("gathering")
+			elseif sub == "tracker" then
+				fe.config.showTracker = not fe.config.showTracker
+				fe:SaveConfig()
+				fe:UpdateTracker()
+			elseif sub == "clear" then
+				fe:ClearJourney()
+			elseif sub == "calm" then
+				fe:ToggleCalmMapMode()
+			else
+				fe:Toggle()
+			end
+		end, { "forevercore" })
+
+		PluribusCommandRegistry:RegisterCommand("spf", function()
+			if _G.PluribusHiveForever then _G.PluribusHiveForever:Toggle("shortestpath") end
+		end, { "shortestpath", "shortestpathforever" })
+
+		PluribusCommandRegistry:RegisterCommand("skillup", function()
+			if _G.PluribusHiveForever then _G.PluribusHiveForever:Toggle("skillup") end
+		end, { "skillupforever" })
+
+		PluribusCommandRegistry:RegisterCommand("advguide", function()
+			if _G.PluribusHiveForever then _G.PluribusHiveForever:Toggle("adventure") end
+		end, { "adventureguide", "adventureguideforever" })
+
+		PluribusCommandRegistry:RegisterCommand("gearquest", function()
+			if _G.PluribusHiveForever then _G.PluribusHiveForever:Toggle("gearquest") end
+		end, { "gq", "gearquestforever" })
+
+		PluribusCommandRegistry:RegisterCommand("gatherguide", function()
+			if _G.PluribusHiveForever then _G.PluribusHiveForever:Toggle("gathering") end
+		end, { "gatheringguide", "gatheringguideforever", "gatherpathforever" })
+
+		-- Pluribus Codex (Attune, Dungeon Journal, Instance Atlas)
+		PluribusCommandRegistry:RegisterCommand("codex", function(args)
+			local cx = _G.PluribusCodex
+			if not cx then return end
+			local sub = args and args[1] and string.lower(args[1]) or ""
+			if sub == "journal" or sub == "boss" or sub == "dj" then
+				cx:Open("journal")
+			elseif sub == "atlas" or sub == "map" then
+				cx:Open("atlas")
+			elseif sub == "guild" or sub == "matrix" then
+				cx:Open("guild")
+			elseif sub == "attune" then
+				cx:Open("attune")
+			else
+				cx:Toggle()
+			end
+		end, { "attune", "journal", "dungeonjournal", "atlas", "instanceatlas" })
+
+		-- Pluribus Raid Command (MRT Note & Buff Inspector, Guild Trade Center, CoreLootManager / CLM)
+		PluribusCommandRegistry:RegisterCommand("raidcmd", function(args)
+			local rc = _G.PluribusRaidCommand
+			if not rc then return end
+			local sub = args and args[1] and string.lower(args[1]) or ""
+			if sub == "note" or sub == "mrt" then
+				rc:Open("note")
+			elseif sub == "overlay" then
+				rc.config.showNoteOverlay = not rc.config.showNoteOverlay
+				rc:SaveConfig(); rc:RefreshNoteOverlay()
+			elseif sub == "inspect" or sub == "buffs" then
+				rc:Open("inspect")
+			elseif sub == "exchange" or sub == "trade" or sub == "gtc" then
+				rc:Open("exchange")
+			elseif sub == "clm" or sub == "dkp" or sub == "standby" then
+				rc:Open("clm")
+			else
+				rc:Toggle()
+			end
+		end, { "mrt", "ert", "raidnote", "exchange", "gtc", "clm", "coreloot" })
+
+		-- Sharpie's Gear Judge Floating Loot Tracker
+		PluribusCommandRegistry:RegisterCommand("loottracker", function()
+			local gj = _G.PluribusGearAdvisor or _G.PluribusHiveGearJudge
+			if gj and gj.ToggleLootTracker then gj:ToggleLootTracker() end
+		end, { "lt", "lootfeed" })
+
+		-- Finanzamt Personal & Guild Cashflow Ledger
+		PluribusCommandRegistry:RegisterCommand("finanzamt", function(args)
+			local sub = args and args[1] and string.lower(args[1]) or ""
+			if sub == "reset" and _G.PluribusHiveTax and _G.PluribusHiveTax.ResetCashflowSession then
+				_G.PluribusHiveTax:ResetCashflowSession()
+				if _G.PluribusUIFramework then _G.PluribusUIFramework:ShowNotification("Finanzamt Session zurückgesetzt.", 2.0) end
+				return
+			end
+			if _G.PluribusMainFrame and _G.PluribusMainFrame.OpenToTab then
+				_G.PluribusMainFrame.taxSubTab = "cashflow"
+				_G.PluribusMainFrame:OpenToTab("Guild Tax")
+			end
+		end, { "ledger", "cashflow", "treasury" })
+
+		-- idTip Entity Inspector quick toggle
+		PluribusCommandRegistry:RegisterCommand("idtip", function()
+			if _G.PluribusHive and _G.PluribusHive.GetConfig and _G.PluribusHive.SetConfig then
+				local cur = _G.PluribusHive:GetConfig().showIdTip ~= false
+				_G.PluribusHive:SetConfig("showIdTip", not cur)
+				if _G.PluribusUIFramework then
+					_G.PluribusUIFramework:ShowNotification("idTip Tooltip-IDs: " .. (not cur and "|cff4ade80AN|r" or "|cfff87171AUS|r"), 2.2)
+				end
+			end
+		end)
+
+		-- Self-Contained Error Logger & Copy-Paste Report Window
+		PluribusCommandRegistry:RegisterCommand("plberrors", function(args)
+			local el = _G.PluribusErrorLogger
+			if not el then return end
+			local sub = args and args[1] and string.lower(args[1]) or ""
+			if sub == "clear" or sub == "reset" then
+				el:Clear()
+				if _G.PluribusUIFramework then _G.PluribusUIFramework:ShowNotification("Pluribus Error-Log geleert.", 2.0) end
+			elseif sub == "test" then
+				el:Record("DIAGNOSTIC_TEST", "PluribusErrorLogger: Test-Eintrag über /plberrors test erstellt.", "PluribusCore/Init.lua:SlashTest", true)
+				el:Open()
+			else
+				el:Toggle()
+			end
+		end, { "errors", "errorlog", "bugreport" })
 	end
 
 	-- Attach Officer Dashboard DKP/Loot/Audit hooks immediately on login so nothing is missed

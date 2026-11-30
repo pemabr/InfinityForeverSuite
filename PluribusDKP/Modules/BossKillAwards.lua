@@ -234,19 +234,22 @@ end
 function BossKillAwards:NotifyGuildAboutKill(bossName, awardAmount, recipientCount)
 	local message = string.format(
 		"|cff00ff00Boss Kill!|r %s defeated! +%d DKP awarded to %d members",
-		bossName, awardAmount, recipientCount
+		tostring(bossName), tonumber(awardAmount) or 0, tonumber(recipientCount) or 0
+	)
+	local plainMsg = string.format(
+		"[Pluribus DKP] Boss Kill: %s defeated! +%d DKP awarded to %d members",
+		tostring(bossName), tonumber(awardAmount) or 0, tonumber(recipientCount) or 0
 	)
 	
 	print(message)
 	
-	-- Send to guild chat if in guild
-	if IsInGuild() and CanEditPublicNote() then
-		SendChatMessage(message, "GUILD")
-	end
-	
-	-- Send to raid chat
-	if IsInRaid() then
-		SendChatMessage(message, "RAID")
+	if not (InCombatLockdown and InCombatLockdown()) and SendChatMessage then
+		if IsInGuild and IsInGuild() and CanEditPublicNote and CanEditPublicNote() then
+			pcall(SendChatMessage, plainMsg, "GUILD")
+		end
+		if IsInRaid and IsInRaid() then
+			pcall(SendChatMessage, plainMsg, "RAID")
+		end
 	end
 end
 

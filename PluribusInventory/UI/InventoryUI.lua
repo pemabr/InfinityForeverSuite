@@ -88,9 +88,9 @@ function PluribusInventoryUI:SellGrayJunk()
 			local link, _, quality = getBagItem(bag, slot)
 			if link and quality == 0 then
 				if C_Container and C_Container.UseContainerItem then
-					C_Container.UseContainerItem(bag, slot)
+					pcall(C_Container.UseContainerItem, bag, slot)
 				elseif UseContainerItem then
-					UseContainerItem(bag, slot)
+					pcall(UseContainerItem, bag, slot)
 				end
 				sold = sold + 1
 			end

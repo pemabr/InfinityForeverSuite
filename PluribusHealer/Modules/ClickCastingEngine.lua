@@ -189,27 +189,20 @@ function ClickCastingEngine:QueueCast(spellName, targetName)
 end
 
 function ClickCastingEngine:ExecuteCast(spellName, targetName)
-    -- Target the player
-    if targetName and targetName ~= UnitName("player") then
-        TargetByName(targetName)
-    end
-    
-    -- Cast the spell
-    CastSpellByName(spellName)
-    
-    -- Notify if configured
+    -- SecureUnitButtonTemplate attributes handle casting cleanly without calling protected Lua functions
     if self.config.notify_on_cast then
-        self:NotifyPlayer("Casting " .. spellName .. " on " .. targetName)
+        self:NotifyPlayer("Secure cast ready: " .. tostring(spellName) .. " -> " .. tostring(targetName))
     end
     
-    -- Fire event
-    PluribusCore.Events:Fire("spell_cast", {
-        spell = spellName,
-        target = targetName,
-        timestamp = time(),
-    })
+    if PluribusCore and PluribusCore.Events and PluribusCore.Events.Fire then
+        PluribusCore.Events:Fire("spell_cast", {
+            spell = spellName,
+            target = targetName,
+            timestamp = time(),
+        })
+    end
     
-    self:Log("Cast executed: " .. spellName .. " on " .. targetName)
+    self:Log("Secure cast tracked: " .. tostring(spellName) .. " on " .. tostring(targetName))
 end
 
 function ClickCastingEngine:ValidateSpell(spellName)

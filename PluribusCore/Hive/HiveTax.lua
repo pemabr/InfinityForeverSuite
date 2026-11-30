@@ -1,6 +1,9 @@
--- PluribusHive Guild Tax & Treasury System
--- Tracks guild gold tax (looted coins, quest gold, AH sales, optional weekly flat dues),
--- auto-detects tax payments mailed or traded to the Guild Banker, and syncs live compliance across the guild over PLBHIVE.
+-- Pluribus Treasury & Financial Ledger (Finanzamt & Guild Tax Parity)
+-- Original Pluribus Suite implementation for WoW Classic 1.12–1.15 & Warcraft Forever 1.60.1.
+-- Credits & Community Inspiration:
+--   * Finanzamt (Personal & Session Gold Income/Expense Ledger: Loot, Quests, Vendor, Repairs, AH, Mail & Net Gold/Hr)
+--   * Pluribus Guild Treasury (Auto-tracking Guild Tax, Banker Mail/Trade Detection & HiveMind Compliance Ledger)
+-- Strict Lua 5.1, zero CLEU, 100% Blizzard-taint-free.
 
 PluribusHiveTax = {
 	initialized = false,
@@ -24,8 +27,15 @@ PluribusHiveTax = {
 	guildBankOpen = false,
 	guildBankBar = nil,
 	_depositingViaButton = false,
+	sessionLedger = {
+		startedAt = 0,
+		income = 0,
+		expense = 0,
+		byCategory = { loot = 0, quest = 0, vendor = 0, ah = 0, repair = 0, mail = 0, other = 0 },
+	},
 }
 _G.PluribusHiveTax = PluribusHiveTax
+_G.PluribusTreasury = PluribusHiveTax
 
 -- Module-local tracker so we NEVER write custom keys onto Blizzard's GuildBankFrame (zero taint)
 local hookedGuildBankFrames = {}
@@ -975,6 +985,13 @@ function PluribusHiveTax:Initialize()
 				elseif pol.enabled and pol.taxVendorSales and PluribusHiveTax.merchantOpen then
 					PluribusHiveTax:RecordTaxableIncome(delta, "Händler-Verkauf")
 				end
+				-- Finanzamt Session Cashflow Tracking (Income)
+				local cat = PluribusHiveTax.mailOpen and "ah" or ((now - (PluribusHiveTax._questTurnedInAt or 0)) <= 1.5 and "quest") or (PluribusHiveTax.merchantOpen and "vendor") or ((PluribusHiveTax.inLootWindow or (now - (PluribusHiveTax.lastLootClosedAt or 0)) <= 1.2) and "loot") or "other"
+				PluribusHiveTax:RecordCashflow(delta, cat)
+			elseif delta and delta < 0 then
+				-- Finanzamt Session Cashflow Tracking (Expenses: Repairs, Vendor Buys, Mail, AH)
+				local cat = PluribusHiveTax.merchantOpen and "repair" or (PluribusHiveTax.mailOpen and "mail") or "other"
+				PluribusHiveTax:RecordCashflow(delta, cat)
 			end
 
 			if PluribusHiveTax.guildBankBar and PluribusHiveTax.guildBankBar:IsShown() then
@@ -997,6 +1014,43 @@ function PluribusHiveTax:Initialize()
 			end
 		end
 	end)
+end
+
+-- Finanzamt-inspired Personal & Session Gold Ledger Helpers
+function PluribusHiveTax:RecordCashflow(deltaCopper, category)
+	deltaCopper = math.floor(tonumber(deltaCopper) or 0)
+	if deltaCopper == 0 then return end
+	local s = self.sessionLedger
+	if not s.startedAt or s.startedAt == 0 then s.startedAt = time() end
+	if deltaCopper > 0 then
+		s.income = (s.income or 0) + deltaCopper
+	else
+		s.expense = (s.expense or 0) + math.abs(deltaCopper)
+	end
+	local cat = category or "other"
+	s.byCategory[cat] = (s.byCategory[cat] or 0) + deltaCopper
+end
+
+function PluribusHiveTax:GetFinancialSummary()
+	local s = self.sessionLedger
+	local elapsedHr = math.max(0.01, (time() - (s.startedAt > 0 and s.startedAt or time())) / 3600)
+	local net = (s.income or 0) - (s.expense or 0)
+	return {
+		income = s.income or 0,
+		expense = s.expense or 0,
+		net = net,
+		goldPerHour = math.floor(net / elapsedHr),
+		byCategory = s.byCategory,
+	}
+end
+
+function PluribusHiveTax:ResetCashflowSession()
+	self.sessionLedger = {
+		startedAt = time(),
+		income = 0,
+		expense = 0,
+		byCategory = { loot = 0, quest = 0, vendor = 0, ah = 0, repair = 0, mail = 0, other = 0 },
+	}
 end
 
 return PluribusHiveTax

@@ -720,7 +720,7 @@ function PluribusHiveUI:CreateHealthBadge(parent, onSyncClick)
 	local UI = _G.PluribusUIFramework
 
 	local badge = CreateFrame("Button", nil, parent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-	badge:SetSize(236, 22)
+	badge:SetSize(186, 22)
 	UI:ApplyBackdrop(badge, 0.06, 0.09, 0.14, 0.96, 0.22, 0.30, 0.42, 0.9)
 
 	-- Outer soft halo behind status beacon dot

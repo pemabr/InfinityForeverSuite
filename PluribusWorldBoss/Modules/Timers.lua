@@ -124,9 +124,11 @@ function PluribusWorldBossTimers:NotifyBossRespawned(bossID, timer)
 		PlaySoundFile("Sound\\Doodad\\BellTollHuge.ogg", "Master")
 	end
 	
-	-- Send to guild if enabled
-	if PluribusWorldBossCore.guildSharingEnabled and IsInGuild() then
-		SendChatMessage(message, "GUILD")
+	-- Share with guild cleanly via Hive addon channel (never sends |c escape codes or unguarded SendChatMessage from timers)
+	if PluribusWorldBossCore and PluribusWorldBossCore.guildSharingEnabled and IsInGuild and IsInGuild() then
+		if _G.PluribusHive and _G.PluribusHive.Send then
+			_G.PluribusHive:Send("WBOSS", tostring(bossData.name) .. "|RESPAWN|" .. tostring(bossData.zone or ""), "GUILD")
+		end
 	end
 	
 	-- Publish event for other addons

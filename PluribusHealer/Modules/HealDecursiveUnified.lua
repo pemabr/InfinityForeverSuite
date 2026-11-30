@@ -417,11 +417,13 @@ local function GetActiveUnitList(showSolo)
 end
 
 function PluribusHealDecursive:CreateUnitTile(parent, index)
-	local UI = _G.PluribusUIFramework
-	local tpl = BackdropTemplateMixin and "SecureUnitButtonTemplate,BackdropTemplate" or "SecureUnitButtonTemplate"
-	local tile = CreateFrame("Button", "PluribusHealTile" .. index, parent, tpl)
+	local tile = CreateFrame("Button", "PluribusHealTile" .. index, parent, "SecureUnitButtonTemplate")
 	tile:RegisterForClicks("AnyUp")
-	UI:ApplyBackdrop(tile, 0.08, 0.11, 0.16, 0.96, 0.22, 0.30, 0.42, 0.92)
+	local bgTex = tile:CreateTexture(nil, "BACKGROUND")
+	bgTex:SetAllPoints(tile)
+	if bgTex.SetColorTexture then bgTex:SetColorTexture(0.08, 0.11, 0.16, 0.96)
+	else bgTex:SetTexture(0.08, 0.11, 0.16, 0.96) end
+	tile._bgTex = bgTex
 
 	-- Health StatusBar
 	local hpBar = CreateFrame("StatusBar", nil, tile)
@@ -468,13 +470,16 @@ function PluribusHealDecursive:CreateUnitTile(parent, index)
 	hotLbl:SetJustifyH("RIGHT")
 	tile.hotLbl = hotLbl
 
-	-- Dedicated 1-Click Decursive Cleanse Square (top-right of each HealBot tile!)
-	local cTpl = BackdropTemplateMixin and "SecureActionButtonTemplate,BackdropTemplate" or "SecureActionButtonTemplate"
-	local cBtn = CreateFrame("Button", "PluribusDecursiveSquare" .. index, overlay, cTpl)
+	-- Dedicated 1-Click Decursive Cleanse Square (pure untainted SecureActionButtonTemplate!)
+	local cBtn = CreateFrame("Button", "PluribusDecursiveSquare" .. index, overlay, "SecureActionButtonTemplate")
 	cBtn:SetSize(20, 20)
 	cBtn:SetPoint("TOPRIGHT", overlay, "TOPRIGHT", -1, -1)
 	cBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-	UI:ApplyBackdrop(cBtn, 0.08, 0.14, 0.24, 0.95, 0.25, 0.72, 0.98, 0.95)
+	local cBg = cBtn:CreateTexture(nil, "BACKGROUND")
+	cBg:SetAllPoints(cBtn)
+	if cBg.SetColorTexture then cBg:SetColorTexture(0.08, 0.14, 0.24, 0.95)
+	else cBg:SetTexture(0.08, 0.14, 0.24, 0.95) end
+	cBtn._bgTex = cBg
 	local cTxt = cBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	cTxt:SetPoint("CENTER")
 	cTxt:SetText("M")
@@ -542,11 +547,13 @@ function PluribusHealDecursive:CreateGridFrame()
 	f:SetClampedToScreen(true)
 	f:RegisterForDrag("LeftButton")
 	f:SetScript("OnDragStart", function(selfF)
+		if InCombatLockdown and InCombatLockdown() then return end
 		if not PluribusHealDecursive.config.locked then
 			selfF:StartMoving()
 		end
 	end)
 	f:SetScript("OnDragStop", function(selfF)
+		if InCombatLockdown and InCombatLockdown() then return end
 		selfF:StopMovingOrSizing()
 		local p, _, _, x, y = selfF:GetPoint()
 		PluribusHealDecursive.config.point = { p or "CENTER", math.floor(x or 0), math.floor(y or 0) }

@@ -1,0 +1,1417 @@
+-- ============================================================================
+-- Pluribus Boss Alerts (HiveDBM) — Encounter Timers, Warnings, Range Radar & InfoFrame
+-- Credits & Community Inspiration: Deadly Boss Mods / DBM (by MysticalOS & Tandanu)
+--   * Zero CLEU, 100% Blizzard-taint-free on Classic 1.12–1.15 & Warcraft Forever 1.60.1
+--   * Standard + Emphasized Timer Bars, Special Warning Banner, Screen Flash & Sound Alerts
+--   * Live Range Check Radar (/range), Encounter InfoFrame, Boss HP Bar & D4 Pull/Break Sync
+-- ============================================================================
+
+PluribusHiveDBM = PluribusHiveDBM or {
+	initialized = false,
+	frame = nil,
+	activeTab = "bosses",    -- bosses | tools | options | stats
+	selectedRaid = "mc",
+	anchorsUnlocked = false,
+	timers = {},             -- array of active timer objects
+	activeBoss = nil,
+	bossStartTime = 0,
+	bossLastHP = 100,
+	triggeredPhases = {},
+	seenSelfDebuffs = {},
+	whisperReplyCooldown = {},
+	rangeYards = 10,
+	rangeOpen = false,
+	infoOpen = false,
+	hud = {},
+}
+_G.PluribusHiveDBM = PluribusHiveDBM
+
+local CAT_COLORS = {
+	tank      = { 0.90, 0.28, 0.28 },
+	aoe       = { 0.96, 0.56, 0.16 },
+	interrupt = { 0.18, 0.78, 0.96 },
+	phase     = { 0.72, 0.38, 0.96 },
+	special   = { 0.98, 0.80, 0.18 },
+	curse     = { 0.24, 0.84, 0.46 },
+	pvp       = { 0.26, 0.62, 0.98 },
+	pull      = { 0.22, 0.82, 0.52 },
+	["break"] = { 0.36, 0.72, 0.98 },
+	custom    = { 0.85, 0.65, 0.28 },
+}
+
+local CAT_ICONS = {
+	tank      = "Interface\\Icons\\Ability_Warrior_DefensiveStance",
+	aoe       = "Interface\\Icons\\Spell_Fire_SelfDestruct",
+	interrupt = "Interface\\Icons\\Ability_Kick",
+	phase     = "Interface\\Icons\\Spell_Shadow_Twilight",
+	special   = "Interface\\Icons\\Spell_Fire_Fireball02",
+	curse     = "Interface\\Icons\\Spell_Nature_RemoveCurse",
+	pvp       = "Interface\\Icons\\INV_BannerPVP_02",
+	pull      = "Interface\\Icons\\Ability_DualWield",
+	["break"] = "Interface\\Icons\\INV_Misc_PocketWatch_01",
+	custom    = "Interface\\Icons\\INV_Misc_Food_64",
+}
+
+local function FormatClock(sec)
+	sec = math.max(0, tonumber(sec) or 0)
+	local m = math.floor(sec / 60)
+	local s = math.floor(sec % 60)
+	return string.format("%d:%02d", m, s)
+end
+
+local function GetGroupChannel()
+	if IsInRaid and IsInRaid() then return "RAID" end
+	if GetNumRaidMembers and (GetNumRaidMembers() or 0) > 0 then return "RAID" end
+	if IsInGroup and IsInGroup() then return "PARTY" end
+	if GetNumPartyMembers and (GetNumPartyMembers() or 0) > 0 then return "PARTY" end
+	return nil
+end
+
+local function CanSendRaidWarning()
+	if UnitIsGroupLeader and UnitIsGroupLeader("player") then return true end
+	if UnitIsGroupAssistant and UnitIsGroupAssistant("player") then return true end
+	if IsRaidLeader and IsRaidLeader() then return true end
+	if IsRaidOfficer and IsRaidOfficer() then return true end
+	return false
+end
+
+local function SendAddonPrefixSafe(prefix, msg, channel)
+	if not channel or not msg then return end
+	if C_ChatInfo and C_ChatInfo.SendAddonMessage then
+		pcall(C_ChatInfo.SendAddonMessage, prefix, msg, channel)
+	elseif SendAddonMessage then
+		pcall(SendAddonMessage, prefix, msg, channel)
+	end
+end
+
+-- ============================================================================
+-- PERSISTENT DATABASE
+-- ============================================================================
+function PluribusHiveDBM:GetDB()
+	local root
+	if _G.PluribusHive and _G.PluribusHive.GetDB then
+		root = _G.PluribusHive:GetDB()
+	else
+		_G.PluribusDBMFallbackDB = _G.PluribusDBMFallbackDB or {}
+		root = _G.PluribusDBMFallbackDB
+	end
+	root.dbm = root.dbm or {}
+	local db = root.dbm
+	db.prefs = db.prefs or {}
+	if db.prefs.enabled == nil then db.prefs.enabled = true end
+	if db.prefs.specialWarnings == nil then db.prefs.specialWarnings = true end
+	if db.prefs.screenFlash == nil then db.prefs.screenFlash = true end
+	if db.prefs.soundAlerts == nil then db.prefs.soundAlerts = true end
+	if db.prefs.emphasizeHuge == nil then db.prefs.emphasizeHuge = true end
+	if db.prefs.emphasizeSec == nil then db.prefs.emphasizeSec = 5 end
+	if db.prefs.audioCountdown == nil then db.prefs.audioCountdown = true end
+	if db.prefs.autoRangeCheck == nil then db.prefs.autoRangeCheck = true end
+	if db.prefs.showBossHP == nil then db.prefs.showBossHP = true end
+	if db.prefs.showInfoFrame == nil then db.prefs.showInfoFrame = true end
+	if db.prefs.autoWhisperReply == nil then db.prefs.autoWhisperReply = true end
+	if db.prefs.sayOnBomb == nil then db.prefs.sayOnBomb = true end
+	if db.prefs.pvpTimers == nil then db.prefs.pvpTimers = true end
+	if db.prefs.skipRaidCinematics == nil then db.prefs.skipRaidCinematics = false end
+	if db.prefs.autoMarkBomb == nil then db.prefs.autoMarkBomb = true end
+
+	db.disabledBosses = db.disabledBosses or {}
+	db.records = db.records or {} -- [bossId] = { name, kills, wipes, bestTime }
+	db.positions = db.positions or {}
+	return db
+end
+
+function PluribusHiveDBM:IsBossEnabled(bossId)
+	local db = self:GetDB()
+	if db.prefs.enabled == false then return false end
+	return db.disabledBosses[bossId] ~= true
+end
+
+-- ============================================================================
+-- TIMER ENGINE (Standard + Huge Emphasized Bars + Audio Countdown)
+-- ============================================================================
+function PluribusHiveDBM:StartTimer(key, label, duration, cat, icon, forceHuge)
+	duration = tonumber(duration) or 0
+	if duration <= 0 then return end
+	local now = GetTime and GetTime() or 0
+	local id = tostring(key or label)
+	-- Replace existing timer with same key
+	for i = #self.timers, 1, -1 do
+		if self.timers[i].id == id then
+			table.remove(self.timers, i)
+		end
+	end
+	table.insert(self.timers, {
+		id = id,
+		label = tostring(label or "Timer"),
+		duration = duration,
+		startTime = now,
+		endTime = now + duration,
+		cat = cat or "special",
+		icon = icon or CAT_ICONS[cat or "special"] or CAT_ICONS.special,
+		forceHuge = forceHuge == true,
+		lastCountTick = 6,
+	})
+	table.sort(self.timers, function(a, b) return a.endTime < b.endTime end)
+	self:EnsureHUD()
+end
+
+function PluribusHiveDBM:CancelTimer(key)
+	local id = tostring(key or "")
+	for i = #self.timers, 1, -1 do
+		if self.timers[i].id == id then
+			table.remove(self.timers, i)
+		end
+	end
+end
+
+function PluribusHiveDBM:ClearBossTimers()
+	for i = #self.timers, 1, -1 do
+		local c = self.timers[i].cat
+		if c ~= "pull" and c ~= "break" and c ~= "custom" and c ~= "pvp" then
+			table.remove(self.timers, i)
+		end
+	end
+end
+
+-- ============================================================================
+-- SPECIAL WARNING BANNER + SCREEN EDGE FLASH + SOUND
+-- ============================================================================
+function PluribusHiveDBM:ShowSpecialWarning(text, cat, playSnd)
+	local db = self:GetDB()
+	if db.prefs.specialWarnings == false then return end
+	self:EnsureHUD()
+
+	local sw = self.hud.specialWarn
+	if not sw then return end
+	local col = CAT_COLORS[cat or "special"] or CAT_COLORS.special
+	sw.text:SetText(">> " .. tostring(text or "ACHTUNG!") .. " <<")
+	sw.text:SetTextColor(col[1], col[2], col[3], 1)
+	if _G.PluribusUIFramework then
+		_G.PluribusUIFramework:ApplyBackdrop(sw, 0.08, 0.05, 0.07, 0.94, col[1], col[2], col[3], 0.98)
+	end
+	sw._hideAt = (GetTime and GetTime() or 0) + 4.2
+	sw:SetAlpha(1)
+	sw:Show()
+
+	-- Subtle Screen-Edge Vignette Flash
+	if db.prefs.screenFlash ~= false and self.hud.flashFrame then
+		local fl = self.hud.flashFrame
+		for _, edge in ipairs(fl.edges) do
+			edge:SetColorTexture(col[1], col[2], col[3], 0.55)
+		end
+		fl._endAt = (GetTime and GetTime() or 0) + 0.65
+		fl:Show()
+	end
+
+	-- Sound alert
+	if playSnd ~= false and db.prefs.soundAlerts ~= false and PlaySound then
+		local sid = (cat == "interrupt" and 8960) or 8959 -- RaidWarning / ReadyCheck
+		pcall(PlaySound, sid)
+	end
+end
+
+-- ============================================================================
+-- PULL, BREAK & PIZZA (CUSTOM) TIMERS + D4 DBM PROTOCOL SYNC
+-- ============================================================================
+function PluribusHiveDBM:StartPull(sec, fromSync)
+	sec = math.max(3, math.min(60, math.floor(tonumber(sec) or 10)))
+	self:StartTimer("dbm_pull", "PULL IN", sec, "pull", CAT_ICONS.pull, true)
+	self:ShowSpecialWarning("PULL IN " .. tostring(sec) .. " SEKUNDEN!", "pull", true)
+
+	if not fromSync then
+		local ch = GetGroupChannel()
+		if ch then
+			SendAddonPrefixSafe("D4", "PT\t" .. tostring(sec) .. "\t0", ch)
+			if _G.PluribusHive and _G.PluribusHive.SendUrgent then
+				_G.PluribusHive:SendUrgent("DBM_PULL", tostring(sec), ch)
+			end
+			if SendChatMessage then
+				local chatType = (ch == "RAID" and CanSendRaidWarning()) and "RAID_WARNING" or ch
+				pcall(SendChatMessage, "Pull in " .. tostring(sec) .. " Sekunden!", chatType)
+			end
+		end
+		if _G.PluribusHiveRaidTools and _G.PluribusHiveRaidTools.StartPullTimer then
+			-- Keep existing Marker Bar pull bar in sync locally without double chat spam
+			_G.PluribusHiveRaidTools.pullEndTime = (GetTime and GetTime() or 0) + sec
+			_G.PluribusHiveRaidTools.pullDuration = sec
+		end
+	end
+end
+
+function PluribusHiveDBM:StartBreak(minutes, fromSync)
+	minutes = math.max(1, math.min(60, tonumber(minutes) or 5))
+	local sec = math.floor(minutes * 60)
+	self:StartTimer("dbm_break", "Raid-Pause (" .. tostring(minutes) .. " Min)", sec, "break", CAT_ICONS["break"], false)
+	self:ShowSpecialWarning("RAID-PAUSE: " .. tostring(minutes) .. " MINUTEN", "break", true)
+
+	if not fromSync then
+		local ch = GetGroupChannel()
+		if ch then
+			SendAddonPrefixSafe("D4", "BT\t" .. tostring(sec), ch)
+			if _G.PluribusHive and _G.PluribusHive.SendNormal then
+				_G.PluribusHive:SendNormal("DBM_BREAK", tostring(sec), ch)
+			end
+			if SendChatMessage then
+				local chatType = (ch == "RAID" and CanSendRaidWarning()) and "RAID_WARNING" or ch
+				pcall(SendChatMessage, "Raid-Pause für " .. tostring(minutes) .. " Minuten gestartet!", chatType)
+			end
+		end
+	end
+end
+
+function PluribusHiveDBM:StartCustomTimer(sec, label, broadcast, fromSync)
+	sec = math.max(2, math.min(3600, math.floor(tonumber(sec) or 60)))
+	label = tostring(label or "Pizza-Timer"):gsub("\t", " "):gsub("|", "")
+	if label == "" then label = "Pizza-Timer" end
+	self:StartTimer("custom_" .. label, label, sec, "custom", CAT_ICONS.custom, sec <= 10)
+
+	if broadcast and not fromSync then
+		local ch = GetGroupChannel()
+		if ch then
+			SendAddonPrefixSafe("D4", "U\t" .. tostring(sec) .. "\t" .. label, ch)
+			if _G.PluribusHive and _G.PluribusHive.SendNormal then
+				_G.PluribusHive:SendNormal("DBM_CUSTOM", tostring(sec) .. "|" .. label, ch)
+			end
+			if _G.PluribusUIFramework then
+				_G.PluribusUIFramework:ShowNotification("|cff38bdf8DBM Timer an Gruppe gesendet:|r " .. label .. " (" .. sec .. "s)", 2.5)
+			end
+		end
+	end
+end
+
+-- ============================================================================
+-- LIVE RANGE CHECK RADAR (/range <yards>)
+-- ============================================================================
+local function EstimateUnitDistanceYards(unit)
+	if not UnitExists or not UnitExists(unit) or UnitIsUnit(unit, "player") or UnitIsDeadOrGhost(unit) then
+		return nil
+	end
+	-- 1. Try UnitPosition when available outside restricted instances
+	if UnitPosition then
+		local ok1, py, px, _, pi = pcall(UnitPosition, "player")
+		local ok2, uy, ux, _, ui = pcall(UnitPosition, unit)
+		if ok1 and ok2 and px and py and ux and uy and pi == ui then
+			local dx, dy = px - ux, py - uy
+			return math.sqrt(dx * dx + dy * dy)
+		end
+	end
+	-- 2. Universal Classic CheckInteractDistance fallback (100% taint-free inside raids!)
+	-- Index 3 = Duel (~9.9y), Index 2 = Trade (~11.1y), Index 4 = Follow (~28y)
+	if CheckInteractDistance then
+		if CheckInteractDistance(unit, 3) then return 8 end
+		if CheckInteractDistance(unit, 2) then return 11 end
+		if CheckInteractDistance(unit, 4) then return 25 end
+	end
+	return 40
+end
+
+function PluribusHiveDBM:ToggleRangeCheck(yards, forceShow)
+	if yards then self.rangeYards = math.max(5, math.min(40, math.floor(tonumber(yards) or 10))) end
+	self:EnsureHUD()
+	if forceShow == true then
+		self.rangeOpen = true
+	elseif forceShow == false then
+		self.rangeOpen = false
+	else
+		self.rangeOpen = not self.rangeOpen
+	end
+	if self.hud.rangeFrame then
+		self.hud.rangeFrame:SetShown(self.rangeOpen)
+	end
+end
+
+function PluribusHiveDBM:UpdateRangeFrame()
+	local rf = self.hud.rangeFrame
+	if not rf or not rf:IsShown() then return end
+	local lim = self.rangeYards or 10
+	local nearby = {}
+
+	local isRaid = (IsInRaid and IsInRaid()) or (GetNumRaidMembers and (GetNumRaidMembers() or 0) > 0)
+	local count = isRaid and ((GetNumGroupMembers and GetNumGroupMembers()) or (GetNumRaidMembers and GetNumRaidMembers()) or 0)
+		or ((GetNumSubgroupMembers and GetNumSubgroupMembers()) or (GetNumPartyMembers and GetNumPartyMembers()) or 0)
+
+	for i = 1, count do
+		local unit = (isRaid and ("raid" .. i)) or ("party" .. i)
+		local dist = EstimateUnitDistanceYards(unit)
+		if dist and dist <= lim then
+			local nm = UnitName and UnitName(unit) or unit
+			local cls
+			if UnitClass then
+				local _, c = UnitClass(unit)
+				cls = c
+			end
+			table.insert(nearby, { name = nm, class = cls, dist = dist })
+		end
+	end
+	table.sort(nearby, function(a, b) return a.dist < b.dist end)
+
+	local UI = _G.PluribusUIFramework
+	rf.title:SetText(string.format("|cff38bdf8Abstand (%dm):|r %s%d|r", lim, #nearby > 0 and "|cfff87171" or "|cff4ade80", #nearby))
+	if UI then
+		if #nearby > 0 then
+			UI:ApplyBackdrop(rf, 0.16, 0.05, 0.06, 0.92, 0.94, 0.28, 0.28, 0.95)
+		else
+			UI:ApplyBackdrop(rf, 0.05, 0.12, 0.08, 0.90, 0.22, 0.80, 0.44, 0.90)
+		end
+	end
+
+	if #nearby == 0 then
+		rf.body:SetText("|cff4ade80✓ Sicher! Niemand innerhalb " .. lim .. "m.|r")
+	else
+		local lines = {}
+		for i = 1, math.min(6, #nearby) do
+			local p = nearby[i]
+			local hex = (UI and p.class and select(4, UI:GetClassColor(p.class))) or "|cffffffff"
+			table.insert(lines, string.format("%s%s|r |cff94a3b8(~%dm)|r", hex, tostring(p.name):sub(1, 14), math.floor(p.dist + 0.5)))
+		end
+		if #nearby > 6 then
+			table.insert(lines, "|cfff87171+" .. (#nearby - 6) .. " weitere!|r")
+		end
+		rf.body:SetText(table.concat(lines, "\n"))
+	end
+end
+
+-- ============================================================================
+-- LIVE ENCOUNTER INFOFRAME (/dbm info)
+-- ============================================================================
+function PluribusHiveDBM:ToggleInfoFrame(forceShow)
+	self:EnsureHUD()
+	if forceShow == true then self.infoOpen = true
+	elseif forceShow == false then self.infoOpen = false
+	else self.infoOpen = not self.infoOpen end
+	if self.hud.infoFrame then
+		self.hud.infoFrame:SetShown(self.infoOpen)
+	end
+end
+
+function PluribusHiveDBM:UpdateInfoFrame()
+	local inf = self.hud.infoFrame
+	if not inf or not inf:IsShown() then return end
+
+	local lines = {}
+	if self.activeBoss then
+		local elapsed = math.max(0, (GetTime and GetTime() or 0) - (self.bossStartTime or 0))
+		table.insert(lines, string.format("|cfffbbf24%s|r  (%s)", self.activeBoss.name, FormatClock(elapsed)))
+		table.insert(lines, string.format("Boss HP: |cff4ade80%.1f%%|r", self.bossLastHP or 100))
+	else
+		table.insert(lines, "|cff38bdf8Pluribus DBM InfoFrame|r")
+		table.insert(lines, "|cff94a3b8Kein aktiver Bosskampf|r")
+	end
+
+	-- Live Raid Alive/Dead & Healer avg Mana %
+	local isRaid = (IsInRaid and IsInRaid()) or (GetNumRaidMembers and (GetNumRaidMembers() or 0) > 0)
+	local n = isRaid and ((GetNumGroupMembers and GetNumGroupMembers()) or (GetNumRaidMembers and GetNumRaidMembers()) or 0)
+		or ((GetNumSubgroupMembers and GetNumSubgroupMembers()) or (GetNumPartyMembers and GetNumPartyMembers()) or 0)
+	if n > 0 then
+		local alive, total = 0, 0
+		local healManaSum, healCnt = 0, 0
+		for i = 1, n do
+			local u = isRaid and ("raid" .. i) or ("party" .. i)
+			if UnitExists and UnitExists(u) then
+				total = total + 1
+				if not UnitIsDeadOrGhost(u) then
+					alive = alive + 1
+					local _, cls = UnitClass(u)
+					if cls == "PRIEST" or cls == "PALADIN" or cls == "SHAMAN" or cls == "DRUID" then
+						local mp = UnitPower and UnitPower(u, 0) or (UnitMana and UnitMana(u)) or 0
+						local mpMax = UnitPowerMax and UnitPowerMax(u, 0) or (UnitManaMax and UnitManaMax(u)) or 1
+						if mpMax > 0 then
+							healManaSum = healManaSum + (mp / mpMax) * 100
+							healCnt = healCnt + 1
+						end
+					end
+				end
+			end
+		end
+		table.insert(lines, string.format("Gruppe am Leben: |cff4ade80%d / %d|r", alive, total))
+		if healCnt > 0 then
+			table.insert(lines, string.format("Heiler Ø Mana: |cff38bdf8%d%%|r (%d)", math.floor(healManaSum / healCnt + 0.5), healCnt))
+		end
+	end
+
+	inf.body:SetText(table.concat(lines, "\n"))
+end
+
+-- ============================================================================
+-- BUILD ALL LIVE DBM HUD FRAMES (Zero Taint, Draggable & Lockable!)
+-- ============================================================================
+local function MakeDraggableAnchor(frame, posKey, defaultPt, defaultX, defaultY)
+	frame:SetMovable(true)
+	frame:SetClampedToScreen(true)
+	frame:RegisterForDrag("LeftButton")
+	frame:SetScript("OnDragStart", function(selfF)
+		if PluribusHiveDBM.anchorsUnlocked or selfF._alwaysDraggable then
+			selfF:StartMoving()
+		end
+	end)
+	frame:SetScript("OnDragStop", function(selfF)
+		selfF:StopMovingOrSizing()
+		local db = PluribusHiveDBM:GetDB()
+		local pt, _, relPt, x, y = selfF:GetPoint(1)
+		db.positions[posKey] = { pt or defaultPt, relPt or defaultPt, math.floor(x or defaultX), math.floor(y or defaultY) }
+	end)
+	local db = PluribusHiveDBM:GetDB()
+	local saved = db.positions[posKey]
+	frame:ClearAllPoints()
+	if type(saved) == "table" and saved[1] then
+		frame:SetPoint(saved[1], UIParent, saved[2] or defaultPt, saved[3] or defaultX, saved[4] or defaultY)
+	else
+		frame:SetPoint(defaultPt, UIParent, defaultPt, defaultX, defaultY)
+	end
+end
+
+function PluribusHiveDBM:EnsureHUD()
+	if self.hud.ready then return end
+	local UI = _G.PluribusUIFramework
+	if not UI then return end
+	self.hud.ready = true
+
+	-- 1. Standard Timers Anchor
+	local normAnchor = CreateFrame("Frame", "PluribusDBMTimerAnchor", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+	normAnchor:SetSize(230, 22)
+	UI:ApplyBackdrop(normAnchor, 0.08, 0.12, 0.18, 0.85, 0.22, 0.74, 0.97, 0.90)
+	local nLbl = UI:CreateLabel(normAnchor, "DBM Timer (Ziehen zum Verschieben)", 0.72, 0.88, 1, "GameFontHighlightSmall")
+	nLbl:SetPoint("CENTER")
+	normAnchor.label = nLbl
+	MakeDraggableAnchor(normAnchor, "normalTimers", "RIGHT", -220, 120)
+	normAnchor:EnableMouse(false)
+	normAnchor:SetAlpha(0)
+	self.hud.normAnchor = normAnchor
+
+	-- 2. Huge / Emphasized Timers Anchor
+	local hugeAnchor = CreateFrame("Frame", "PluribusDBMHugeAnchor", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+	hugeAnchor:SetSize(286, 24)
+	UI:ApplyBackdrop(hugeAnchor, 0.18, 0.09, 0.07, 0.88, 0.98, 0.56, 0.18, 0.95)
+	local hLbl = UI:CreateLabel(hugeAnchor, "DBM HUGE Timer (<= 5s)", 1, 0.82, 0.45, "GameFontHighlightSmall")
+	hLbl:SetPoint("CENTER")
+	hugeAnchor.label = hLbl
+	MakeDraggableAnchor(hugeAnchor, "hugeTimers", "CENTER", 0, -90)
+	hugeAnchor:EnableMouse(false)
+	hugeAnchor:SetAlpha(0)
+	self.hud.hugeAnchor = hugeAnchor
+
+	-- Pre-allocate reusable pool of timer bars (10 normal + 5 huge -> ZERO GC churn during raid!)
+	local function CreateTimerBarPool(anchor, count, width, height)
+		local pool = {}
+		for i = 1, count do
+			local bar = CreateFrame("StatusBar", nil, UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+			bar:SetSize(width, height)
+			bar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+			bar:SetMinMaxValues(0, 1)
+			bar:SetFrameStrata("MEDIUM")
+			UI:ApplyBackdrop(bar, 0.06, 0.08, 0.12, 0.92, 0.22, 0.30, 0.42, 0.92)
+
+			local ic = bar:CreateTexture(nil, "OVERLAY")
+			ic:SetSize(height - 2, height - 2)
+			ic:SetPoint("LEFT", bar, "LEFT", 1, 0)
+			ic:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+			bar.icon = ic
+
+			local leftFS = bar:CreateFontString(nil, "OVERLAY", height >= 26 and "GameFontNormal" or "GameFontHighlightSmall")
+			leftFS:SetPoint("LEFT", ic, "RIGHT", 6, 0)
+			leftFS:SetPoint("RIGHT", bar, "RIGHT", -46, 0)
+			leftFS:SetJustifyH("LEFT")
+			if leftFS.SetWordWrap then leftFS:SetWordWrap(false) end
+			bar.leftFS = leftFS
+
+			local rightFS = bar:CreateFontString(nil, "OVERLAY", height >= 26 and "GameFontNormal" or "GameFontHighlightSmall")
+			rightFS:SetPoint("RIGHT", bar, "RIGHT", -6, 0)
+			rightFS:SetJustifyH("RIGHT")
+			bar.rightFS = rightFS
+
+			bar:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -((i - 1) * (height + 3) + 2))
+			bar:Hide()
+			pool[i] = bar
+		end
+		return pool
+	end
+	self.hud.normBars = CreateTimerBarPool(normAnchor, 10, 230, 20)
+	self.hud.hugeBars = CreateTimerBarPool(hugeAnchor, 5, 286, 26)
+
+	-- 3. Center-Screen Special Warning Banner
+	local sw = CreateFrame("Frame", "PluribusDBMSpecialWarnFrame", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+	sw:SetSize(520, 44)
+	sw:SetFrameStrata("HIGH")
+	UI:ApplyBackdrop(sw, 0.12, 0.05, 0.07, 0.94, 0.98, 0.78, 0.18, 0.98)
+	local swTxt = sw:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+	swTxt:SetPoint("CENTER")
+	sw.text = swTxt
+	MakeDraggableAnchor(sw, "specialWarn", "CENTER", 0, 160)
+	sw:Hide()
+	self.hud.specialWarn = sw
+
+	-- 4. Screen Edge Vignette Flash
+	local fl = CreateFrame("Frame", nil, UIParent)
+	fl:SetAllPoints(UIParent)
+	fl:SetFrameStrata("BACKGROUND")
+	fl.edges = {}
+	local tTop = fl:CreateTexture(nil, "BACKGROUND"); tTop:SetPoint("TOPLEFT"); tTop:SetPoint("TOPRIGHT"); tTop:SetHeight(16); table.insert(fl.edges, tTop)
+	local tBot = fl:CreateTexture(nil, "BACKGROUND"); tBot:SetPoint("BOTTOMLEFT"); tBot:SetPoint("BOTTOMRIGHT"); tBot:SetHeight(16); table.insert(fl.edges, tBot)
+	local tLft = fl:CreateTexture(nil, "BACKGROUND"); tLft:SetPoint("TOPLEFT"); tLft:SetPoint("BOTTOMLEFT"); tLft:SetWidth(16); table.insert(fl.edges, tLft)
+	local tRgt = fl:CreateTexture(nil, "BACKGROUND"); tRgt:SetPoint("TOPRIGHT"); tRgt:SetPoint("BOTTOMRIGHT"); tRgt:SetWidth(16); table.insert(fl.edges, tRgt)
+	fl:Hide()
+	self.hud.flashFrame = fl
+
+	-- 5. Range Check Radar Frame
+	local rf = CreateFrame("Frame", "PluribusDBMRangeFrame", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+	rf:SetSize(168, 126)
+	rf:SetFrameStrata("MEDIUM")
+	rf:EnableMouse(true)
+	rf._alwaysDraggable = true
+	UI:ApplyBackdrop(rf, 0.05, 0.10, 0.08, 0.92, 0.22, 0.80, 0.44, 0.90)
+	local rTitle = UI:CreateLabel(rf, "|cff38bdf8Abstand (10m):|r 0", 1, 1, 1, "GameFontHighlightSmall")
+	rTitle:SetPoint("TOPLEFT", rf, "TOPLEFT", 8, -7)
+	rf.title = rTitle
+	local rClose = UI:CreateButton(rf, "X", 18, 16, function() PluribusHiveDBM:ToggleRangeCheck(nil, false) end)
+	rClose:SetPoint("TOPRIGHT", rf, "TOPRIGHT", -5, -5)
+	local rBody = UI:CreateLabel(rf, "|cff4ade80✓ Sicher!|r", 0.88, 0.94, 0.98, "GameFontHighlightSmall")
+	rBody:SetPoint("TOPLEFT", rf, "TOPLEFT", 8, -26)
+	rBody:SetWidth(152)
+	if rBody.SetJustifyH then rBody:SetJustifyH("LEFT") end
+	rf.body = rBody
+	MakeDraggableAnchor(rf, "rangeFrame", "RIGHT", -24, -40)
+	rf:Hide()
+	self.hud.rangeFrame = rf
+
+	-- 6. InfoFrame
+	local inf = CreateFrame("Frame", "PluribusDBMInfoFrame", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+	inf:SetSize(210, 96)
+	inf:SetFrameStrata("MEDIUM")
+	inf:EnableMouse(true)
+	inf._alwaysDraggable = true
+	UI:ApplyBackdrop(inf, 0.06, 0.08, 0.13, 0.92, 0.22, 0.62, 0.92, 0.92)
+	local iClose = UI:CreateButton(inf, "X", 18, 16, function() PluribusHiveDBM:ToggleInfoFrame(false) end)
+	iClose:SetPoint("TOPRIGHT", inf, "TOPRIGHT", -5, -5)
+	local iBody = UI:CreateLabel(inf, "", 0.88, 0.94, 0.98, "GameFontHighlightSmall")
+	iBody:SetPoint("TOPLEFT", inf, "TOPLEFT", 8, -8)
+	iBody:SetWidth(180)
+	if iBody.SetJustifyH then iBody:SetJustifyH("LEFT") end
+	inf.body = iBody
+	MakeDraggableAnchor(inf, "infoFrame", "RIGHT", -24, 90)
+	inf:Hide()
+	self.hud.infoFrame = inf
+
+	-- 7. Boss Health Bar
+	local bhp = CreateFrame("StatusBar", "PluribusDBMBossHPFrame", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+	bhp:SetSize(280, 24)
+	bhp:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+	bhp:SetMinMaxValues(0, 100)
+	bhp:SetStatusBarColor(0.84, 0.22, 0.24, 0.95)
+	bhp:SetFrameStrata("MEDIUM")
+	bhp:EnableMouse(true)
+	bhp._alwaysDraggable = true
+	UI:ApplyBackdrop(bhp, 0.06, 0.08, 0.12, 0.94, 0.88, 0.30, 0.30, 0.92)
+	local bL = bhp:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	bL:SetPoint("LEFT", bhp, "LEFT", 8, 0)
+	bhp.leftFS = bL
+	local bR = bhp:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	bR:SetPoint("RIGHT", bhp, "RIGHT", -8, 0)
+	bhp.rightFS = bR
+	MakeDraggableAnchor(bhp, "bossHP", "TOP", 0, -84)
+	bhp:Hide()
+	self.hud.bossHP = bhp
+
+	-- High-efficiency OnUpdate driver (~25Hz bar update, 4Hz Range/Info update)
+	local driver = CreateFrame("Frame")
+	local barAcc, auxAcc = 0, 0
+	driver:SetScript("OnUpdate", function(_, elapsed)
+		barAcc = barAcc + elapsed
+		auxAcc = auxAcc + elapsed
+		local now = GetTime and GetTime() or 0
+
+		if barAcc >= 0.04 then
+			barAcc = 0
+			PluribusHiveDBM:TickBars(now)
+		end
+		if auxAcc >= 0.25 then
+			auxAcc = 0
+			if PluribusHiveDBM.rangeOpen then PluribusHiveDBM:UpdateRangeFrame() end
+			if PluribusHiveDBM.infoOpen then PluribusHiveDBM:UpdateInfoFrame() end
+		end
+	end)
+	self.hud.driver = driver
+end
+
+function PluribusHiveDBM:TickBars(now)
+	local db = self:GetDB()
+	local emphSec = tonumber(db.prefs.emphasizeSec) or 5
+	local doEmph = (db.prefs.emphasizeHuge ~= false)
+
+	-- Special Warning & Flash fade
+	local sw = self.hud.specialWarn
+	if sw and sw:IsShown() and sw._hideAt and now >= sw._hideAt then
+		if not self.anchorsUnlocked then sw:Hide() end
+	end
+	local fl = self.hud.flashFrame
+	if fl and fl:IsShown() and fl._endAt then
+		if now >= fl._endAt then
+			fl:Hide()
+		else
+			local rem = (fl._endAt - now) / 0.65
+			fl:SetAlpha(math.max(0, math.min(1, rem)))
+		end
+	end
+
+	-- Prune expired timers & route into Normal vs Huge lists
+	local normList, hugeList = {}, {}
+	for i = #self.timers, 1, -1 do
+		local t = self.timers[i]
+		local rem = t.endTime - now
+		if rem <= 0 then
+			table.remove(self.timers, i)
+		else
+			-- Audio 5..4..3..2..1 countdown on emphasized/pull timers
+			if db.prefs.audioCountdown ~= false and (t.forceHuge or (doEmph and rem <= emphSec)) then
+				local ceilSec = math.ceil(rem)
+				if ceilSec <= 5 and ceilSec >= 1 and ceilSec < (t.lastCountTick or 6) then
+					t.lastCountTick = ceilSec
+					if PlaySound then pcall(PlaySound, 3175) end
+				end
+			end
+			if t.forceHuge or (doEmph and rem <= emphSec) then
+				table.insert(hugeList, t)
+			else
+				table.insert(normList, t)
+			end
+		end
+	end
+
+	local function PaintPool(pool, list)
+		for i, bar in ipairs(pool or {}) do
+			local t = list[i]
+			if t then
+				local rem = math.max(0, t.endTime - now)
+				local pct = math.max(0, math.min(1, rem / math.max(0.1, t.duration)))
+				local c = CAT_COLORS[t.cat] or CAT_COLORS.special
+				bar:SetValue(pct)
+				bar:SetStatusBarColor(c[1], c[2], c[3], 0.90)
+				bar.icon:SetTexture(t.icon)
+				bar.leftFS:SetText(t.label)
+				bar.rightFS:SetText(rem >= 60 and FormatClock(rem) or string.format("%.1fs", rem))
+				bar:Show()
+			else
+				bar:Hide()
+			end
+		end
+	end
+	PaintPool(self.hud.normBars, normList)
+	PaintPool(self.hud.hugeBars, hugeList)
+
+	-- Update Boss HP Bar if active
+	if self.activeBoss and self.hud.bossHP and db.prefs.showBossHP ~= false then
+		local elapsed = math.max(0, now - (self.bossStartTime or now))
+		self.hud.bossHP:SetValue(self.bossLastHP or 100)
+		self.hud.bossHP.leftFS:SetText(string.format("%s (%s)", self.activeBoss.name:sub(1, 22), FormatClock(elapsed)))
+		self.hud.bossHP.rightFS:SetText(string.format("%.1f%%", self.bossLastHP or 100))
+		self.hud.bossHP:Show()
+	elseif self.hud.bossHP and not self.anchorsUnlocked then
+		self.hud.bossHP:Hide()
+	end
+end
+
+function PluribusHiveDBM:SetAnchorsUnlocked(unlocked)
+	self:EnsureHUD()
+	self.anchorsUnlocked = unlocked == true
+	local a = self.anchorsUnlocked and 1 or 0
+	for _, fr in ipairs({ self.hud.normAnchor, self.hud.hugeAnchor }) do
+		if fr then
+			fr:EnableMouse(self.anchorsUnlocked)
+			fr:SetAlpha(a)
+		end
+	end
+	if self.anchorsUnlocked then
+		self:ShowSpecialWarning("Anker entsperrt — Verschiebe alle DBM-Fenster nach Wunsch!", "special", false)
+		if self.hud.specialWarn then self.hud.specialWarn:EnableMouse(true) end
+		if self.hud.bossHP then
+			self.hud.bossHP.leftFS:SetText("Boss HP Anker (Ziehen)")
+			self.hud.bossHP.rightFS:SetText("65.0%")
+			self.hud.bossHP:SetValue(65)
+			self.hud.bossHP:Show()
+		end
+	else
+		if self.hud.specialWarn then
+			self.hud.specialWarn:EnableMouse(false)
+			self.hud.specialWarn:Hide()
+		end
+		if self.hud.bossHP and not self.activeBoss then self.hud.bossHP:Hide() end
+	end
+	self:RefreshUI()
+end
+
+function PluribusHiveDBM:RunTestMode()
+	self:EnsureHUD()
+	self:StartTimer("test_1", "Zorn von Ragnaros (Knockback)", 14, "tank", CAT_ICONS.tank, false)
+	self:StartTimer("test_2", "Frostblitz (UNTERBRECHEN!)", 8, "interrupt", CAT_ICONS.interrupt, false)
+	self:StartTimer("test_3", "Tiefes Einatmen (HUGE Test!)", 5, "special", CAT_ICONS.special, true)
+	self:StartTimer("test_4", "Polaritätswechsel (+ / -)", 22, "phase", CAT_ICONS.phase, false)
+	self:ShowSpecialWarning("DBM TEST-MODUS — BEWEG DICH: SCHATTENSPALT!", "special", true)
+	self:ToggleRangeCheck(10, true)
+	self:ToggleInfoFrame(true)
+end
+
+-- ============================================================================
+-- ENCOUNTER LIFECYCLE, TRIGGER MATCHING & KILL/WIPE RECORDS
+-- ============================================================================
+function PluribusHiveDBM:StartBossEncounter(boss)
+	if not boss or not self:IsBossEnabled(boss.id) then return end
+	if self.activeBoss and self.activeBoss.id == boss.id then return end
+
+	local db = self:GetDB()
+	self.activeBoss = boss
+	self.bossStartTime = GetTime and GetTime() or 0
+	self.bossLastHP = 100
+	self.triggeredPhases = {}
+	self.seenSelfDebuffs = {}
+	self:ClearBossTimers()
+
+	-- Start opening timers & enrage
+	for _, tm in ipairs(boss.timers or {}) do
+		if tm.first and tm.first > 0 then
+			self:StartTimer(boss.id .. "_" .. tm.key, tm.label, tm.first, tm.cat, tm.icon, false)
+		end
+	end
+	if boss.enrage and boss.enrage > 0 then
+		self:StartTimer(boss.id .. "_enrage", "Berserker (Enrage)", boss.enrage, "special", CAT_ICONS.special, false)
+	end
+	if boss.range and db.prefs.autoRangeCheck ~= false then
+		self:ToggleRangeCheck(boss.range, true)
+	end
+	if db.prefs.showInfoFrame ~= false then
+		self:ToggleInfoFrame(true)
+	end
+	if _G.PluribusUIFramework then
+		_G.PluribusUIFramework:ShowNotification("|cff38bdf8Pluribus DBM Kampf gestartet:|r " .. boss.name, 2.5)
+	end
+end
+
+function PluribusHiveDBM:EndBossEncounter(victory)
+	if not self.activeBoss then return end
+	local boss = self.activeBoss
+	local elapsed = math.max(1, (GetTime and GetTime() or 0) - (self.bossStartTime or 0))
+	local db = self:GetDB()
+
+	db.records[boss.id] = db.records[boss.id] or { name = boss.name, kills = 0, wipes = 0, bestTime = nil }
+	local rec = db.records[boss.id]
+	rec.name = boss.name
+
+	if victory then
+		rec.kills = (rec.kills or 0) + 1
+		local isRecord = (not rec.bestTime) or (elapsed < rec.bestTime)
+		if isRecord then rec.bestTime = elapsed end
+		local msg = string.format("|cff4ade80%s besiegt in %s!|r%s (%d Siege / %d Wipes)",
+			boss.name, FormatClock(elapsed), isRecord and " |cfffbbf24(NEUER REKORD!)|r" or "", rec.kills, rec.wipes or 0)
+		if _G.PluribusUIFramework then _G.PluribusUIFramework:ShowNotification(msg, 4.5) end
+		if _G.PluribusUtils and _G.PluribusUtils.Info then _G.PluribusUtils:Info(msg, "DBM") end
+	else
+		rec.wipes = (rec.wipes or 0) + 1
+		local msg = string.format("|cfff87171Wipe bei %s nach %s (%.1f%% HP).|r", boss.name, FormatClock(elapsed), self.bossLastHP or 0)
+		if _G.PluribusUIFramework then _G.PluribusUIFramework:ShowNotification(msg, 3.8) end
+	end
+
+	self.activeBoss = nil
+	self:ClearBossTimers()
+	if self.hud.bossHP and not self.anchorsUnlocked then self.hud.bossHP:Hide() end
+	self:RefreshUI()
+end
+
+function PluribusHiveDBM:MatchTriggerText(text)
+	if type(text) ~= "string" or text == "" then return end
+	local low = text:lower()
+	local db = self:GetDB()
+
+	-- 1. Active boss ability triggers
+	if self.activeBoss then
+		for _, tm in ipairs(self.activeBoss.timers or {}) do
+			for _, trig in ipairs(tm.triggers or {}) do
+				if low:find(trig, 1, true) then
+					if tm.cd and tm.cd > 0 then
+						self:StartTimer(self.activeBoss.id .. "_" .. tm.key, tm.label, tm.cd, tm.cat, tm.icon, false)
+					end
+					if tm.warn and tm.warn ~= "" then
+						self:ShowSpecialWarning(tm.warn, tm.cat, true)
+					end
+					return
+				end
+			end
+		end
+	end
+
+	-- 2. PvP Battleground capture timers (Arathi Basin 60s / Alterac Valley 240s / BG start)
+	if db.prefs.pvpTimers ~= false then
+		local inInst, instType = IsInInstance and IsInInstance()
+		if inInst and instType == "pvp" then
+			if low:find("1 minute", 1, true) or low:find("60 second", 1, true) or low:find("60 sek", 1, true) then
+				self:StartTimer("pvp_start", "Schlachtfeld startet!", 60, "pvp", CAT_ICONS.pvp, false)
+			elseif low:find("30 second", 1, true) or low:find("30 sek", 1, true) then
+				self:StartTimer("pvp_start", "Schlachtfeld startet!", 30, "pvp", CAT_ICONS.pvp, false)
+			elseif low:find("claims the", 1, true) or low:find("assaulted the", 1, true) or low:find("hat die ", 1, true) or low:find("hat den ", 1, true) or low:find("angegriffen", 1, true) then
+				local shortLbl = text:sub(1, 34)
+				local dur = (low:find("tower", 1, true) or low:find("turm", 1, true) or low:find("graveyard", 1, true) or low:find("friedhof", 1, true) or low:find("bunker", 1, true)) and 240 or 60
+				self:StartTimer("pvp_" .. shortLbl, shortLbl, dur, "pvp", CAT_ICONS.pvp, false)
+			end
+		end
+	end
+end
+
+function PluribusHiveDBM:CheckPlayerSelfDebuffs()
+	if not self.activeBoss or not self.activeBoss.selfDebuffs then return end
+	local db = self:GetDB()
+	local activeNow = {}
+	for i = 1, 16 do
+		local name
+		if C_UnitAuras and C_UnitAuras.GetDebuffDataByIndex then
+			local ok, d = pcall(C_UnitAuras.GetDebuffDataByIndex, "player", i)
+			if ok and d then name = d.name end
+		elseif UnitDebuff then
+			name = UnitDebuff("player", i)
+		end
+		if not name then break end
+		local low = tostring(name):lower()
+		for _, sd in ipairs(self.activeBoss.selfDebuffs) do
+			if low:find(sd.match, 1, true) then
+				activeNow[sd.match] = true
+				if not self.seenSelfDebuffs[sd.match] then
+					self.seenSelfDebuffs[sd.match] = true
+					self:ShowSpecialWarning(sd.warn, "special", true)
+					if db.prefs.sayOnBomb ~= false and sd.say and SendChatMessage then
+						local inInst = IsInInstance and select(1, IsInInstance())
+						if inInst then
+							pcall(SendChatMessage, sd.say, "SAY")
+						end
+					end
+					if db.prefs.autoMarkBomb ~= false and sd.icon and SetRaidTarget and CanSendRaidWarning() then
+						pcall(SetRaidTarget, "player", sd.icon)
+					end
+				end
+			end
+		end
+	end
+	for k in pairs(self.seenSelfDebuffs) do
+		if not activeNow[k] then self.seenSelfDebuffs[k] = nil end
+	end
+end
+
+function PluribusHiveDBM:CheckBossHealthAndPhases(unit)
+	if not self.activeBoss or not UnitExists or not UnitExists(unit) then return end
+	local nm = UnitName and UnitName(unit) or ""
+	local data = _G.PluribusHiveDBMData
+	local matched = data and data:FindBossByName(nm)
+	if not matched or matched.id ~= self.activeBoss.id then return end
+
+	local hp = UnitHealth and UnitHealth(unit) or 0
+	local hpMax = UnitHealthMax and UnitHealthMax(unit) or 1
+	if hpMax <= 0 then return end
+	local pct = (hp / hpMax) * 100
+	self.bossLastHP = pct
+
+	if hp <= 0 and UnitIsDead and UnitIsDead(unit) then
+		self:EndBossEncounter(true)
+		return
+	end
+
+	for _, ph in ipairs(self.activeBoss.phases or {}) do
+		if pct <= ph.hp and not self.triggeredPhases[ph.hp] then
+			self.triggeredPhases[ph.hp] = true
+			self:ShowSpecialWarning(ph.msg, "phase", true)
+		end
+	end
+end
+
+-- ============================================================================
+-- OBSIDIAN DBM CONTROL PANEL UI (/dbm)
+-- ============================================================================
+function PluribusHiveDBM:CreateFrame()
+	if self.frame then return self.frame end
+	local UI = _G.PluribusUIFramework
+	if not UI then return nil end
+
+	local f = UI:CreateFrame("PluribusDBMFrame", UIParent, 800, 540, "Pluribus Deadly Boss Mods (DBM)", "Boss-Timer · Spezialwarnungen · Range-Radar · InfoFrame · Pull/Pause/Pizza · Rekorde")
+	f:SetPoint("CENTER")
+	f:Hide()
+
+	if f.header and f.closeBtn then
+		local testBtn = UI:CreateButton(f.header, "Test-Modus", 86, 22, function()
+			PluribusHiveDBM:RunTestMode()
+		end, true)
+		testBtn:SetPoint("RIGHT", f.closeBtn, "LEFT", -6, 0)
+
+		local lockBtn = UI:CreateButton(f.header, "Anker bewegen", 104, 22, function()
+			PluribusHiveDBM:SetAnchorsUnlocked(not PluribusHiveDBM.anchorsUnlocked)
+		end)
+		lockBtn:SetPoint("RIGHT", testBtn, "LEFT", -6, 0)
+		f.lockBtn = lockBtn
+	end
+
+	local tabBar = CreateFrame("Frame", nil, f)
+	tabBar:SetSize(776, 26)
+	tabBar:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -46)
+	f.tabs = {}
+	local tabDefs = {
+		{ key = "bosses",  label = "Boss-Module (Raids & PvP)", w = 200 },
+		{ key = "tools",   label = "Live-Tools (Pull/Pause/Pizza)", w = 216 },
+		{ key = "options", label = "Optionen & Warnungen", w = 176 },
+		{ key = "stats",   label = "Kampf-Statistik", w = 152 },
+	}
+	local tx = 0
+	for _, td in ipairs(tabDefs) do
+		local b = UI:CreateButton(tabBar, td.label, td.w, 24, function()
+			PluribusHiveDBM.activeTab = td.key
+			PluribusHiveDBM:RefreshUI()
+		end)
+		b:SetPoint("TOPLEFT", tabBar, "TOPLEFT", tx, 0)
+		f.tabs[td.key] = b
+		tx = tx + td.w + 5
+	end
+
+	local bodyCard = UI:CreateCard(f, 776, 452)
+	bodyCard:SetPoint("TOPLEFT", tabBar, "BOTTOMLEFT", 0, -6)
+	local scroll = UI:CreateScrollFrame(bodyCard, "PluribusDBMScroll", 762, 438)
+	scroll:SetPoint("TOPLEFT", bodyCard, "TOPLEFT", 7, -7)
+	f.bodyContent = scroll.content
+
+	self.frame = f
+	return f
+end
+
+local function RenderBossesTab(c, w)
+	local UI = _G.PluribusUIFramework
+	local dbm = PluribusHiveDBM
+	local data = _G.PluribusHiveDBMData
+	if not data then return -40 end
+	local db = dbm:GetDB()
+	local y = -2
+
+	-- Raid filter pills (2 clean rows of 5)
+	local rx = 0
+	for idx, rKey in ipairs(data.RAID_ORDER) do
+		local grp = data.RAIDS[rKey]
+		if grp then
+			local short = grp.name:gsub("%s*%([^)]+%)$", ""):sub(1, 16)
+			local btn = UI:CreateButton(c, short, 142, 22, function()
+				dbm.selectedRaid = rKey
+				dbm:RefreshUI()
+			end, dbm.selectedRaid == rKey)
+			btn:SetPoint("TOPLEFT", c, "TOPLEFT", rx, y)
+			rx = rx + 146
+			if idx % 5 == 0 then
+				rx = 0
+				y = y - 26
+			end
+		end
+	end
+	if rx > 0 then y = y - 28 end
+	y = y - 4
+
+	local grp = data.RAIDS[dbm.selectedRaid] or data.RAIDS["mc"]
+	if not grp then return y end
+
+	local gHdr = UI:CreateLabel(c, string.format("|cff38bdf8%s|r  |cff94a3b8— %s|r", grp.name, grp.subtitle or ""), 1, 1, 1, "GameFontNormal")
+	gHdr:SetPoint("TOPLEFT", c, "TOPLEFT", 4, y)
+	y = y - 22
+
+	for idx, boss in ipairs(grp.bosses or {}) do
+		local enabled = db.disabledBosses[boss.id] ~= true
+		local rec = db.records[boss.id]
+		local card = UI:CreateListRow(c, w, 54, idx, nil)
+		card:SetPoint("TOPLEFT", c, "TOPLEFT", 0, y)
+
+		local tgl = UI:CreateButton(card, enabled and "|cff4ade80AN|r" or "|cfff87171AUS|r", 42, 22, function()
+			db.disabledBosses[boss.id] = enabled and true or nil
+			dbm:RefreshUI()
+		end, enabled)
+		tgl:SetPoint("LEFT", card, "LEFT", 8, 0)
+
+		local recTxt = rec and string.format(" |cff4ade80(%dS / %dW%s)|r", rec.kills or 0, rec.wipes or 0, rec.bestTime and (" · Rekord " .. FormatClock(rec.bestTime)) or "") or ""
+		local rngTxt = boss.range and (" |cfffbbf24[" .. boss.range .. "m Abstand]|r") or ""
+		local l1 = UI:CreateLabel(card, "|cffffffff" .. boss.name .. "|r" .. rngTxt .. recTxt, 1, 1, 1, "GameFontNormal")
+		l1:SetPoint("TOPLEFT", tgl, "TOPRIGHT", 10, 10)
+
+		local abNames = {}
+		for _, t in ipairs(boss.timers or {}) do
+			table.insert(abNames, t.label:gsub("%s*%([^)]+%)", "") .. (t.cd > 0 and (" (" .. t.cd .. "s)") or ""))
+		end
+		local l2 = UI:CreateLabel(card, "|cff94a3b8Timer: " .. table.concat(abNames, " · "):sub(1, 96) .. "|r", 0.72, 0.80, 0.90, "GameFontHighlightSmall")
+		l2:SetPoint("TOPLEFT", l1, "BOTTOMLEFT", 0, -4)
+
+		local simBtn = UI:CreateButton(card, "Vorschau", 72, 22, function()
+			for _, t in ipairs(boss.timers or {}) do
+				dbm:StartTimer("sim_" .. t.key, t.label, math.min(20, math.max(5, t.first > 0 and t.first or t.cd or 10)), t.cat, t.icon, false)
+			end
+			if boss.range then dbm:ToggleRangeCheck(boss.range, true) end
+			dbm:ShowSpecialWarning("Boss-Vorschau: " .. boss.name, "phase", true)
+		end)
+		simBtn:SetPoint("RIGHT", card, "RIGHT", -8, 0)
+
+		y = y - 58
+	end
+	return y
+end
+
+local function RenderToolsTab(c, w)
+	local UI = _G.PluribusUIFramework
+	local dbm = PluribusHiveDBM
+	local y = -4
+
+	-- Pull & Break Card
+	local pbCard = UI:CreateCard(c, w, 74)
+	pbCard:SetPoint("TOPLEFT", c, "TOPLEFT", 0, y)
+	local pbTitle = UI:CreateLabel(pbCard, "|cff38bdf8Pull- & Pausen-Timer (Voll kompatibel mit DBM D4 & BigWigs Sync):|r", 1, 1, 1, "GameFontNormal")
+	pbTitle:SetPoint("TOPLEFT", pbCard, "TOPLEFT", 12, -10)
+
+	local p10 = UI:CreateButton(pbCard, "Pull 10s", 88, 24, function() dbm:StartPull(10) end, true)
+	p10:SetPoint("TOPLEFT", pbTitle, "BOTTOMLEFT", 0, -10)
+	local p15 = UI:CreateButton(pbCard, "Pull 15s", 88, 24, function() dbm:StartPull(15) end)
+	p15:SetPoint("LEFT", p10, "RIGHT", 6, 0)
+	local b5 = UI:CreateButton(pbCard, "Pause 5 Min", 104, 24, function() dbm:StartBreak(5) end)
+	b5:SetPoint("LEFT", p15, "RIGHT", 12, 0)
+	local b10 = UI:CreateButton(pbCard, "Pause 10 Min", 108, 24, function() dbm:StartBreak(10) end)
+	b10:SetPoint("LEFT", b5, "RIGHT", 6, 0)
+	local stopBtn = UI:CreateButton(pbCard, "Alle Timer leeren", 128, 24, function()
+		dbm.timers = {}
+		UI:ShowNotification("|cff94a3b8Alle DBM-Timer geleert.|r", 2.0)
+	end)
+	stopBtn:SetPoint("RIGHT", pbCard, "RIGHT", -12, -12)
+	y = y - 82
+
+	-- Custom "Pizza" Timer Card
+	local pzCard = UI:CreateCard(c, w, 78)
+	pzCard:SetPoint("TOPLEFT", c, "TOPLEFT", 0, y)
+	local pzTitle = UI:CreateLabel(pzCard, "|cfffbbf24Eigener Timer (DBM Pizza-Timer — lokal oder an gesamten Raid senden):|r", 1, 1, 1, "GameFontNormal")
+	pzTitle:SetPoint("TOPLEFT", pzCard, "TOPLEFT", 12, -10)
+
+	local secLbl = UI:CreateLabel(pzCard, "Sek:", 0.80, 0.88, 0.96, "GameFontHighlightSmall")
+	secLbl:SetPoint("TOPLEFT", pzTitle, "BOTTOMLEFT", 0, -14)
+	local secBox = UI:CreateInputBox(pzCard, 56, 22)
+	secBox:SetPoint("LEFT", secLbl, "RIGHT", 6, 0)
+	secBox:SetText("60")
+
+	local txtLbl = UI:CreateLabel(pzCard, "Text:", 0.80, 0.88, 0.96, "GameFontHighlightSmall")
+	txtLbl:SetPoint("LEFT", secBox, "RIGHT", 10, 0)
+	local txtBox = UI:CreateInputBox(pzCard, 260, 22)
+	txtBox:SetPoint("LEFT", txtLbl, "RIGHT", 6, 0)
+	txtBox:SetText("Pizza fertig / Weltbuff Drop")
+
+	local localBtn = UI:CreateButton(pzCard, "Start (Lokal)", 100, 22, function()
+		dbm:StartCustomTimer(tonumber(secBox:GetText()) or 60, txtBox:GetText(), false)
+	end)
+	localBtn:SetPoint("LEFT", txtBox, "RIGHT", 8, 0)
+
+	local raidBtn = UI:CreateButton(pzCard, "An Raid senden", 116, 22, function()
+		dbm:StartCustomTimer(tonumber(secBox:GetText()) or 60, txtBox:GetText(), true)
+	end, true)
+	raidBtn:SetPoint("LEFT", localBtn, "RIGHT", 6, 0)
+	y = y - 86
+
+	-- HUD Modules Card (Range Check, InfoFrame, Test Mode, Unlock Anchors)
+	local hudCard = UI:CreateCard(c, w, 108)
+	hudCard:SetPoint("TOPLEFT", c, "TOPLEFT", 0, y)
+	local hudTitle = UI:CreateLabel(hudCard, "|cff4ade80HUD-Fenster (Abstands-Radar, InfoFrame & Anker-Positionierung):|r", 1, 1, 1, "GameFontNormal")
+	hudTitle:SetPoint("TOPLEFT", hudCard, "TOPLEFT", 12, -10)
+
+	local r10 = UI:CreateButton(hudCard, "Abstand 10m", 102, 24, function() dbm:ToggleRangeCheck(10) end)
+	r10:SetPoint("TOPLEFT", hudTitle, "BOTTOMLEFT", 0, -10)
+	local r15 = UI:CreateButton(hudCard, "Abstand 15m", 102, 24, function() dbm:ToggleRangeCheck(15) end)
+	r15:SetPoint("LEFT", r10, "RIGHT", 6, 0)
+	local r20 = UI:CreateButton(hudCard, "Abstand 20m", 102, 24, function() dbm:ToggleRangeCheck(20) end)
+	r20:SetPoint("LEFT", r15, "RIGHT", 6, 0)
+	local infBtn = UI:CreateButton(hudCard, "InfoFrame An/Aus", 132, 24, function() dbm:ToggleInfoFrame() end)
+	infBtn:SetPoint("LEFT", r20, "RIGHT", 10, 0)
+
+	local tstBtn = UI:CreateButton(hudCard, "Vollständigen DBM Test starten (/dbm test)", 280, 26, function()
+		dbm:RunTestMode()
+	end, true)
+	tstBtn:SetPoint("TOPLEFT", r10, "BOTTOMLEFT", 0, -10)
+
+	local ulkBtn = UI:CreateButton(hudCard, dbm.anchorsUnlocked and "Anker sperren (/dbm lock)" or "Anker entsperren (/dbm unlock)", 220, 26, function()
+		dbm:SetAnchorsUnlocked(not dbm.anchorsUnlocked)
+	end)
+	ulkBtn:SetPoint("LEFT", tstBtn, "RIGHT", 10, 0)
+
+	return y - 116
+end
+
+local function RenderOptionsTab(c, w)
+	local UI = _G.PluribusUIFramework
+	local db = PluribusHiveDBM:GetDB()
+	local y = -4
+	local opts = {
+		{ key = "enabled",            label = "Pluribus DBM Boss-Module aktivieren (Hauptschalter)" },
+		{ key = "specialWarnings",    label = "Zentrierte Spezialwarnungen (>> BEWEG DICH / UNTERBRECHEN <<) anzeigen" },
+		{ key = "screenFlash",        label = "Bildschirmrand-Blitz (Vignette Flash) bei kritischen Spezialwarnungen" },
+		{ key = "soundAlerts",        label = "Akustische Warntöne bei Boss-Warnungen abspielen" },
+		{ key = "emphasizeHuge",      label = "Timer unter 5 Sekunden automatisch als HUGE-Leiste hervorheben" },
+		{ key = "audioCountdown",     label = "5-4-3-2-1 Countdown-Klicks auf hervorgehobenen Timern & Pulls" },
+		{ key = "autoRangeCheck",     label = "Abstands-Radar automatisch bei Spread-Bossen öffnen (C'Thun, Geddon, KT...)" },
+		{ key = "showBossHP",         label = "Boss-Lebensbalken mit Kampfzeit während Bosskämpfen anzeigen" },
+		{ key = "showInfoFrame",      label = "InfoFrame (Überlebende, Heiler-Mana %, Boss HP%) im Kampf anzeigen" },
+		{ key = "autoWhisperReply",   label = "Automatische Flüster-Antwort im Bosskampf (Status, Boss HP% & Überlebende)" },
+		{ key = "sayOnBomb",          label = "Automatischer /say Ruf bei Bomben-Debuffs (Lebende Bombe, Adrenalin, Injektion)" },
+		{ key = "autoMarkBomb",       label = "Automatisch Totenkopf setzen, wenn du Bomben-Ziel bist (als Lead/Assist)" },
+		{ key = "pvpTimers",          label = "DBM-PvP: Schlachtfeld-Timer für Arathibecken, Alteractal & Start-Countdown" },
+		{ key = "skipRaidCinematics", label = "Zwischensequenzen in Raids/Dungeons automatisch überspringen" },
+	}
+	for _, o in ipairs(opts) do
+		local cb = UI:CreateCheckbox(c, o.label, db.prefs[o.key] ~= false, function(v)
+			db.prefs[o.key] = v
+		end)
+		cb:SetPoint("TOPLEFT", c, "TOPLEFT", 8, y)
+		y = y - 26
+	end
+	return y - 10
+end
+
+local function RenderStatsTab(c, w)
+	local UI = _G.PluribusUIFramework
+	local db = PluribusHiveDBM:GetDB()
+	local y = -4
+	local rows = {}
+	for id, rec in pairs(db.records or {}) do
+		table.insert(rows, { id = id, name = rec.name or id, kills = rec.kills or 0, wipes = rec.wipes or 0, bestTime = rec.bestTime })
+	end
+	table.sort(rows, function(a, b) return a.kills > b.kills end)
+
+	if #rows == 0 then
+		local empty = UI:CreateLabel(c, "Noch keine Boss-Rekorde aufgezeichnet. Sobald du deinen ersten Boss mit Pluribus DBM bekämpfst, erscheinen hier Siege, Wipes & Bestzeiten!", 0.74, 0.82, 0.92)
+		empty:SetPoint("TOPLEFT", c, "TOPLEFT", 8, -12)
+		empty:SetWidth(w - 16)
+		return -60
+	end
+
+	for idx, r in ipairs(rows) do
+		local row = UI:CreateListRow(c, w, 30, idx, nil)
+		row:SetPoint("TOPLEFT", c, "TOPLEFT", 0, y)
+		local l1 = UI:CreateLabel(row, "|cffffffff" .. r.name .. "|r", 1, 1, 1, "GameFontNormal")
+		l1:SetPoint("LEFT", row, "LEFT", 10, 0)
+		local l2 = UI:CreateLabel(row, string.format("|cff4ade80%d Siege|r  ·  |cfff87171%d Wipes|r  ·  Bestzeit: |cfffbbf24%s|r",
+			r.kills, r.wipes, r.bestTime and FormatClock(r.bestTime) or "-"), 1, 1, 1, "GameFontHighlightSmall")
+		l2:SetPoint("RIGHT", row, "RIGHT", -10, 0)
+		y = y - 32
+	end
+
+	local rstBtn = UI:CreateButton(c, "Alle Kampf-Statistiken zurücksetzen", 240, 24, function()
+		db.records = {}
+		PluribusHiveDBM:RefreshUI()
+	end)
+	rstBtn:SetPoint("TOPLEFT", c, "TOPLEFT", 4, y - 10)
+	return y - 42
+end
+
+function PluribusHiveDBM:RefreshUI()
+	local f = self.frame
+	local UI = _G.PluribusUIFramework
+	if not f or not f:IsVisible() or not UI then return end
+
+	if f.lockBtn then
+		f.lockBtn:SetText(self.anchorsUnlocked and "Anker sperren" or "Anker bewegen")
+	end
+	for key, btn in pairs(f.tabs or {}) do
+		if key == self.activeTab then
+			UI:ApplyBackdrop(btn, 0.14, 0.42, 0.66, 1, 0.30, 0.78, 0.98, 1)
+		else
+			UI:ApplyBackdrop(btn, 0.12, 0.15, 0.22, 0.95, 0.25, 0.30, 0.40, 0.8)
+		end
+	end
+
+	local c = f.bodyContent
+	UI:ClearContainer(c)
+	local w = 734
+	local endY = -100
+	if self.activeTab == "bosses" then endY = RenderBossesTab(c, w)
+	elseif self.activeTab == "tools" then endY = RenderToolsTab(c, w)
+	elseif self.activeTab == "options" then endY = RenderOptionsTab(c, w)
+	elseif self.activeTab == "stats" then endY = RenderStatsTab(c, w) end
+	c:SetHeight(math.max(420, math.abs(endY) + 20))
+end
+
+function PluribusHiveDBM:Open(tabKey)
+	if tabKey then self.activeTab = tabKey end
+	local f = self:CreateFrame()
+	if not f then return end
+	f:Show()
+	self:RefreshUI()
+end
+
+function PluribusHiveDBM:Toggle(tabKey)
+	local f = self:CreateFrame()
+	if not f then return end
+	if f:IsVisible() and (not tabKey or self.activeTab == tabKey) then
+		f:Hide()
+	else
+		self:Open(tabKey)
+	end
+end
+
+-- ============================================================================
+-- INITIALIZATION & EVENT REGISTRATION (Zero CLEU, Zero Taint)
+-- ============================================================================
+function PluribusHiveDBM:Initialize()
+	if self.initialized then return end
+	self.initialized = true
+
+	if _G.PluribusHiveDBMData and _G.PluribusHiveDBMData.BuildIndex then
+		_G.PluribusHiveDBMData:BuildIndex()
+	end
+	if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then
+		pcall(C_ChatInfo.RegisterAddonMessagePrefix, "D4")
+		pcall(C_ChatInfo.RegisterAddonMessagePrefix, "BigWigs")
+	end
+
+	-- Listen to PLBHIVE DBM messages as well
+	if _G.PluribusHive and _G.PluribusHive.RegisterHandler then
+		_G.PluribusHive:RegisterHandler("DBM_PULL", function(sender, payload)
+			if sender == _G.PluribusHive:GetPlayerShortName() then return end
+			local sec = tonumber(payload)
+			if sec and sec > 0 then PluribusHiveDBM:StartPull(sec, true) end
+		end)
+		_G.PluribusHive:RegisterHandler("DBM_BREAK", function(sender, payload)
+			if sender == _G.PluribusHive:GetPlayerShortName() then return end
+			local sec = tonumber(payload)
+			if sec and sec > 0 then PluribusHiveDBM:StartBreak(sec / 60, true) end
+		end)
+		_G.PluribusHive:RegisterHandler("DBM_CUSTOM", function(sender, payload)
+			if sender == _G.PluribusHive:GetPlayerShortName() then return end
+			local secStr, lbl = tostring(payload or ""):match("^(%d+)|(.*)$")
+			if secStr then PluribusHiveDBM:StartCustomTimer(tonumber(secStr), lbl, false, true) end
+		end)
+	end
+
+	local evFrame = CreateFrame("Frame")
+	local events = {
+		"ENCOUNTER_START",
+		"ENCOUNTER_END",
+		"PLAYER_REGEN_DISABLED",
+		"PLAYER_REGEN_ENABLED",
+		"PLAYER_TARGET_CHANGED",
+		"UNIT_HEALTH",
+		"UNIT_AURA",
+		"UNIT_SPELLCAST_START",
+		"UNIT_SPELLCAST_SUCCEEDED",
+		"UNIT_SPELLCAST_CHANNEL_START",
+		"CHAT_MSG_MONSTER_YELL",
+		"CHAT_MSG_MONSTER_EMOTE",
+		"CHAT_MSG_RAID_BOSS_EMOTE",
+		"CHAT_MSG_BG_SYSTEM_HORDE",
+		"CHAT_MSG_BG_SYSTEM_ALLIANCE",
+		"CHAT_MSG_BG_SYSTEM_NEUTRAL",
+		"CHAT_MSG_WHISPER",
+		"CHAT_MSG_ADDON",
+		"CINEMATIC_START",
+	}
+	for _, ev in ipairs(events) do
+		pcall(evFrame.RegisterEvent, evFrame, ev)
+	end
+
+	evFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
+		local db = PluribusHiveDBM:GetDB()
+		if db.prefs.enabled == false then return end
+		local data = _G.PluribusHiveDBMData
+
+		if event == "ENCOUNTER_START" then
+			local boss = data and data:FindBossByName(arg2)
+			if boss then PluribusHiveDBM:StartBossEncounter(boss) end
+		elseif event == "ENCOUNTER_END" then
+			PluribusHiveDBM:EndBossEncounter(tonumber(arg5) == 1)
+		elseif event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_TARGET_CHANGED" then
+			local inCombat = (event == "PLAYER_REGEN_DISABLED") or (UnitAffectingCombat and UnitAffectingCombat("player"))
+			if inCombat and UnitExists and UnitExists("target") then
+				local boss = data and data:FindBossByName(UnitName("target"))
+				if boss then
+					PluribusHiveDBM:StartBossEncounter(boss)
+					PluribusHiveDBM:CheckBossHealthAndPhases("target")
+				end
+			end
+		elseif event == "PLAYER_REGEN_ENABLED" then
+			if PluribusHiveDBM.activeBoss then
+				local died = UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")
+				PluribusHiveDBM:EndBossEncounter(not died and (PluribusHiveDBM.bossLastHP or 100) <= 2)
+			end
+		elseif event == "UNIT_HEALTH" then
+			if PluribusHiveDBM.activeBoss and (arg1 == "target" or arg1 == "boss1" or arg1 == "focus") then
+				PluribusHiveDBM:CheckBossHealthAndPhases(arg1)
+			end
+		elseif event == "UNIT_AURA" and arg1 == "player" then
+			PluribusHiveDBM:CheckPlayerSelfDebuffs()
+		elseif event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_SUCCEEDED" or event == "UNIT_SPELLCAST_CHANNEL_START" then
+			if arg1 ~= "player" and arg1 ~= "pet" then
+				local spellId = tonumber(arg3)
+				local spellName
+				if spellId then
+					if GetSpellInfo then
+						spellName = GetSpellInfo(spellId)
+					elseif C_Spell and C_Spell.GetSpellName then
+						spellName = C_Spell.GetSpellName(spellId)
+					end
+				end
+				if not spellName and type(arg2) == "string" then
+					spellName = arg2
+				end
+				if type(spellName) == "string" and spellName ~= "" then
+					-- Auto-detect boss from casting unit if encounter didn't fire ENCOUNTER_START
+					if not PluribusHiveDBM.activeBoss and UnitName and data then
+						local b = data:FindBossByName(UnitName(arg1))
+						if b then PluribusHiveDBM:StartBossEncounter(b) end
+					end
+					PluribusHiveDBM:MatchTriggerText(spellName)
+				end
+			end
+		elseif event == "CHAT_MSG_MONSTER_YELL" or event == "CHAT_MSG_MONSTER_EMOTE" or event == "CHAT_MSG_RAID_BOSS_EMOTE"
+			or event == "CHAT_MSG_BG_SYSTEM_HORDE" or event == "CHAT_MSG_BG_SYSTEM_ALLIANCE" or event == "CHAT_MSG_BG_SYSTEM_NEUTRAL" then
+			if not PluribusHiveDBM.activeBoss and arg2 and data then
+				local b = data:FindBossByName(arg2)
+				if b then PluribusHiveDBM:StartBossEncounter(b) end
+			end
+			PluribusHiveDBM:MatchTriggerText(arg1)
+		elseif event == "CHAT_MSG_WHISPER" then
+			-- Classic DBM Auto-Reply when whispered during a boss fight
+			if PluribusHiveDBM.activeBoss and db.prefs.autoWhisperReply ~= false and arg2 and SendChatMessage then
+				local now = GetTime and GetTime() or 0
+				local last = PluribusHiveDBM.whisperReplyCooldown[arg2] or 0
+				if (now - last) >= 45 then
+					PluribusHiveDBM.whisperReplyCooldown[arg2] = now
+					local reply = string.format("<Pluribus DBM> Beschäftigt im Kampf gegen %s (%.0f%% HP).",
+						PluribusHiveDBM.activeBoss.name, PluribusHiveDBM.bossLastHP or 100)
+					pcall(SendChatMessage, reply, "WHISPER", nil, arg2)
+				end
+			end
+		elseif event == "CHAT_MSG_ADDON" then
+			if (arg1 == "D4" or arg1 == "BigWigs") and type(arg2) == "string" then
+				local myName = UnitName and UnitName("player") or ""
+				local senderShort = tostring(arg4 or ""):gsub("%-.+$", "")
+				if senderShort ~= myName then
+					local cmd, v1, v2
+					if strsplit then
+						cmd, v1, v2 = strsplit("\t", arg2)
+					else
+						cmd, v1, v2 = arg2:match("^([^\t]+)\t?([^\t]*)\t?(.*)$")
+					end
+					if arg1 == "D4" then
+						if cmd == "PT" and tonumber(v1) then
+							PluribusHiveDBM:StartPull(tonumber(v1), true)
+						elseif cmd == "BT" and tonumber(v1) then
+							PluribusHiveDBM:StartBreak(tonumber(v1) / 60, true)
+						elseif cmd == "U" and tonumber(v1) then
+							PluribusHiveDBM:StartCustomTimer(tonumber(v1), (v2 and v2 ~= "") and v2 or "Raid-Timer", false, true)
+						end
+					elseif arg1 == "BigWigs" then
+						local bwCmd, bwVal = arg2:match("^(%a+)%s+(%d+)")
+						if bwCmd == "Pull" and tonumber(bwVal) then
+							PluribusHiveDBM:StartPull(tonumber(bwVal), true)
+						elseif bwCmd == "Break" and tonumber(bwVal) then
+							PluribusHiveDBM:StartBreak(tonumber(bwVal) / 60, true)
+						end
+					end
+				end
+			end
+		elseif event == "CINEMATIC_START" then
+			if db.prefs.skipRaidCinematics == true then
+				local inInst = IsInInstance and select(1, IsInInstance())
+				if inInst and CinematicFrame_CancelCinematic then
+					pcall(CinematicFrame_CancelCinematic)
+				end
+			end
+		end
+	end)
+	self.eventFrame = evFrame
+end
+
+return PluribusHiveDBM

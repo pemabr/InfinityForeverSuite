@@ -92,33 +92,16 @@ function UnitFrameInteractionEngine:OnLeftClick(unitID, playerName)
     if not self.config.allow_target_switching then
         return
     end
-    
-    -- Determine action based on modifiers
-    if IsAltKeyDown() then
-        -- Alt+Left: Set focus
-        if self.config.allow_focus_setting then
-            FocusUnit(unitID)
-            self:Log("Focus set to " .. playerName)
-        end
-    elseif IsCtrlKeyDown() then
-        -- Ctrl+Left: Set assist target
-        if self.config.allow_assist_setting then
-            AssistUnit(unitID)
-            self:Log("Assist set to " .. playerName)
-        end
-    else
-        -- Normal: Target player
-        TargetUnit(unitID)
-        self:Log("Targeted " .. playerName)
+    -- Targeting/Focus/Assist are handled exclusively by SecureUnitButtonTemplate attributes (never direct protected Lua calls)
+    self:Log("Secure unit click registered for " .. tostring(playerName or unitID))
+    if PluribusCore and PluribusCore.Events and PluribusCore.Events.Fire then
+        PluribusCore.Events:Fire("unit_frame_clicked", {
+            unit = unitID,
+            player = playerName,
+            button = "LeftButton",
+            action = "target",
+        })
     end
-    
-    -- Fire event
-    PluribusCore.Events:Fire("unit_frame_clicked", {
-        unit = unitID,
-        player = playerName,
-        button = "LeftButton",
-        action = "target",
-    })
 end
 
 function UnitFrameInteractionEngine:OnRightClick(frameObject, unitID, playerName)
@@ -140,26 +123,9 @@ function UnitFrameInteractionEngine:OnMiddleClick(unitID, playerName)
 end
 
 function UnitFrameInteractionEngine:ShowContextMenu(frameObject, unitID, playerName)
-    -- Create context menu options
+    -- Non-protected context menu actions only (targeting/focus/casting handled by SecureUnitButtonTemplate)
     local menu = {
-        {
-            text = "Target " .. playerName,
-            func = function()
-                TargetUnit(unitID)
-            end,
-        },
-        {
-            text = "Focus " .. playerName,
-            func = function()
-                FocusUnit(unitID)
-            end,
-        },
-        {
-            text = "Assist " .. playerName,
-            func = function()
-                AssistUnit(unitID)
-            end,
-        },
+        { text = tostring(playerName or unitID), isTitle = true },
         { text = "-" },  -- Separator
         {
             text = "Inspect",
@@ -259,21 +225,16 @@ function UnitFrameInteractionEngine:UnbindSpellFromFrame(frameObject, spellName)
 end
 
 function UnitFrameInteractionEngine:CastSpellOnUnit(spellName, unitID)
-    -- Target the unit
-    TargetUnit(unitID)
-    
-    -- Cast spell
-    CastSpellByName(spellName)
-    
-    self:Log("Cast " .. spellName .. " on " .. UnitName(unitID))
-    
-    -- Fire event
-    PluribusCore.Events:Fire("spell_cast", {
-        spell = spellName,
-        target = UnitName(unitID),
-        unit = unitID,
-        timestamp = time(),
-    })
+    -- Spell casting on units is executed via SecureUnitButtonTemplate attributes to prevent ADDON_ACTION_BLOCKED
+    self:Log("Secure spell binding requested: " .. tostring(spellName) .. " on " .. tostring(unitID))
+    if PluribusCore and PluribusCore.Events and PluribusCore.Events.Fire then
+        PluribusCore.Events:Fire("spell_cast", {
+            spell = spellName,
+            target = (UnitName and UnitName(unitID)) or tostring(unitID),
+            unit = unitID,
+            timestamp = time(),
+        })
+    end
 end
 
 function UnitFrameInteractionEngine:GetFrameInfo(frameObject)

@@ -95,9 +95,12 @@ local function InitializeWorldBoss()
 			-- Record kill
 			PluribusWorldBossCore:RecordBossKill(encounterID, UnitName("player"), GetGuildInfo("player") or "Unknown")
 			
-			-- Notify guild
-			if IsInGuild() then
-				SendChatMessage("|cFFFFD700[World Boss]|r " .. encounterName .. " killed! Next respawn: ~4 hours", "GUILD")
+			-- Notify guild cleanly via Hive addon channel (never calls SendChatMessage with color codes inside ENCOUNTER_END)
+			if _G.PluribusHive and _G.PluribusHive.Send and IsInGuild and IsInGuild() then
+				_G.PluribusHive:Send("WBOSS", tostring(encounterName) .. "|KILL|14400", "GUILD")
+			end
+			if _G.PluribusUtils and _G.PluribusUtils.Print then
+				_G.PluribusUtils:Print("|cFFFFD700[World Boss]|r " .. tostring(encounterName) .. " defeated! Next respawn: ~4 hours", "WorldBoss")
 			end
 		end
 	end)

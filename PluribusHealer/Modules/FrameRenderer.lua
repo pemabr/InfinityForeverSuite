@@ -58,16 +58,13 @@ function FrameRenderer:CreateRaidFrame(unitToken, groupNum, posInGroup)
 	local frameName = "PluribusHealer_" .. unitToken
 	local frame = CreateFrame("Button", frameName, UIParent, "SecureActionButtonTemplate")
 	
-	-- Frame styling
+	-- Frame styling (pure texture background — no BackdropTemplate on secure button)
 	frame:SetSize(self.config.frameWidth, self.config.frameHeight)
-	frame:SetBackdrop({
-		bgFile = "Interface/Tooltips/UI-Tooltip-Background",
-		edgeFile = "Interface/Tooltips/UI-Tooltip-Border",
-		tile = true, tileSize = 16, edgeSize = 1,
-		insets = {left = 1, right = 1, top = 1, bottom = 1}
-	})
-	frame:SetBackdropColor(0.08, 0.08, 0.08, 0.9)
-	frame:SetBackdropBorderColor(0.3, 0.3, 0.3, 0.8)
+	local bgTex = frame:CreateTexture(nil, "BACKGROUND")
+	bgTex:SetAllPoints(frame)
+	if bgTex.SetColorTexture then bgTex:SetColorTexture(0.08, 0.08, 0.08, 0.9)
+	else bgTex:SetTexture(0.08, 0.08, 0.08, 0.9) end
+	frame._bgTex = bgTex
 	
 	-- Name text
 	local nameText = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -138,23 +135,20 @@ function FrameRenderer:CreateRaidFrame(unitToken, groupNum, posInGroup)
 	return frame
 end
 
---- Highlight a frame on mouseover
+--- Highlight a frame on mouseover (100% taint-free, never calls protected SpellStopCasting)
 function FrameRenderer:HighlightFrame(frame)
 	if not frame then return end
-	
-	frame:SetBackdropBorderColor(1, 1, 0, 1) -- Yellow border
-	
-	-- Set as focus target
-	if frame.unitToken then
-		SpellStopCasting()
+	if frame._bgTex and frame._bgTex.SetColorTexture then
+		frame._bgTex:SetColorTexture(0.18, 0.18, 0.10, 0.95)
 	end
 end
 
 --- Unhighlight frame
 function FrameRenderer:UnhighlightFrame(frame)
 	if not frame then return end
-	
-	frame:SetBackdropBorderColor(0.3, 0.3, 0.3, 0.8) -- Normal border
+	if frame._bgTex and frame._bgTex.SetColorTexture then
+		frame._bgTex:SetColorTexture(0.08, 0.08, 0.08, 0.9)
+	end
 end
 
 -- ============================================================================

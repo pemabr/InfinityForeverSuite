@@ -52,12 +52,12 @@ local ADDON_LAUNCHERS = {
 	PluribusCore                 = function() PluribusMainFrame:OpenToTab("Guild Hub") end,
 	PluribusAttendance           = function() if _G.PluribusAttendanceUI and _G.PluribusAttendanceUI.Toggle then _G.PluribusAttendanceUI:Toggle() end end,
 	PluribusCalendar             = function() if _G.PluribusCalendarUI and _G.PluribusCalendarUI.Toggle then _G.PluribusCalendarUI:Toggle() end end,
-	PluribusConsumables          = function() if _G.PluribusConsumablesUI and _G.PluribusConsumablesUI.Toggle then _G.PluribusConsumablesUI:Toggle() elseif _G.PluribusConsumablesUI and _G.PluribusConsumablesUI.Show then _G.PluribusConsumablesUI:Show() end end,
+	PluribusConsumables          = function() if _G.PluribusHiveRestocker and _G.PluribusHiveRestocker.Toggle then _G.PluribusHiveRestocker:Toggle("connoisseur") elseif _G.PluribusConsumablesUI and _G.PluribusConsumablesUI.Toggle then _G.PluribusConsumablesUI:Toggle() end end,
 	PluribusDKP                  = function() if _G.PluribusDKPUI and _G.PluribusDKPUI.Toggle then _G.PluribusDKPUI:Toggle() elseif _G.PluribusDKPUI and _G.PluribusDKPUI.Show then _G.PluribusDKPUI:Show() end end,
 	PluribusData                 = function() if _G.PluribusDataUI and _G.PluribusDataUI.Toggle then _G.PluribusDataUI:Toggle() else PluribusMainFrame:OpenToTab("Market & Tools") end end,
 	PluribusDataCollector        = function() if _G.PluribusDataCollectorUI and _G.PluribusDataCollectorUI.Toggle then _G.PluribusDataCollectorUI:Toggle() else PluribusMainFrame:OpenToTab("Market & Tools") end end,
 	PluribusDetails              = function() if _G.PluribusDetailsUI and _G.PluribusDetailsUI.Toggle then _G.PluribusDetailsUI:Toggle() end end,
-	PluribusEncounter            = function() if _G.PluribusEncounterUI and _G.PluribusEncounterUI.Toggle then _G.PluribusEncounterUI:Toggle() end end,
+	PluribusEncounter            = function() if _G.PluribusHiveDBM and _G.PluribusHiveDBM.Toggle then _G.PluribusHiveDBM:Toggle() elseif _G.PluribusEncounterUI and _G.PluribusEncounterUI.Toggle then _G.PluribusEncounterUI:Toggle() end end,
 	PluribusGather               = function() if _G.PluribusGatherUI and _G.PluribusGatherUI.Toggle then _G.PluribusGatherUI:Toggle() end end,
 	PluribusGatherPath           = function() if _G.PluribusGatherPathUI and _G.PluribusGatherPathUI.Toggle then _G.PluribusGatherPathUI:Toggle() end end,
 	PluribusGear                 = function() PluribusMainFrame:OpenToTab("GearAdvisor") end,
@@ -74,8 +74,9 @@ local ADDON_LAUNCHERS = {
 	PluribusQoL                  = function() if _G.PluribusQoLUI and _G.PluribusQoLUI.Toggle then _G.PluribusQoLUI:Toggle() end end,
 	PluribusQuestie              = function() if _G.PluribusQuestieUI and _G.PluribusQuestieUI.Toggle then _G.PluribusQuestieUI:Toggle() end end,
 	PluribusRaid                 = function() if _G.PluribusRaidUI and _G.PluribusRaidUI.Toggle then _G.PluribusRaidUI:Toggle() end end,
-	PluribusRosterMgr            = function() if _G.PluribusRosterUI and _G.PluribusRosterUI.Toggle then _G.PluribusRosterUI:Toggle() elseif _G.PluribusOfficerDashboard then _G.PluribusOfficerDashboard:Toggle() end end,
+	PluribusRosterMgr            = function() if _G.PluribusHiveGRM and _G.PluribusHiveGRM.Toggle then _G.PluribusHiveGRM:Toggle() elseif _G.PluribusRosterUI and _G.PluribusRosterUI.Toggle then _G.PluribusRosterUI:Toggle() elseif _G.PluribusOfficerDashboard then _G.PluribusOfficerDashboard:Toggle() end end,
 	PluribusWorldBoss            = function() if _G.PluribusWorldBossUI and _G.PluribusWorldBossUI.Toggle then _G.PluribusWorldBossUI:Toggle() end end,
+	PluribusWowheadDB            = function() if _G.PluribusSettingsPanel and _G.PluribusSettingsPanel.Open then _G.PluribusSettingsPanel:Open("Modules & Data") end end,
 }
 
 function PluribusMainFrame:LaunchAddon(addonName)
@@ -97,7 +98,7 @@ function PluribusMainFrame:Create()
 	end
 
 	local UI = _G.PluribusUIFramework
-	local mainFrame = UI:CreateFrame("PluribusMainWindow", UIParent, 780, 520, "Pluribus Suite", "Guild Hive Hub")
+	local mainFrame = UI:CreateFrame("PluribusMainWindow", UIParent, 780, 552, "Pluribus Suite", "Guild Hub")
 	mainFrame:SetPoint("CENTER")
 
 	if mainFrame.closeBtn then
@@ -109,15 +110,36 @@ function PluribusMainFrame:Create()
 		end)
 	end
 
-	-- Clean Header Controls: ONE compact Settings button + ONE live HiveMind Sync badge (zero redundant banners!)
+	-- Clean Header Controls (Zero Overlap: Title/Sub left | HealthBadge + ErrorLog + Settings + Close right)
 	if mainFrame.header and mainFrame.closeBtn then
-		local settingsBtn = UI:CreateButton(mainFrame.header, "Settings", 70, 22, function()
+		local settingsBtn = UI:CreateButton(mainFrame.header, "Settings", 64, 22, function()
 			if _G.PluribusSettingsPanel and _G.PluribusSettingsPanel.Open then
 				_G.PluribusSettingsPanel:Open()
 			end
 		end)
-		settingsBtn:SetPoint("RIGHT", mainFrame.closeBtn, "LEFT", -6, 0)
+		settingsBtn:SetPoint("RIGHT", mainFrame.closeBtn, "LEFT", -4, 0)
 		mainFrame.settingsBtn = settingsBtn
+
+		local errBtn = UI:CreateButton(mainFrame.header, "Logs (0)", 78, 22, function()
+			if _G.PluribusErrorLogger and _G.PluribusErrorLogger.Toggle then
+				_G.PluribusErrorLogger:Toggle()
+			end
+		end)
+		errBtn:SetPoint("RIGHT", settingsBtn, "LEFT", -4, 0)
+		mainFrame.errorLogBtn = errBtn
+
+		local function RefreshErrBadge()
+			local cnt = (_G.PluribusErrorLogger and _G.PluribusErrorLogger.GetCount) and _G.PluribusErrorLogger:GetCount() or 0
+			if cnt > 0 then
+				errBtn:SetText(string.format("|cfff87171Err (%d)|r", cnt))
+			else
+				errBtn:SetText("|cff94a3b8Logs (0)|r")
+			end
+		end
+		RefreshErrBadge()
+		if _G.PluribusErrorLogger and _G.PluribusErrorLogger.OnChanged then
+			_G.PluribusErrorLogger:OnChanged(RefreshErrBadge)
+		end
 
 		if _G.PluribusHiveUI and _G.PluribusHiveUI.CreateHealthBadge then
 			local badge = _G.PluribusHiveUI:CreateHealthBadge(mainFrame.header, function()
@@ -126,13 +148,45 @@ function PluribusMainFrame:Create()
 				end
 			end)
 			if badge then
-				badge:SetPoint("RIGHT", settingsBtn, "LEFT", -8, 0)
+				badge:SetPoint("RIGHT", errBtn, "LEFT", -6, 0)
 				mainFrame.healthBadge = badge
 			end
 		end
 	end
 
-	-- 8 Clean Adventure-Guide-style right-edge side bookmark tabs
+	-- Dedicated 1-Row Quick-Launch Bar for all Integrated Suite Modules (752px wide, zero overlap)
+	local launchBar = CreateFrame("Frame", nil, mainFrame, BackdropTemplateMixin and "BackdropTemplate" or nil)
+	launchBar:SetSize(752, 26)
+	launchBar:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -44)
+	UI:ApplyBackdrop(launchBar, 0.08, 0.11, 0.17, 0.94, 0.20, 0.27, 0.38, 0.85)
+	mainFrame.launchBar = launchBar
+
+	local quickLaunchers = {
+		{ label = "Vault",     w = 54, accent = true, fn = function() if _G.PluribusHiveAtlasLoot then _G.PluribusHiveAtlasLoot:Toggle() end end },
+		{ label = "Restock",   w = 58, fn = function() if _G.PluribusHiveRestocker then _G.PluribusHiveRestocker:Toggle("restocker") end end },
+		{ label = "DBM",       w = 44, fn = function() if _G.PluribusHiveDBM then _G.PluribusHiveDBM:Toggle() end end },
+		{ label = "GRM",       w = 44, fn = function() if _G.PluribusHiveGRM then _G.PluribusHiveGRM:Toggle() end end },
+		{ label = "Forever",   w = 58, fn = function() if _G.PluribusHiveForever then _G.PluribusHiveForever:Toggle() end end },
+		{ label = "Codex",     w = 54, fn = function() if _G.PluribusCodex then _G.PluribusCodex:Toggle() end end },
+		{ label = "Raid/CLM",  w = 68, fn = function() if _G.PluribusRaidCommand then _G.PluribusRaidCommand:Toggle() end end },
+		{ label = "Details",   w = 56, fn = function() if _G.PluribusDetailsUI and _G.PluribusDetailsUI.Toggle then _G.PluribusDetailsUI:Toggle() end end },
+		{ label = "Questie",   w = 58, fn = function() if _G.PluribusQuestieUI and _G.PluribusQuestieUI.Toggle then _G.PluribusQuestieUI:Toggle() end end },
+		{ label = "Gather",    w = 54, fn = function() if _G.PluribusGatherUI and _G.PluribusGatherUI.Toggle then _G.PluribusGatherUI:Toggle() end end },
+		{ label = "LootTrack", w = 70, fn = function() local gj = _G.PluribusGearAdvisor or _G.PluribusHiveGearJudge if gj and gj.ToggleLootTracker then gj:ToggleLootTracker() end end },
+		{ label = "Finanz",    w = 54, fn = function() PluribusMainFrame.taxSubTab = "cashflow" PluribusMainFrame:ShowTab(mainFrame, "Guild Tax") end },
+	}
+	local prevLaunch = nil
+	for _, ql in ipairs(quickLaunchers) do
+		local qb = UI:CreateButton(launchBar, ql.label, ql.w, 20, ql.fn, ql.accent)
+		if prevLaunch then
+			qb:SetPoint("LEFT", prevLaunch, "RIGHT", 5, 0)
+		else
+			qb:SetPoint("LEFT", launchBar, "LEFT", 12, 0)
+		end
+		prevLaunch = qb
+	end
+
+	-- 9 Clean Adventure-Guide-style right-edge side bookmark tabs
 	mainFrame.sideTabs = {}
 	for idx, def in ipairs(SIDE_TABS) do
 		local tab = UI:CreateSideTab(mainFrame, idx, {
@@ -141,7 +195,7 @@ function PluribusMainFrame:Create()
 			tooltip = def.tooltip,
 			size = 36,
 			spacing = 42,
-			yOffset = -48 - (idx - 1) * 42,
+			yOffset = -74 - (idx - 1) * 42,
 			onClick = function()
 				PluribusMainFrame:ShowTab(mainFrame, def.key)
 			end,
@@ -150,7 +204,7 @@ function PluribusMainFrame:Create()
 	end
 
 	local contentFrame = CreateFrame("Frame", nil, mainFrame, BackdropTemplateMixin and "BackdropTemplate" or nil)
-	contentFrame:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -48)
+	contentFrame:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -74)
 	contentFrame:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -14, 14)
 	UI:ApplyBackdrop(contentFrame, 0.07, 0.09, 0.14, 0.96, 0.22, 0.28, 0.38, 0.85)
 	mainFrame.contentFrame = contentFrame
@@ -265,6 +319,30 @@ local TAB_ALIASES = {
 }
 
 function PluribusMainFrame:OpenToTab(tabName)
+	if tabName == "AtlasLoot" then
+		if _G.PluribusHiveAtlasLoot and _G.PluribusHiveAtlasLoot.Open then
+			_G.PluribusHiveAtlasLoot:Open()
+		end
+		return
+	end
+	if tabName == "Restocker" or tabName == "Connoisseur" then
+		if _G.PluribusHiveRestocker and _G.PluribusHiveRestocker.Open then
+			_G.PluribusHiveRestocker:Open(tabName == "Connoisseur" and "connoisseur" or "restocker")
+		end
+		return
+	end
+	if tabName == "DBM" or tabName == "BossMods" then
+		if _G.PluribusHiveDBM and _G.PluribusHiveDBM.Open then
+			_G.PluribusHiveDBM:Open()
+		end
+		return
+	end
+	if tabName == "GRM" or tabName == "GuildRosterManager" then
+		if _G.PluribusHiveGRM and _G.PluribusHiveGRM.Open then
+			_G.PluribusHiveGRM:Open()
+		end
+		return
+	end
 	if tabName == "Privacy" or tabName == "Settings" then
 		if _G.PluribusSettingsPanel and _G.PluribusSettingsPanel.Open then
 			_G.PluribusSettingsPanel:Open(tabName == "Privacy" and "HiveMind Sharing" or nil)
@@ -395,14 +473,23 @@ function PluribusMainFrame:ShowTab(frame, tabName)
 	end)
 
 	if not ok then
+		if _G.PluribusErrorLogger and _G.PluribusErrorLogger.Record then
+			_G.PluribusErrorLogger:Record("TAB_RENDER_ERROR", tostring(tabName) .. ": " .. tostring(err), "", true)
+		end
 		local errCard = UI:CreateBannerCard(frame.contentFrame, 720, 66, "Interface\\Icons\\INV_Misc_QuestionMark",
 			"|cfff87171Tab Render Recovery (" .. tostring(tabName) .. ")|r",
-			tostring(err or "Unknown error"):sub(1, 95), 0.88, 0.26, 0.28, 120)
+			tostring(err or "Unknown error"):sub(1, 95), 0.88, 0.26, 0.28, 198)
 		errCard:SetPoint("TOPLEFT", frame.contentFrame, "TOPLEFT", 14, -14)
-		local retryBtn = UI:CreateButton(errCard, "Reload Tab", 96, 24, function()
+		local retryBtn = UI:CreateButton(errCard, "Reload Tab", 88, 24, function()
 			PluribusMainFrame:ShowTab(frame, tabName)
 		end, true)
 		retryBtn:SetPoint("RIGHT", errCard, "RIGHT", -10, 0)
+		local logBtn = UI:CreateButton(errCard, "Error Log", 82, 24, function()
+			if _G.PluribusErrorLogger and _G.PluribusErrorLogger.Open then
+				_G.PluribusErrorLogger:Open()
+			end
+		end)
+		logBtn:SetPoint("RIGHT", retryBtn, "LEFT", -6, 0)
 	end
 
 	-- Re-apply subtree frame levels so newly built cards/scrollframes ALWAYS render cleanly above contentFrame!
@@ -473,7 +560,7 @@ function PluribusMainFrame:ShowGuildHubTab(frame)
 			tostring(rStats.latestVersion or "2.2.0")), 0.90, 0.94, 0.98, "GameFontHighlightSmall")
 		sumText:SetPoint("LEFT", sumCard, "LEFT", 10, 0)
 
-		local checkBtn = UI:CreateButton(sumCard, L("ROSTER_CHECK_VERSIONS"), 134, 22, function()
+		local checkBtn = UI:CreateButton(sumCard, L("ROSTER_CHECK_VERSIONS"), 124, 22, function()
 			if _G.PluribusHive and _G.PluribusHive.RequestVersionCheck then
 				_G.PluribusHive:RequestVersionCheck()
 			end
@@ -482,6 +569,13 @@ function PluribusMainFrame:ShowGuildHubTab(frame)
 			end
 		end, true)
 		checkBtn:SetPoint("RIGHT", sumCard, "RIGHT", -8, 0)
+
+		local openGrmBtn = UI:CreateButton(sumCard, "GRM (/grm)", 86, 22, function()
+			if _G.PluribusHiveGRM and _G.PluribusHiveGRM.Toggle then
+				_G.PluribusHiveGRM:Toggle()
+			end
+		end)
+		openGrmBtn:SetPoint("RIGHT", checkBtn, "LEFT", -6, 0)
 
 		-- Search & Filter bar (OUTSIDE scroll content so typing never loses focus!)
 		local toolCard = UI:CreateCard(p, 728, 36)
@@ -1347,22 +1441,29 @@ function PluribusMainFrame:ShowGuildTaxTab(frame)
 	end)
 	testBtn:SetPoint("LEFT", logPayBtn, "RIGHT", 6, 0)
 
-	-- Sub-tabs: Guild Ledger | Tax Policy & Rate | My History
-	local subLedger = UI:CreateButton(p, "Guild Tax Ledger (" .. #ledger .. ")", 164, 24, function()
+	-- Sub-tabs: Guild Ledger | Finanzamt Cashflow | Tax Policy & Rate | My History
+	local subLedger = UI:CreateButton(p, "Guild Tax Ledger (" .. #ledger .. ")", 156, 24, function()
 		PluribusMainFrame.taxSubTab = "ledger"
 		PluribusMainFrame:ShowTab(frame, "Guild Tax")
 	end)
 	subLedger:SetPoint("TOPLEFT", myBar, "BOTTOMLEFT", 0, -8)
 	subLedger:SetActiveState(self.taxSubTab == "ledger")
 
-	local subPolicy = UI:CreateButton(p, "Tax Policy & Rate", 142, 24, function()
+	local subCash = UI:CreateButton(p, "Finanzamt (Cashflow)", 152, 24, function()
+		PluribusMainFrame.taxSubTab = "cashflow"
+		PluribusMainFrame:ShowTab(frame, "Guild Tax")
+	end)
+	subCash:SetPoint("LEFT", subLedger, "RIGHT", 6, 0)
+	subCash:SetActiveState(self.taxSubTab == "cashflow")
+
+	local subPolicy = UI:CreateButton(p, "Tax Policy & Rate", 136, 24, function()
 		PluribusMainFrame.taxSubTab = "policy"
 		PluribusMainFrame:ShowTab(frame, "Guild Tax")
 	end)
-	subPolicy:SetPoint("LEFT", subLedger, "RIGHT", 6, 0)
+	subPolicy:SetPoint("LEFT", subCash, "RIGHT", 6, 0)
 	subPolicy:SetActiveState(self.taxSubTab == "policy")
 
-	local subHist = UI:CreateButton(p, "My Tax History", 124, 24, function()
+	local subHist = UI:CreateButton(p, "My Tax History", 118, 24, function()
 		PluribusMainFrame.taxSubTab = "history"
 		PluribusMainFrame:ShowTab(frame, "Guild Tax")
 	end)
@@ -1451,6 +1552,55 @@ function PluribusMainFrame:ShowGuildTaxTab(frame)
 		end)
 		cb4:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 4, y)
 		y = y - 34
+	elseif self.taxSubTab == "cashflow" then
+		local sum = (tax.GetFinancialSummary and tax:GetFinancialSummary()) or {
+			sessionIncome = 0, sessionExpense = 0, sessionNet = 0, goldPerHour = 0,
+			totalIncome = 0, totalExpense = 0, totalNet = 0, byCategory = {},
+		}
+		local netCol = (sum.sessionNet or 0) >= 0 and "|cff4ade80" or "|cfff87171"
+		local card = UI:CreateSection(scroll.content, "Finanzamt — Persönliche Einnahmen- & Ausgaben-Bilanz", 698, 108)
+		card:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 0, y)
+		local sTxt = string.format(
+			"Session Einnahmen: |cff4ade80+%s|r   ·   Ausgaben: |cfff87171-%s|r   ·   Netto: %s%s|r   ·   Rate: |cfffbbf24%s/Std.|r\n" ..
+			"Gesamt-Bilanz: Einnahmen |cff4ade80%s|r  |  Ausgaben |cfff87171%s|r  |  Netto |cff38bdf8%s|r",
+			PluribusUtils:FormatGold(sum.sessionIncome or 0),
+			PluribusUtils:FormatGold(sum.sessionExpense or 0),
+			netCol, PluribusUtils:FormatGold(math.abs(sum.sessionNet or 0)),
+			PluribusUtils:FormatGold(math.max(0, sum.goldPerHour or 0)),
+			PluribusUtils:FormatGold(sum.totalIncome or 0),
+			PluribusUtils:FormatGold(sum.totalExpense or 0),
+			PluribusUtils:FormatGold(math.abs(sum.totalNet or 0))
+		)
+		local sLbl = UI:CreateLabel(card, sTxt, 0.90, 0.94, 0.98, "GameFontHighlightSmall")
+		sLbl:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -28)
+		sLbl:SetWidth(674); sLbl:SetJustifyH("LEFT")
+
+		local rstBtn = UI:CreateButton(card, "Session zurücksetzen", 150, 22, function()
+			if tax.ResetCashflowSession then tax:ResetCashflowSession() end
+			PluribusMainFrame:ShowTab(frame, "Guild Tax")
+		end)
+		rstBtn:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -10, 8)
+		y = y - 116
+
+		local cats = {
+			{ key = "loot",   label = "Loot & Münzen" },
+			{ key = "quest",  label = "Quest-Belohnungen" },
+			{ key = "vendor", label = "Händler (An-/Verkauf)" },
+			{ key = "ah",     label = "Auktionshaus" },
+			{ key = "repair", label = "Reparaturkosten" },
+			{ key = "mail",   label = "Post & Handel" },
+			{ key = "other",  label = "Sonstiges" },
+		}
+		for idx, cd in ipairs(cats) do
+			local row = UI:CreateListRow(scroll.content, 698, 26, idx)
+			row:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 0, y)
+			local cData = (sum.byCategory and sum.byCategory[cd.key]) or { inc = 0, exp = 0 }
+			local txt = string.format("|cffffffff%-22s|r  Einnahmen: |cff4ade80+%s|r   ·   Ausgaben: |cfff87171-%s|r",
+				cd.label, PluribusUtils:FormatGold(cData.inc or 0), PluribusUtils:FormatGold(cData.exp or 0))
+			local l1 = UI:CreateLabel(row, txt, 1, 1, 1, "GameFontHighlightSmall")
+			l1:SetPoint("LEFT", row, "LEFT", 8, 0)
+			y = y - 28
+		end
 	else
 		local db = PluribusHive:GetDB()
 		local hist = (db.tax and db.tax.history) or {}
@@ -1536,7 +1686,7 @@ function PluribusMainFrame:ShowMarketToolsTab(frame)
 	bCd:SetPoint("LEFT", bMarket, "RIGHT", 6, 0)
 	bCd:SetActiveState(self.toolsSubTab == "cooldowns")
 
-	local bMods = UI:CreateButton(p, "All 27 Suite Addons", 150, 26, function() SwitchTool("modules") end)
+	local bMods = UI:CreateButton(p, "Suite Launchpad & Addons", 174, 26, function() SwitchTool("modules") end)
 	bMods:SetPoint("LEFT", bCd, "RIGHT", 6, 0)
 	bMods:SetActiveState(self.toolsSubTab == "modules")
 
@@ -1710,9 +1860,46 @@ function PluribusMainFrame:ShowMarketToolsTab(frame)
 	elseif self.toolsSubTab == "modules" then
 		local scroll = UI:CreateScrollFrame(p, "PluribusHubModulesScroll", 724, 402)
 		scroll:SetPoint("TOPLEFT", p, "TOPLEFT", 14, -48)
+		local y = -2
+
+		-- Unified 1-Click Suite Quick-Launcher Deck (every integrated module accessible via UI button!)
+		local deck = UI:CreateSection(scroll.content, "Schnellstart-Deck — Alle integrierten Suite-Funktionen (1-Klick)", 696, 94)
+		deck:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 0, y)
+		local row1 = {
+			{ label = "Codex / Attune", w = 102, primary = true, fn = function() if _G.PluribusCodex then _G.PluribusCodex:Open("attune") end end },
+			{ label = "Dungeon Journal", w = 106, fn = function() if _G.PluribusCodex then _G.PluribusCodex:Open("journal") end end },
+			{ label = "Instanz-Atlas", w = 92, fn = function() if _G.PluribusCodex then _G.PluribusCodex:Open("atlas") end end },
+			{ label = "Raid & MRT", w = 84, primary = true, fn = function() if _G.PluribusRaidCommand then _G.PluribusRaidCommand:Open("note") end end },
+			{ label = "Gilden-Handel", w = 94, fn = function() if _G.PluribusRaidCommand then _G.PluribusRaidCommand:Open("exchange") end end },
+			{ label = "CLM / DKP", w = 78, fn = function() if _G.PluribusRaidCommand then _G.PluribusRaidCommand:Open("clm") end end },
+			{ label = "Loot-Tracker", w = 90, fn = function() local g = _G.PluribusGearAdvisor or _G.PluribusHiveGearJudge; if g and g.ToggleLootTracker then g:ToggleLootTracker() end end },
+		}
+		local rx = 8
+		for _, b in ipairs(row1) do
+			local btn = UI:CreateButton(deck, b.label, b.w, 22, b.fn, b.primary)
+			btn:SetPoint("TOPLEFT", deck, "TOPLEFT", rx, -28)
+			rx = rx + b.w + 4
+		end
+		local row2 = {
+			{ label = "Loot Vault", w = 78, fn = function() if _G.PluribusHiveAtlasLoot then _G.PluribusHiveAtlasLoot:Toggle() end end },
+			{ label = "Wayfinder", w = 78, fn = function() if _G.PluribusHiveForever then _G.PluribusHiveForever:Toggle() end end },
+			{ label = "Details DPS", w = 82, fn = function() PluribusMainFrame:LaunchAddon("PluribusDetails") end },
+			{ label = "Quest Radar", w = 82, fn = function() PluribusMainFrame:LaunchAddon("PluribusQuestie") end },
+			{ label = "GatherMate", w = 82, fn = function() PluribusMainFrame:LaunchAddon("PluribusGather") end },
+			{ label = "Gather Path", w = 82, fn = function() PluribusMainFrame:LaunchAddon("PluribusGatherPath") end },
+			{ label = "Finanzamt", w = 76, fn = function() PluribusMainFrame.taxSubTab = "cashflow"; PluribusMainFrame:OpenToTab("Guild Tax") end },
+			{ label = "HealBot+LoS", w = 84, fn = function() PluribusMainFrame:OpenToTab("HealBot") end },
+		}
+		rx = 8
+		for _, b in ipairs(row2) do
+			local btn = UI:CreateButton(deck, b.label, b.w, 22, b.fn)
+			btn:SetPoint("TOPLEFT", deck, "TOPLEFT", rx, -58)
+			rx = rx + b.w + 4
+		end
+		y = y - 102
+
 		local addons = (_G.PluribusAddonManager and _G.PluribusAddonManager.GetAllAddons) and _G.PluribusAddonManager:GetAllAddons() or {}
 		table.sort(addons, function(a, b) return (a.name or "") < (b.name or "") end)
-		local y = -2
 		for idx, addon in ipairs(addons) do
 			local isEnabled = addon.enabled == true
 			local row = UI:CreateListRow(scroll.content, 696, 28, idx)
@@ -2122,6 +2309,7 @@ function PluribusMainFrame:ShowHealBotTab(frame)
 
 	local cfg = hd.config
 	local activeSub = self.healSubTab or "clickcast"
+	local activeMod = self.healModTab or "none" -- none | shift | ctrl | alt
 	local cls = hd.GetPlayerClass and hd:GetPlayerClass() or "PRIEST"
 	local gridVisible = (hd.gridFrame and hd.gridFrame:IsShown()) or false
 
@@ -2133,346 +2321,483 @@ function PluribusMainFrame:ShowHealBotTab(frame)
 	title:SetPoint("TOPLEFT", 14, -10)
 	title:SetText("|cff38bdf8Pluribus HealBot + Decursive|r")
 
-	local stateStr = cfg.enabled
-		and (gridVisible and "|cff4ade80Live-Grid aktiv|r" or "|cfffbbf24Bereit (in Gruppe/Raid oder Solo aktivieren)|r")
-		or "|cfff87171Deaktiviert|r"
-	local modeStr = cfg.compactMUF and "Kompakt-MUF" or "HealBot + Cleanse"
+	local stateStr = (hd.testBarCount and hd.testBarCount > 0)
+		and ("|cfffbbf24Test-Balken (" .. hd.testBarCount .. ")|r")
+		or (cfg.enabled and (gridVisible and "|cff4ade80Live-Grid aktiv|r" or "|cfffbbf24Bereit|r") or "|cfff87171Deaktiviert|r")
+	local modeStr = cfg.compactMUF and "Kompakt-MUF" or ("Skin: " .. tostring(cfg.activeSkin or "Standard"))
 	local sub = banner:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	sub:SetPoint("TOPLEFT", 14, -30)
-	sub:SetText(string.format("Status: %s  ·  Modus: |cff38bdf8%s|r  ·  Klasse: |cfffbbf24%s|r", stateStr, modeStr, cls))
+	sub:SetText(string.format("Status: %s  ·  %s  ·  Klasse: |cfffbbf24%s|r  ·  Heilungen: |cff4ade80%d|r  ·  Cleanse: |cff38bdf8%d|r",
+		stateStr, modeStr, cls, (hd.sessionStats and hd.sessionStats.casts) or 0, (hd.sessionStats and hd.sessionStats.cleanses) or 0))
 
 	local hint = banner:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	hint:SetPoint("TOPLEFT", 14, -48)
 	hint:SetTextColor(0.58, 0.66, 0.76)
-	hint:SetText("Befehle: /healbot, /hb, /healer, /decursive  ·  Ziehen am Grid-Rand zum Verschieben")
+	hint:SetText("Befehle: /healbot, /hb test 20, /hb tank, /hb skin raid40, /decursive  ·  20 Klick-Zauber + SmartCast Rez")
 
-	local toggleGridBtn = UI:CreateButton(banner, (cfg.enabled and gridVisible) and "Grid ausblenden" or "Live-Grid zeigen", 132, 26, function()
-		if cfg.enabled and gridVisible then
+	local toggleGridBtn = UI:CreateButton(banner, (cfg.enabled and gridVisible) and "Grid ausblenden" or "Live-Grid zeigen", 124, 24, function()
+		if hd.testBarCount and hd.testBarCount > 0 then
+			hd:SetTestBars(0)
+		elseif cfg.enabled and gridVisible then
 			cfg.enabled = false
+			hd:SaveConfig()
+			hd:RequestRebuild()
 		else
 			cfg.enabled = true
-			if not (IsInGroup and IsInGroup()) and not (IsInRaid and IsInRaid()) then
-				cfg.showSolo = true
-			end
-		end
-		hd:SaveConfig()
-		hd:RequestRebuild()
-		PluribusMainFrame:ShowTab(frame, "HealBot")
-	end)
-	toggleGridBtn:SetPoint("TOPRIGHT", -12, -10)
-	if cfg.enabled and gridVisible then
-		toggleGridBtn:SetBackdropColor(0.10, 0.30, 0.22, 0.96)
-		toggleGridBtn:SetBackdropBorderColor(0.24, 0.80, 0.48, 0.95)
-	else
-		toggleGridBtn:SetBackdropColor(0.10, 0.24, 0.38, 0.96)
-		toggleGridBtn:SetBackdropBorderColor(0.22, 0.74, 0.98, 0.95)
-	end
-
-	local mufBtn = UI:CreateButton(banner, cfg.compactMUF and "Modus: MUF" or "Modus: HealBot", 112, 26, function()
-		hd:ToggleCompactMUF()
-		PluribusMainFrame:ShowTab(frame, "HealBot")
-	end)
-	mufBtn:SetPoint("RIGHT", toggleGridBtn, "LEFT", -6, 0)
-
-	local soloBtn = UI:CreateButton(banner, cfg.showSolo and "Immer an (Solo): AN" or "Immer an (Solo): AUS", 136, 26, function()
-		if hd.SetAlwaysShow then
-			hd:SetAlwaysShow(not cfg.showSolo)
-		else
-			cfg.showSolo = not cfg.showSolo
-			if cfg.showSolo then cfg.enabled = true end
+			if not (IsInGroup and IsInGroup()) and not (IsInRaid and IsInRaid()) then cfg.showSolo = true end
 			hd:SaveConfig()
 			hd:RequestRebuild()
 		end
 		PluribusMainFrame:ShowTab(frame, "HealBot")
+	end, cfg.enabled and gridVisible)
+	toggleGridBtn:SetPoint("TOPRIGHT", -10, -8)
+
+	local mufBtn = UI:CreateButton(banner, cfg.compactMUF and "Modus: MUF" or "Modus: HealBot", 104, 24, function()
+		hd:ToggleCompactMUF()
+		PluribusMainFrame:ShowTab(frame, "HealBot")
+	end)
+	mufBtn:SetPoint("RIGHT", toggleGridBtn, "LEFT", -5, 0)
+
+	local soloBtn = UI:CreateButton(banner, cfg.showSolo and "Solo: AN" or "Solo: AUS", 82, 24, function()
+		hd:SetAlwaysShow(not cfg.showSolo)
+		PluribusMainFrame:ShowTab(frame, "HealBot")
 	end, cfg.showSolo == true)
-	soloBtn:SetPoint("RIGHT", mufBtn, "LEFT", -6, 0)
+	soloBtn:SetPoint("RIGHT", mufBtn, "LEFT", -5, 0)
+
+	local testQuickBtn = UI:CreateButton(banner, (hd.testBarCount and hd.testBarCount > 0) and "Test AUS" or "Test (20)", 78, 22, function()
+		hd:SetTestBars((hd.testBarCount and hd.testBarCount > 0) and 0 or 20)
+		PluribusMainFrame:ShowTab(frame, "HealBot")
+	end, (hd.testBarCount and hd.testBarCount > 0))
+	testQuickBtn:SetPoint("BOTTOMRIGHT", -94, 8)
 
 	local resetBtn = UI:CreateButton(banner, "Standard", 76, 22, function()
 		hd:ResetClassDefaults()
 		UI:ShowNotification("Klassen-Standardzauber wiederhergestellt.", 2.0)
 		PluribusMainFrame:ShowTab(frame, "HealBot")
 	end)
-	resetBtn:SetPoint("BOTTOMRIGHT", -12, 8)
+	resetBtn:SetPoint("BOTTOMRIGHT", -10, 8)
 
-	-- Sub-navigation strip
+	-- 5 Sub-tabs covering ALL HealBot + Decursive features
 	local subTabs = {
-		{ key = "clickcast", label = "Klick-Zauber" },
-		{ key = "decursive", label = "Decursive & Auren" },
-		{ key = "layout",    label = "Grid & Layout" },
-		{ key = "preview",   label = "Vorschau" },
+		{ key = "clickcast", label = "Klick-Zauber (20)", w = 136 },
+		{ key = "decursive", label = "Decursive & Debuffs", w = 148 },
+		{ key = "groups",    label = "Gruppen & Tanks",   w = 136 },
+		{ key = "layout",    label = "Skins & Layout",    w = 130 },
+		{ key = "preview",   label = "Test-Balken",       w = 114 },
 	}
-	for i, st in ipairs(subTabs) do
-		local b = UI:CreateButton(content, st.label, 146, 24, function()
+	local sx = 14
+	for _, st in ipairs(subTabs) do
+		local b = UI:CreateButton(content, st.label, st.w, 24, function()
 			PluribusMainFrame.healSubTab = st.key
 			PluribusMainFrame:ShowTab(frame, "HealBot")
-		end)
-		b:SetPoint("TOPLEFT", 14 + (i - 1) * 152, -94)
-		if activeSub == st.key then
-			b:SetBackdropColor(0.12, 0.28, 0.42, 0.96)
-			b:SetBackdropBorderColor(0.22, 0.74, 0.98, 0.95)
-		end
+		end, activeSub == st.key)
+		b:SetPoint("TOPLEFT", sx, -94)
+		sx = sx + st.w + 6
 	end
 
-	local body = UI:CreateCard(content, 720, 416)
-	body:SetPoint("TOPLEFT", 14, -124)
+	local bodyCard = UI:CreateCard(content, 720, 416)
+	bodyCard:SetPoint("TOPLEFT", 14, -124)
+	local scroll = UI:CreateScrollFrame(bodyCard, "PluribusHealBotBodyScroll", 706, 402)
+	scroll:SetPoint("TOPLEFT", bodyCard, "TOPLEFT", 7, -7)
+	local body = scroll.content
+	local endY = -360
 
 	if activeSub == "clickcast" then
-		local hdr = body:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-		hdr:SetPoint("TOPLEFT", 14, -12)
-		hdr:SetText("|cff38bdf8HealBot Klick-Zauber-Belegung (Combat-Safe SecureUnitButton)|r")
+		local hdr = UI:CreateLabel(body, "|cff38bdf8HealBot 20-Slot Klick-Zauber-Matrix (Alle 5 Maustasten × 4 Modifikatoren)|r", 1, 1, 1, "GameFontNormal")
+		hdr:SetPoint("TOPLEFT", 8, -6)
 
-		local desc = body:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-		desc:SetPoint("TOPLEFT", 14, -30)
-		desc:SetTextColor(0.66, 0.74, 0.84)
-		desc:SetText("Zaubernamen exakt wie im Zauberbuch eintragen (automatisch passend zur Spielsprache vorbelegt).")
+		local desc = UI:CreateLabel(body, "Unterstützt Zauber (auch mit Rang), 'Target', 'Menu', 'Focus', 'Assist', 'Item:<Name>' und 'Macro:<Name>'.", 0.68, 0.76, 0.86, "GameFontHighlightSmall")
+		desc:SetPoint("TOPLEFT", 8, -24)
 
-		local slots = {
-			{ key = "Left-Click",   label = "Linksklick" },
-			{ key = "Right-Click",  label = "Rechtsklick" },
-			{ key = "Middle-Click", label = "Mittelklick" },
-			{ key = "Shift+Left",   label = "Shift + Linksklick" },
-			{ key = "Shift+Right",  label = "Shift + Rechtsklick" },
-			{ key = "Ctrl+Left",    label = "Strg + Linksklick" },
-			{ key = "Alt+Left",     label = "Alt + Linksklick" },
+		-- Modifier selector pills
+		local modDefs = {
+			{ key = "none",  prefix = "",       label = "Ohne Modifikator" },
+			{ key = "shift", prefix = "shift-", label = "Shift + Klick" },
+			{ key = "ctrl",  prefix = "ctrl-",  label = "Strg + Klick" },
+			{ key = "alt",   prefix = "alt-",   label = "Alt + Klick" },
 		}
-		local boxes = {}
-		for idx, s in ipairs(slots) do
-			local y = -58 - (idx - 1) * 42
-			local lbl = body:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-			lbl:SetPoint("TOPLEFT", 18, y - 5)
-			lbl:SetWidth(160)
-			lbl:SetJustifyH("LEFT")
-			lbl:SetText(s.label .. ":")
-
-			local eb = UI:CreateEditBox(body, 290, 26, "Zaubername oder leer...")
-			eb:SetPoint("TOPLEFT", 186, y)
-			eb:SetText((cfg.bindings and cfg.bindings[s.key]) or "")
-			boxes[s.key] = eb
-
-			local clearB = UI:CreateButton(body, "Leeren", 66, 24, function()
-				eb:SetText("")
-			end)
-			clearB:SetPoint("LEFT", eb, "RIGHT", 8, 0)
+		local mx = 8
+		local activePrefix = ""
+		for _, md in ipairs(modDefs) do
+			if md.key == activeMod then activePrefix = md.prefix end
+			local mb = UI:CreateButton(body, md.label, 146, 24, function()
+				PluribusMainFrame.healModTab = md.key
+				PluribusMainFrame:ShowTab(frame, "HealBot")
+			end, activeMod == md.key)
+			mb:SetPoint("TOPLEFT", mx, -46)
+			mx = mx + 152
 		end
 
-		local saveBtn = UI:CreateButton(body, "Klick-Zauber speichern & anwenden", 240, 28, function()
+		local boxes = {}
+		local y = -82
+		for _, slot in ipairs(hd.CLICK_SLOTS or {}) do
+			if slot.prefix == activePrefix then
+				local lbl = UI:CreateLabel(body, slot.label .. ":", 0.90, 0.94, 0.98, "GameFontHighlight")
+				lbl:SetPoint("TOPLEFT", 10, y - 5)
+				lbl:SetWidth(138)
+				if lbl.SetJustifyH then lbl:SetJustifyH("LEFT") end
+
+				local eb = UI:CreateEditBox(body, 260, 24, "Zauber, Target, Menu, Item:..., Macro:...")
+				eb:SetPoint("TOPLEFT", 154, y)
+				eb:SetText((cfg.bindings and cfg.bindings[slot.key]) or "")
+				boxes[slot.key] = eb
+
+				local tBtn = UI:CreateButton(body, "Target", 56, 22, function() eb:SetText("Target") end)
+				tBtn:SetPoint("LEFT", eb, "RIGHT", 6, 0)
+				local mBtn = UI:CreateButton(body, "Menu", 52, 22, function() eb:SetText("Menu") end)
+				mBtn:SetPoint("LEFT", tBtn, "RIGHT", 4, 0)
+				local fBtn = UI:CreateButton(body, "Focus", 52, 22, function() eb:SetText("Focus") end)
+				fBtn:SetPoint("LEFT", mBtn, "RIGHT", 4, 0)
+				local clrB = UI:CreateButton(body, "X", 24, 22, function() eb:SetText("") end)
+				clrB:SetPoint("LEFT", fBtn, "RIGHT", 4, 0)
+
+				y = y - 36
+			end
+		end
+
+		local rezCB = UI:CreateCheckbox(body, "SmartCast Auto-Wiederbelebung (Linksklick auf tote Verbündete außerhalb des Kampfes belebt wieder)", cfg.smartCastRes ~= false, function(checked)
+			cfg.smartCastRes = checked
+			hd:SaveConfig()
+			hd:RequestRebuild()
+		end)
+		rezCB:SetPoint("TOPLEFT", 10, y - 8)
+		y = y - 42
+
+		local saveBtn = UI:CreateButton(body, "Klick-Zauber speichern & anwenden", 244, 28, function()
 			cfg.bindings = cfg.bindings or {}
-			for _, s in ipairs(slots) do
-				local txt = strtrim and strtrim(boxes[s.key]:GetText() or "") or (boxes[s.key]:GetText() or "")
-				cfg.bindings[s.key] = txt
+			for key, eb in pairs(boxes) do
+				local txt = (eb:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")
+				cfg.bindings[key] = txt
 			end
 			hd:SaveConfig()
 			hd:RequestRebuild()
-			UI:ShowNotification("HealBot Klick-Zauber gespeichert!", 2.0)
-		end)
-		saveBtn:SetPoint("BOTTOMLEFT", 18, 16)
-		saveBtn:SetBackdropColor(0.10, 0.30, 0.22, 0.96)
-		saveBtn:SetBackdropBorderColor(0.24, 0.80, 0.48, 0.95)
+			UI:ShowNotification("HealBot Klick-Zauber gespeichert & angewendet!", 2.0)
+		end, true)
+		saveBtn:SetPoint("TOPLEFT", 10, y)
+		endY = y - 40
 
 	elseif activeSub == "decursive" then
-		local hdr = body:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-		hdr:SetPoint("TOPLEFT", 14, -12)
-		hdr:SetText("|cff38bdf8Decursive Entzaubern & Raid-Auren|r")
+		local hdr = UI:CreateLabel(body, "|cff38bdf8Decursive Entzaubern, Raid-Auren & Benutzerdefinierte Debuffs|r", 1, 1, 1, "GameFontNormal")
+		hdr:SetPoint("TOPLEFT", 8, -6)
 
-		local lbl1 = body:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-		lbl1:SetPoint("TOPLEFT", 18, -46)
-		lbl1:SetText("Primärer Cleanse-Zauber (Ecke Linksklick):")
-		local eb1 = UI:CreateEditBox(body, 260, 26, "z.B. Magiebannung / Fluch aufheben")
-		eb1:SetPoint("TOPLEFT", 286, -42)
+		local lbl1 = UI:CreateLabel(body, "Primärer Cleanse (Ecke Linksklick):", 0.90, 0.94, 0.98)
+		lbl1:SetPoint("TOPLEFT", 10, -36)
+		local eb1 = UI:CreateEditBox(body, 250, 24, "z.B. Magiebannung / Fluch aufheben")
+		eb1:SetPoint("TOPLEFT", 256, -32)
 		eb1:SetText(cfg.cleansePrimary or "")
 
-		local lbl2 = body:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-		lbl2:SetPoint("TOPLEFT", 18, -82)
-		lbl2:SetText("Sekundärer Cleanse-Zauber (Ecke Rechtsklick):")
-		local eb2 = UI:CreateEditBox(body, 260, 26, "z.B. Krankheit / Vergiftung aufheben")
-		eb2:SetPoint("TOPLEFT", 286, -78)
+		local lbl2 = UI:CreateLabel(body, "Sekundärer Cleanse (Ecke Rechtsklick):", 0.90, 0.94, 0.98)
+		lbl2:SetPoint("TOPLEFT", 10, -68)
+		local eb2 = UI:CreateEditBox(body, 250, 24, "z.B. Krankheit / Vergiftung aufheben")
+		eb2:SetPoint("TOPLEFT", 256, -64)
 		eb2:SetText(cfg.cleanseSecondary or "")
 
-		local saveCleanse = UI:CreateButton(body, "Cleanse-Zauber speichern", 180, 26, function()
-			cfg.cleansePrimary = strtrim and strtrim(eb1:GetText() or "") or (eb1:GetText() or "")
-			cfg.cleanseSecondary = strtrim and strtrim(eb2:GetText() or "") or (eb2:GetText() or "")
+		local saveCleanse = UI:CreateButton(body, "Speichern", 100, 24, function()
+			cfg.cleansePrimary = (eb1:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")
+			cfg.cleanseSecondary = (eb2:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")
 			hd:SaveConfig()
 			hd:RequestRebuild()
 			UI:ShowNotification("Decursive Cleanse-Zauber gespeichert!", 2.0)
-		end)
-		saveCleanse:SetPoint("TOPLEFT", 18, -116)
+		end, true)
+		saveCleanse:SetPoint("LEFT", eb1, "RIGHT", 8, 0)
 
+		local y = -102
 		local toggles = {
-			{ key = "highlightDebuffs",  label = "Debuffs farbig hervorheben (Magie / Fluch / Gift / Krankheit)" },
-			{ key = "onlyDispellable",   label = "Nur Debuffs anzeigen, die meine Klasse bannen kann" },
-			{ key = "alertSound",        label = "Decursive-Warnton bei neuem bannbarem Debuff abspielen" },
-			{ key = "showIncomingHeals", label = "Eingehende Heilungen (HealComm / IncomingHeal) anzeigen" },
-			{ key = "showHoTTimers",     label = "Aktive HoT-Timer (Erneuerung, Verjüngung, Schild...) anzeigen" },
-			{ key = "showAggro",         label = "Bedrohungs-/Aggro-Rahmen bei angegriffenen Spielern" },
-			{ key = "fadeOutOfRange",    label = "Spieler außerhalb der Heilreichweite (40m) ausblassen" },
+			{ key = "highlightDebuffs",  label = "Debuffs farbig hervorheben (Magie / Fluch / Gift / Krankheit + Boss-Prioritäts-Debuffs)" },
+			{ key = "onlyDispellable",   label = "Nur selbst bannbare Debuffs & kritische Boss-Debuffs anzeigen" },
+			{ key = "alertSound",        label = "Decursive-Warnton bei neuem bannbarem/kritischem Debuff abspielen" },
+			{ key = "showIncomingHeals", label = "Eingehende Heilungen (Incoming Heal Prediction) als grünen Balken anzeigen" },
+			{ key = "showHoTTimers",     label = "Erweiterte HoT- & Schild-Timer (Erneuerung, Schild, Verjüngung, BoP, Furchtschutz, Anregen...)" },
+			{ key = "showMissingBuffs",  label = "Fehlenden Klassen-Raidbuff mit goldenem [B]-Hinweis markieren" },
+			{ key = "showAggro",         label = "Roter Aggro-/Bedrohungs-Rahmen bei angegriffenen Verbündeten" },
+			{ key = "fadeOutOfRange",    label = "Verbündete außerhalb der Heilreichweite (40m) ausblassen" },
 		}
-		for i, t in ipairs(toggles) do
+		for _, t in ipairs(toggles) do
 			local cb = UI:CreateCheckbox(body, t.label, cfg[t.key] == true, function(checked)
 				cfg[t.key] = checked
 				hd:SaveConfig()
 				hd:RequestRebuild()
 			end)
-			cb:SetPoint("TOPLEFT", 18, -156 - (i - 1) * 32)
+			cb:SetPoint("TOPLEFT", 10, y)
+			y = y - 28
 		end
+
+		y = y - 6
+		local cdLbl = UI:CreateLabel(body, "|cfffbbf24Eigener Prioritäts-Debuff hinzufügen (immer rot hervorheben):|r", 1, 1, 1, "GameFontHighlightSmall")
+		cdLbl:SetPoint("TOPLEFT", 10, y)
+		y = y - 22
+		local cdBox = UI:CreateEditBox(body, 240, 22, "Debuff-Name (EN oder DE)")
+		cdBox:SetPoint("TOPLEFT", 10, y)
+		local cdAdd = UI:CreateButton(body, "+ Priorität", 90, 22, function()
+			local n = (cdBox:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", ""):lower()
+			if n ~= "" then
+				cfg.customDebuffs = cfg.customDebuffs or {}
+				cfg.customDebuffs[n] = true
+				hd:SaveConfig()
+				PluribusMainFrame:ShowTab(frame, "HealBot")
+			end
+		end, true)
+		cdAdd:SetPoint("LEFT", cdBox, "RIGHT", 6, 0)
+		local igAdd = UI:CreateButton(body, "+ Ignorieren", 96, 22, function()
+			local n = (cdBox:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", ""):lower()
+			if n ~= "" then
+				cfg.ignoredDebuffs = cfg.ignoredDebuffs or {}
+				cfg.ignoredDebuffs[n] = true
+				hd:SaveConfig()
+				PluribusMainFrame:ShowTab(frame, "HealBot")
+			end
+		end)
+		igAdd:SetPoint("LEFT", cdAdd, "RIGHT", 6, 0)
+		y = y - 30
+		local curCustom = {}
+		for k in pairs(cfg.customDebuffs or {}) do table.insert(curCustom, k) end
+		if #curCustom > 0 then
+			local cl = UI:CreateLabel(body, "|cfff87171Priorität:|r " .. table.concat(curCustom, ", "), 0.85, 0.90, 0.96, "GameFontHighlightSmall")
+			cl:SetPoint("TOPLEFT", 10, y)
+			y = y - 20
+		end
+		endY = y - 16
+
+	elseif activeSub == "groups" then
+		local hdr = UI:CreateLabel(body, "|cff38bdf8HealBot Balken-Gruppen, Sortierung, Raid-Gruppen 1-8 & Private Tanks|r", 1, 1, 1, "GameFontNormal")
+		hdr:SetPoint("TOPLEFT", 8, -6)
+
+		local y = -32
+		local grpToggles = {
+			{ key = "showSolo",      label = "Immer anzeigen (Solo / Selbstheilung)" },
+			{ key = "showMainTanks", label = "Main Tanks & Private Tanks immer ganz oben anpinnen" },
+			{ key = "showPets",      label = "Begleiter (Pets) von Gruppe/Raid im Grid anzeigen" },
+			{ key = "showTarget",    label = "Aktuelles Ziel (Target) als eigene HealBot-Kachel anzeigen (für NPCs/Eskorten)" },
+			{ key = "showFocus",     label = "Fokus-Ziel (Focus) als eigene HealBot-Kachel anzeigen" },
+		}
+		for _, t in ipairs(grpToggles) do
+			local cb = UI:CreateCheckbox(body, t.label, cfg[t.key] == true, function(checked)
+				cfg[t.key] = checked
+				hd:SaveConfig()
+				hd:RequestRebuild()
+			end)
+			cb:SetPoint("TOPLEFT", 10, y)
+			y = y - 28
+		end
+
+		y = y - 6
+		local sLbl = UI:CreateLabel(body, "|cff38bdf8Sortierung der Balken:|r", 1, 1, 1, "GameFontHighlightSmall")
+		sLbl:SetPoint("TOPLEFT", 10, y)
+		y = y - 22
+		local sortOpts = {
+			{ k = "group",      l = "Raid-Gruppe" },
+			{ k = "role",       l = "Rolle (Tank/Heal)" },
+			{ k = "class",      l = "Klasse" },
+			{ k = "name",       l = "Name (A-Z)" },
+			{ k = "self_first", l = "Ich zuerst" },
+		}
+		local sx2 = 10
+		for _, so in ipairs(sortOpts) do
+			local sb = UI:CreateButton(body, so.l, 118, 22, function()
+				cfg.sortBy = so.k
+				hd:SaveConfig()
+				hd:RequestRebuild()
+				PluribusMainFrame:ShowTab(frame, "HealBot")
+			end, (cfg.sortBy or "group") == so.k)
+			sb:SetPoint("TOPLEFT", sx2, y)
+			sx2 = sx2 + 124
+		end
+		y = y - 34
+
+		local gfLbl = UI:CreateLabel(body, "|cff38bdf8Sichtbare Raid-Gruppen (1 - 8):|r", 1, 1, 1, "GameFontHighlightSmall")
+		gfLbl:SetPoint("TOPLEFT", 10, y)
+		y = y - 22
+		cfg.groupFilter = cfg.groupFilter or { true, true, true, true, true, true, true, true }
+		for g = 1, 8 do
+			local on = cfg.groupFilter[g] ~= false
+			local gb = UI:CreateButton(body, "Gr. " .. g, 72, 22, function()
+				cfg.groupFilter[g] = not on
+				hd:SaveConfig()
+				hd:RequestRebuild()
+				PluribusMainFrame:ShowTab(frame, "HealBot")
+			end, on)
+			gb:SetPoint("TOPLEFT", 10 + (g - 1) * 78, y)
+		end
+		y = y - 36
+
+		-- Private Tanks Manager
+		local ptLbl = UI:CreateLabel(body, "|cfffbbf24Private Tanks (immer oben fixiert — oder per /hb tank):|r", 1, 1, 1, "GameFontHighlightSmall")
+		ptLbl:SetPoint("TOPLEFT", 10, y)
+		y = y - 24
+		local ptBox = UI:CreateEditBox(body, 180, 22, "Spielername (leer = Ziel)")
+		ptBox:SetPoint("TOPLEFT", 10, y)
+		local ptAdd = UI:CreateButton(body, "Tank pinnen / lösen", 136, 22, function()
+			local n, added = hd:TogglePrivateTank(ptBox:GetText())
+			if n then
+				UI:ShowNotification(added and ("|cff4ade80Private Tank hinzugefügt: " .. n .. "|r") or ("|cff94a3b8Private Tank entfernt: " .. n .. "|r"), 2.0)
+				PluribusMainFrame:ShowTab(frame, "HealBot")
+			else
+				UI:ShowNotification("|cfff87171Spielername eingeben oder Spieler anvisieren.|r", 2.0)
+			end
+		end, true)
+		ptAdd:SetPoint("LEFT", ptBox, "RIGHT", 8, 0)
+		y = y - 30
+		local ptNames = {}
+		for _, nm in pairs(cfg.privateTanks or {}) do table.insert(ptNames, nm) end
+		table.sort(ptNames)
+		local ptListLbl = UI:CreateLabel(body, #ptNames > 0 and ("|cff4ade80Gepinnte Tanks:|r " .. table.concat(ptNames, ", ")) or "|cff94a3b8Noch keine Private Tanks gepinnt.|r", 0.85, 0.90, 0.96, "GameFontHighlightSmall")
+		ptListLbl:SetPoint("TOPLEFT", 10, y)
+		endY = y - 30
 
 	elseif activeSub == "layout" then
-		local hdr = body:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-		hdr:SetPoint("TOPLEFT", 14, -12)
-		hdr:SetText("|cff38bdf8Grid-Geometrie & Positionierung|r")
+		local hdr = UI:CreateLabel(body, "|cff38bdf8HealBot Skins, Balkenfarben, Symbole & Grid-Geometrie|r", 1, 1, 1, "GameFontNormal")
+		hdr:SetPoint("TOPLEFT", 8, -6)
 
-		local controls = {
-			{ key = "columns",     label = "Spalten pro Zeile", step = 1,    min = 1,  max = 10, fmt = "%d" },
-			{ key = "frameWidth",  label = "Kachel-Breite (px)", step = 8,   min = 76, max = 180, fmt = "%d px" },
-			{ key = "frameHeight", label = "Kachel-Höhe (px)",   step = 4,   min = 28, max = 72, fmt = "%d px" },
-			{ key = "scale",       label = "Skalierung",         step = 0.05,min = 0.7,max = 1.5, fmt = "%.2fx" },
-		}
-		for i, c in ipairs(controls) do
-			local y = -52 - (i - 1) * 44
-			local lbl = body:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-			lbl:SetPoint("TOPLEFT", 18, y - 5)
-			lbl:SetText(c.label .. ":")
-
-			local valFS = body:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-			valFS:SetPoint("TOPLEFT", 210, y - 5)
-			valFS:SetText(string.format(c.fmt, cfg[c.key] or c.min))
-
-			local minusBtn = UI:CreateButton(body, "-", 28, 24, function()
-				local nv = math.max(c.min, (cfg[c.key] or c.min) - c.step)
-				cfg[c.key] = math.floor(nv * 100 + 0.5) / 100
-				hd:SaveConfig()
-				hd:RequestRebuild()
+		-- Skins Presets
+		local skLbl = UI:CreateLabel(body, "1-Klick Skins / Presets:", 0.86, 0.92, 0.98, "GameFontHighlightSmall")
+		skLbl:SetPoint("TOPLEFT", 10, -32)
+		local skList = { "Standard", "Raid40", "Party", "Square", "MUF" }
+		for idx, skName in ipairs(skList) do
+			local sb = UI:CreateButton(body, skName, 112, 24, function()
+				hd:ApplySkin(skName)
+				UI:ShowNotification("|cff38bdf8HealBot Skin angewendet: " .. skName .. "|r", 2.0)
 				PluribusMainFrame:ShowTab(frame, "HealBot")
-			end)
-			minusBtn:SetPoint("TOPLEFT", 288, y)
-
-			local plusBtn = UI:CreateButton(body, "+", 28, 24, function()
-				local nv = math.min(c.max, (cfg[c.key] or c.min) + c.step)
-				cfg[c.key] = math.floor(nv * 100 + 0.5) / 100
-				hd:SaveConfig()
-				hd:RequestRebuild()
-				PluribusMainFrame:ShowTab(frame, "HealBot")
-			end)
-			plusBtn:SetPoint("LEFT", minusBtn, "RIGHT", 6, 0)
+			end, cfg.activeSkin == skName)
+			sb:SetPoint("TOPLEFT", 10 + (idx - 1) * 118, -52)
 		end
 
-		local lockCB = UI:CreateCheckbox(body, "Grid-Position sperren (verhindert versehentliches Verschieben)", cfg.locked == true, function(checked)
-			cfg.locked = checked
-			hd:SaveConfig()
-			hd:RequestRebuild()
-		end)
-		lockCB:SetPoint("TOPLEFT", 18, -242)
+		-- Color Mode & HP Text Format
+		local colLbl = UI:CreateLabel(body, "Balken-Farbmodus:", 0.86, 0.92, 0.98, "GameFontHighlightSmall")
+		colLbl:SetPoint("TOPLEFT", 10, -88)
+		local colOpts = { { k = "class", l = "Klassenfarbe" }, { k = "health", l = "HP-Verlauf (Grün->Rot)" }, { k = "dark", l = "Obsidian Dunkel" } }
+		for idx, co in ipairs(colOpts) do
+			local cb = UI:CreateButton(body, co.l, 152, 22, function()
+				cfg.barColorMode = co.k; hd:SaveConfig(); hd:UpdateAllTilesVisuals()
+				PluribusMainFrame:ShowTab(frame, "HealBot")
+			end, (cfg.barColorMode or "class") == co.k)
+			cb:SetPoint("TOPLEFT", 140 + (idx - 1) * 158, -84)
+		end
 
-		local centerBtn = UI:CreateButton(body, "Position zurücksetzen (Mitte)", 200, 28, function()
+		local hpLbl = UI:CreateLabel(body, "HP-Textformat:", 0.86, 0.92, 0.98, "GameFontHighlightSmall")
+		hpLbl:SetPoint("TOPLEFT", 10, -118)
+		local hpOpts = { { k = "deficit", l = "Defizit (-1.4k)" }, { k = "percent", l = "Prozent (68%)" }, { k = "current", l = "Aktuell/Max" }, { k = "none", l = "Aus" } }
+		for idx, ho in ipairs(hpOpts) do
+			local hb = UI:CreateButton(body, ho.l, 114, 22, function()
+				cfg.hpTextFormat = ho.k; hd:SaveConfig(); hd:UpdateAllTilesVisuals()
+				PluribusMainFrame:ShowTab(frame, "HealBot")
+			end, (cfg.hpTextFormat or "deficit") == ho.k)
+			hb:SetPoint("TOPLEFT", 140 + (idx - 1) * 120, -114)
+		end
+
+		-- Visual Icon & PowerBar Toggles
+		local y = -148
+		local visToggles = {
+			{ key = "showPowerBar",   label = "Mana-/Wut-/Energie-Leiste (4px) am unteren Rand jeder Kachel anzeigen" },
+			{ key = "showRaidIcons",  label = "Schlachtzugssymbole (Totenkopf, Kreuz, Stern...) auf Kacheln anzeigen" },
+			{ key = "showRoleIcons",  label = "Rollen-Markierungen ([T] Tank / [H] Heiler) anzeigen" },
+			{ key = "showReadyCheck", label = "Bereitschafts-Check Symbole (✓ / ✗ / ?) direkt auf dem Grid anzeigen" },
+			{ key = "locked",         label = "Grid-Position sperren (verhindert versehentliches Verschieben)" },
+		}
+		for _, vt in ipairs(visToggles) do
+			local cb = UI:CreateCheckbox(body, vt.label, cfg[vt.key] == true, function(checked)
+				cfg[vt.key] = checked; hd:SaveConfig(); hd:RequestRebuild()
+			end)
+			cb:SetPoint("TOPLEFT", 10, y)
+			y = y - 26
+		end
+
+		-- Geometry Steppers
+		y = y - 6
+		local controls = {
+			{ key = "columns",     label = "Spalten pro Zeile",  step = 1,    min = 1,  max = 10, fmt = "%d" },
+			{ key = "frameWidth",  label = "Kachel-Breite (px)", step = 8,    min = 64, max = 180, fmt = "%d px" },
+			{ key = "frameHeight", label = "Kachel-Höhe (px)",   step = 4,    min = 28, max = 72, fmt = "%d px" },
+			{ key = "scale",       label = "Skalierung",         step = 0.05, min = 0.7,max = 1.5, fmt = "%.2fx" },
+		}
+		for _, cDef in ipairs(controls) do
+			local lbl = UI:CreateLabel(body, cDef.label .. ":", 0.90, 0.94, 0.98)
+			lbl:SetPoint("TOPLEFT", 10, y - 4)
+			local valFS = UI:CreateLabel(body, string.format(cDef.fmt, cfg[cDef.key] or cDef.min), 1, 0.85, 0.40, "GameFontNormal")
+			valFS:SetPoint("TOPLEFT", 190, y - 4)
+
+			local minusBtn = UI:CreateButton(body, "-", 28, 22, function()
+				local nv = math.max(cDef.min, (cfg[cDef.key] or cDef.min) - cDef.step)
+				cfg[cDef.key] = math.floor(nv * 100 + 0.5) / 100
+				hd:SaveConfig(); hd:RequestRebuild(); PluribusMainFrame:ShowTab(frame, "HealBot")
+			end)
+			minusBtn:SetPoint("TOPLEFT", 268, y)
+			local plusBtn = UI:CreateButton(body, "+", 28, 22, function()
+				local nv = math.min(cDef.max, (cfg[cDef.key] or cDef.min) + cDef.step)
+				cfg[cDef.key] = math.floor(nv * 100 + 0.5) / 100
+				hd:SaveConfig(); hd:RequestRebuild(); PluribusMainFrame:ShowTab(frame, "HealBot")
+			end)
+			plusBtn:SetPoint("LEFT", minusBtn, "RIGHT", 6, 0)
+			y = y - 30
+		end
+
+		local centerBtn = UI:CreateButton(body, "Position zurücksetzen (Mitte)", 210, 26, function()
 			cfg.point = { "CENTER", 0, -140 }
 			cfg.enabled = true
-			if not (IsInGroup and IsInGroup()) and not (IsInRaid and IsInRaid()) then
-				cfg.showSolo = true
-			end
-			hd:SaveConfig()
-			hd:RequestRebuild()
+			if not (IsInGroup and IsInGroup()) and not (IsInRaid and IsInRaid()) then cfg.showSolo = true end
+			hd:SaveConfig(); hd:RequestRebuild()
 			UI:ShowNotification("HealBot-Grid in der Bildschirmmitte positioniert.", 2.0)
 			PluribusMainFrame:ShowTab(frame, "HealBot")
 		end)
-		centerBtn:SetPoint("TOPLEFT", 18, -286)
+		centerBtn:SetPoint("TOPLEFT", 10, y - 6)
+		endY = y - 44
 
 	else
-		-- Visual 5-player preview card
-		local hdr = body:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-		hdr:SetPoint("TOPLEFT", 14, -12)
-		hdr:SetText("|cff38bdf8Live-Vorschau (5er-Gruppe · HealBot + Decursive)|r")
+		-- TAB 5: LIVE ON-SCREEN TEST BARS & SESSION STATS
+		local hdr = UI:CreateLabel(body, "|cff38bdf8Live Test-Balken auf deinem Bildschirm (/hb test)|r", 1, 1, 1, "GameFontNormal")
+		hdr:SetPoint("TOPLEFT", 10, -8)
 
-		local subP = body:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-		subP:SetPoint("TOPLEFT", 14, -32)
-		subP:SetTextColor(0.66, 0.74, 0.84)
-		subP:SetText("Vorschau mit Aggro-Rand, eingehender Heilung, HoT-Timer, Decursive-Ecke und Reichweiten-Ausblassung:")
+		local subP = UI:CreateLabel(body, "Simuliere eine 5er-, 10er-, 20er- oder 40er-Gruppe direkt auf dem echten HealBot-Grid, um Skins, Spalten, Mana-Balken & Position perfekt einzustellen (beendet sich automatisch bei Kampfbeginn).", 0.72, 0.80, 0.90, "GameFontHighlightSmall")
+		subP:SetPoint("TOPLEFT", 10, -28)
+		subP:SetWidth(676)
 
-		local samples = {
-			{ name = "Krieger (Tank)", pct = 0.62, inc = 0.22, r = 0.78, g = 0.61, b = 0.43, aggro = true,  hot = "R 9s", debuff = nil,     oor = false },
-			{ name = "Priester (Du)",  pct = 0.94, inc = 0.00, r = 0.95, g = 0.95, b = 0.98, aggro = false, hot = "S",    debuff = nil,     oor = false },
-			{ name = "Magier",         pct = 0.48, inc = 0.18, r = 0.41, g = 0.80, b = 0.94, aggro = false, hot = nil,    debuff = "Magic", oor = false },
-			{ name = "Schurke",        pct = 0.75, inc = 0.00, r = 1.00, g = 0.96, b = 0.41, aggro = false, hot = "V 6s", debuff = "Poison",oor = false },
-			{ name = "Jäger (45m)",    pct = 0.88, inc = 0.00, r = 0.67, g = 0.83, b = 0.45, aggro = false, hot = nil,    debuff = nil,     oor = true  },
+		local testDefs = {
+			{ n = 0,  l = "Test AUS (Live)" },
+			{ n = 5,  l = "5er Gruppe" },
+			{ n = 10, l = "10er Raid" },
+			{ n = 20, l = "20er Raid (ZG/AQ20)" },
+			{ n = 40, l = "40er Raid (MC/Naxx)" },
 		}
-
-		for idx, s in ipairs(samples) do
-			local tile = CreateFrame("Frame", nil, body, "BackdropTemplate")
-			tile:SetSize(128, 52)
-			tile:SetPoint("TOPLEFT", 18 + (idx - 1) * 136, -68)
-			tile:SetBackdrop({
-				bgFile = "Interface\\Buttons\\WHITE8x8",
-				edgeFile = "Interface\\Buttons\\WHITE8x8",
-				edgeSize = s.aggro and 2 or 1,
-			})
-			tile:SetBackdropColor(0.05, 0.07, 0.11, 0.96)
-			if s.aggro then
-				tile:SetBackdropBorderColor(0.96, 0.26, 0.26, 1)
-			elseif s.debuff == "Magic" then
-				tile:SetBackdropBorderColor(0.22, 0.74, 0.98, 1)
-			elseif s.debuff == "Poison" then
-				tile:SetBackdropBorderColor(0.24, 0.86, 0.44, 1)
-			else
-				tile:SetBackdropBorderColor(0.20, 0.28, 0.40, 0.9)
-			end
-			tile:SetAlpha(s.oor and 0.45 or 1.0)
-
-			local hpBar = tile:CreateTexture(nil, "ARTWORK")
-			hpBar:SetTexture("Interface\\Buttons\\WHITE8x8")
-			hpBar:SetPoint("TOPLEFT", 2, -2)
-			hpBar:SetPoint("BOTTOMLEFT", 2, 2)
-			hpBar:SetWidth(math.max(4, math.floor(124 * s.pct)))
-			hpBar:SetVertexColor(s.r * 0.65, s.g * 0.65, s.b * 0.65, 0.92)
-
-			if s.inc > 0 then
-				local incTex = tile:CreateTexture(nil, "ARTWORK")
-				incTex:SetTexture("Interface\\Buttons\\WHITE8x8")
-				incTex:SetPoint("TOPLEFT", hpBar, "TOPRIGHT", 0, 0)
-				incTex:SetPoint("BOTTOMLEFT", hpBar, "BOTTOMRIGHT", 0, 0)
-				incTex:SetWidth(math.floor(124 * s.inc))
-				incTex:SetVertexColor(0.22, 0.92, 0.54, 0.48)
-			end
-
-			local nameFS = tile:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-			nameFS:SetPoint("TOPLEFT", 6, -6)
-			nameFS:SetText(s.name)
-
-			local pctFS = tile:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-			pctFS:SetPoint("BOTTOMLEFT", 6, 6)
-			pctFS:SetText(string.format("%d%%", math.floor(s.pct * 100)))
-
-			if s.hot then
-				local hotFS = tile:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-				hotFS:SetPoint("BOTTOMRIGHT", -6, 6)
-				hotFS:SetText("|cff4ade80" .. s.hot .. "|r")
-			end
-
-			if s.debuff then
-				local corner = tile:CreateTexture(nil, "OVERLAY")
-				corner:SetTexture("Interface\\Buttons\\WHITE8x8")
-				corner:SetSize(16, 16)
-				corner:SetPoint("TOPRIGHT", -3, -3)
-				if s.debuff == "Magic" then
-					corner:SetVertexColor(0.22, 0.74, 0.98, 0.95)
-				else
-					corner:SetVertexColor(0.24, 0.86, 0.44, 0.95)
-				end
-				local tagFS = tile:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-				tagFS:SetPoint("CENTER", corner, "CENTER", 0, 0)
-				tagFS:SetText(s.debuff == "Magic" and "M" or "G")
-			end
+		local tx = 10
+		for _, td in ipairs(testDefs) do
+			local tb = UI:CreateButton(body, td.l, 128, 28, function()
+				hd:SetTestBars(td.n)
+				PluribusMainFrame:ShowTab(frame, "HealBot")
+			end, (hd.testBarCount or 0) == td.n)
+			tb:SetPoint("TOPLEFT", tx, -68)
+			tx = tx + 134
 		end
 
+		local statCard = UI:CreateCard(body, 676, 86)
+		statCard:SetPoint("TOPLEFT", 10, -112)
+		local stTitle = UI:CreateLabel(statCard, "|cff4ade80Sitzungs-Statistik (Zero-CLEU Combat-Safe):|r", 1, 1, 1, "GameFontNormal")
+		stTitle:SetPoint("TOPLEFT", 12, -10)
+		local mins = math.max(1, math.floor((time() - ((hd.sessionStats and hd.sessionStats.startedAt) or time())) / 60))
+		local casts = (hd.sessionStats and hd.sessionStats.casts) or 0
+		local cleanses = (hd.sessionStats and hd.sessionStats.cleanses) or 0
+		local stBody = UI:CreateLabel(statCard, string.format(
+			"Gewirkte Klick-Heilzauber: |cff4ade80%d|r (%.1f/Min)  ·  Entzauberungen (Cleanse): |cff38bdf8%d|r  ·  Sitzung: %d Min",
+			casts, casts / mins, cleanses, mins), 0.88, 0.94, 0.98)
+		stBody:SetPoint("TOPLEFT", 12, -34)
+		local rstStats = UI:CreateButton(statCard, "Statistik zurücksetzen", 156, 22, function()
+			hd.sessionStats = { casts = 0, cleanses = 0, startedAt = time() }
+			PluribusMainFrame:ShowTab(frame, "HealBot")
+		end)
+		rstStats:SetPoint("BOTTOMLEFT", 12, 8)
+
 		local launchBtn = UI:CreateButton(body, "Echtes Live-Grid jetzt auf Bildschirm anzeigen", 310, 30, function()
+			hd.testBarCount = 0
 			cfg.enabled = true
 			cfg.showSolo = true
 			hd:SaveConfig()
 			hd:RequestRebuild()
 			UI:ShowNotification("HealBot Live-Grid aktiviert! Mit der Maus verschiebbar.", 2.5)
 			PluribusMainFrame:ShowTab(frame, "HealBot")
-		end)
-		launchBtn:SetPoint("TOPLEFT", 18, -144)
-		launchBtn:SetBackdropColor(0.10, 0.30, 0.22, 0.96)
-		launchBtn:SetBackdropBorderColor(0.24, 0.80, 0.48, 0.95)
+		end, true)
+		launchBtn:SetPoint("TOPLEFT", 10, -214)
+		endY = -270
 	end
+
+	body:SetHeight(math.max(390, math.abs(endY) + 16))
 end
 
 function PluribusMainFrame:Toggle()

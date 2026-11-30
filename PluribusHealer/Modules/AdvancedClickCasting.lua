@@ -148,27 +148,17 @@ function ClickCaster:CastSpellOnTarget(action, unitToken)
 	end
 end
 
---- Execute spell cast immediately
+--- Execute spell cast tracking (actual cast is performed by SecureUnitButtonTemplate attributes)
 function ClickCaster:ExecuteSpellCast(spell, unitToken)
-	-- Set target
-	SpellStopCasting() -- Cancel current cast
-	
-	if unitToken ~= "player" then
-		TargetUnit(unitToken)
-	end
-	
-	-- Cast spell
-	CastSpellByName(spell.spellName, unitToken)
-	
-	-- Mark as active
 	self.isActive = true
 	self.currentCast = {
 		spell = spell,
 		target = unitToken,
 		timestamp = GetTime()
 	}
-	
-	PluribusUtils:Debug(string.format("Casting %s on %s", spell.spellName, UnitName(unitToken)), "ClickCast")
+	if PluribusUtils and PluribusUtils.Debug then
+		PluribusUtils:Debug(string.format("Secure cast tracked: %s on %s", tostring(spell and spell.spellName), tostring((UnitName and UnitName(unitToken)) or unitToken)), "ClickCast")
+	end
 end
 
 --- Queue spell cast for later
@@ -319,15 +309,19 @@ end
 -- KEYBIND SYSTEM
 -- ============================================================================
 
---- Register keybind
+--- Register keybind (strictly out of combat to prevent ADDON_ACTION_BLOCKED)
 function ClickCaster:RegisterKeybind(action, key)
-	-- This would require secure command registration
-	-- For now, we'll use simple in-game keybinds
-	
-	SetBinding(key, "CLICKCAST_" .. action:upper())
-	SaveBindings(GetCurrentBindingSet())
-	
-	PluribusUtils:Info(string.format("Bound %s to %s", action, key), "ClickCast")
+	if InCombatLockdown and InCombatLockdown() then
+		return false
+	end
+	if SetBinding and SaveBindings and GetCurrentBindingSet then
+		pcall(SetBinding, key, "CLICKCAST_" .. action:upper())
+		pcall(SaveBindings, GetCurrentBindingSet())
+	end
+	if PluribusUtils and PluribusUtils.Info then
+		PluribusUtils:Info(string.format("Bound %s to %s", tostring(action), tostring(key)), "ClickCast")
+	end
+	return true
 end
 
 --- Handle keybind press

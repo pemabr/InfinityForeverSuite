@@ -83,21 +83,14 @@ function PluribusHealer:CreateUnitFrame(unitToken)
 	end
 	
 	local frameName = "PluribusHealer_" .. unitToken
-	local template = BackdropTemplateMixin and "SecureActionButtonTemplate, BackdropTemplate" or "SecureActionButtonTemplate"
-	local frame = CreateFrame("Button", frameName, UIParent, template)
+	local frame = CreateFrame("Button", frameName, UIParent, "SecureActionButtonTemplate")
 	
-	-- Frame styling
+	-- Frame styling (pure texture background, no BackdropTemplate on secure buttons)
 	frame:SetSize(self.settings.frameSize.width, self.settings.frameSize.height)
-	if frame.SetBackdrop then
-		frame:SetBackdrop({
-			bgFile = "Interface/Tooltips/UI-Tooltip-Background",
-			edgeFile = "Interface/Tooltips/UI-Tooltip-Border",
-			tile = true, tileSize = 16, edgeSize = 16,
-			insets = {left = 2, right = 2, top = 2, bottom = 2}
-		})
-		frame:SetBackdropColor(0.1, 0.1, 0.1, 0.8)
-		frame:SetBackdropBorderColor(0.5, 0.5, 0.5, 0.8)
-	end
+	local bgTex = frame:CreateTexture(nil, "BACKGROUND")
+	bgTex:SetAllPoints(frame)
+	if bgTex.SetColorTexture then bgTex:SetColorTexture(0.1, 0.1, 0.1, 0.85)
+	else bgTex:SetTexture(0.1, 0.1, 0.1, 0.85) end
 	
 	-- Name text
 	local nameText = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -361,12 +354,8 @@ function PluribusHealer:OnFrameClick(frame, spellType)
 		spellName = "Heal"
 	end
 	
-	-- Cast spell on target (secure attributes handle in-combat casting; safe fallback out of combat)
-	if UnitCanAssist("player", unitToken) then
-		if not InCombatLockdown() and CastSpellByName then
-			pcall(CastSpellByName, spellName, unitToken)
-		end
-	else
+	-- SecureActionButtonTemplate attributes handle spell casting without triggering Blizzard ADDON_ACTION_BLOCKED
+	if not UnitCanAssist("player", unitToken) then
 		if PluribusUtils and PluribusUtils.Warning then
 			PluribusUtils:Warning("Cannot assist " .. (UnitName(unitToken) or tostring(unitToken)), "Healer")
 		end

@@ -47,7 +47,8 @@ function PluribusHiveNetworkDB:SyncCachedStats()
 	stats.npcs = c.npcs or 0
 	stats.missing = c.missing or 0
 	stats.hasQuestieDB = _G.QuestieDB ~= nil
-	stats.hasWowheadDB = (_G.WoWHeadDB ~= nil or _G.WowHeadDB ~= nil)
+	stats.hasPluribusWowheadDB = _G.PluribusWowheadDB ~= nil
+	stats.hasWowheadDB = (_G.PluribusWowheadDB ~= nil or _G.WoWHeadDB ~= nil or _G.WowHeadDB ~= nil)
 	stats.hasGathererDB = (_G.GathererDB ~= nil or _G.GatherMate2 ~= nil)
 	return stats
 end
@@ -154,10 +155,33 @@ function PluribusHiveNetworkDB:SeedFromWowheadCache()
 	return added
 end
 
--- Query optional external databases (QuestieDB / WoWHeadDB) if installed, never required
+-- Query PluribusWowheadDB and optional external databases (QuestieDB / WoWHeadDB) if installed, never required
 function PluribusHiveNetworkDB:LookupOptionalExternal(kind, id)
 	id = tonumber(id)
 	if not id then return nil end
+
+	-- First-class PluribusWowheadDB addon (generated via tools/fetch_wowhead_db.py)
+	local pwh = _G.PluribusWowheadDB
+	if type(pwh) == "table" then
+		if kind == "item" and pwh.Items and pwh.Items[id] then
+			local e = pwh.Items[id]
+			return { id = id, name = e.name or ("Item #" .. id), quality = e.q or e.quality or 1, ilvl = e.ilvl or 0, source = e.src or e.source or "PluribusWowheadDB", via = "PluribusWowheadDB" }
+		elseif kind == "quest" and pwh.Quests and pwh.Quests[id] then
+			local e = pwh.Quests[id]
+			local summary = (e.giver and e.giver ~= "" and ("Giver: " .. e.giver) or "")
+			return { id = id, name = e.name or ("Quest #" .. id), level = e.lvl or e.level or 0, zone = e.zone or "", summary = summary ~= "" and summary or "PluribusWowheadDB", via = "PluribusWowheadDB" }
+		elseif kind == "npc" and pwh.NPCs and pwh.NPCs[id] then
+			local e = pwh.NPCs[id]
+			local note = (e.boss and "Boss" or (e.type or "NPC")) .. (e.lvl and (" Lv" .. tostring(e.lvl)) or "")
+			return { id = id, name = e.name or ("NPC #" .. id), zone = e.zone or "", note = note, via = "PluribusWowheadDB" }
+		elseif kind == "object" and pwh.Objects and pwh.Objects[id] then
+			local e = pwh.Objects[id]
+			return { id = id, name = e.name or ("Object #" .. id), prof = e.prof or "", skill = e.skill or 0, zones = e.zones or {}, via = "PluribusWowheadDB" }
+		elseif kind == "spell" and pwh.Spells and pwh.Spells[id] then
+			local e = pwh.Spells[id]
+			return { id = id, name = e.name or ("Spell #" .. id), school = e.school or "Spell", desc = e.desc or "", via = "PluribusWowheadDB" }
+		end
+	end
 
 	-- Optional WoWHeadDB
 	local wh = _G.WoWHeadDB or _G.WowHeadDB

@@ -143,6 +143,33 @@ local ZONE_ALIASES = {
 	["eastern kingdoms"] = "Eastern Kingdoms",
 	["kalimdor"] = "Kalimdor",
 	["azeroth"] = "Azeroth",
+	-- Dungeons, Raids & German plurals -> canonical entrance zone
+	["brennende steppen"] = "Burning Steppes",
+	["blackrock mountain"] = "Burning Steppes",
+	["schwarzfels"] = "Burning Steppes",
+	["blackrock depths"] = "Burning Steppes",
+	["schwarzfelstiefen"] = "Burning Steppes",
+	["upper blackrock spire"] = "Burning Steppes",
+	["molten core"] = "Burning Steppes",
+	["blackwing lair"] = "Burning Steppes",
+	["onyxia's lair"] = "Dustwallow Marsh",
+	["scholomance"] = "Western Plaguelands",
+	["stratholme"] = "Eastern Plaguelands",
+	["naxxramas"] = "Eastern Plaguelands",
+	["dire maul"] = "Feralas",
+	["düsterbruch"] = "Feralas",
+	["maraudon"] = "Desolace",
+	["scarlet monastery"] = "Tirisfal Glades",
+	["scharlachrotes kloster"] = "Tirisfal Glades",
+	["zul'farrak"] = "Tanaris",
+	["zul'gurub"] = "Stranglethorn Vale",
+	["the deadmines"] = "Westfall",
+	["die todesminen"] = "Westfall",
+	["sunken temple"] = "Swamp of Sorrows",
+	["versunkener tempel"] = "Swamp of Sorrows",
+	["temple of ahn'qiraj"] = "Silithus",
+	["ruins of ahn'qiraj"] = "Silithus",
+	["southshore"] = "Hillsbrad Foothills",
 }
 
 function PluribusHivePathfinder:CanonicalZone(zoneName)
@@ -2180,11 +2207,20 @@ function PluribusHivePathfinder:SetRouteTo(a1, a2, a3, a4, a5, a6, a7)
 		destY = tonumber(a6) or 50
 		destName = a7 or destZone
 	else
-		-- 4 arg signature: (destName, destZone, destX, destY)
-		destName = a1
-		destZone = a2
-		destX = tonumber(a3) or 50
-		destY = tonumber(a4) or 50
+		-- Auto-detect 4-arg signature:
+		--   A) (destZone, destX, destY, destName) when a2 is numeric
+		--   B) (destName, destZone, destX, destY) when a2 is a zone string
+		if type(a2) == "number" and type(a3) == "number" then
+			destZone = a1
+			destX = tonumber(a2) or 50
+			destY = tonumber(a3) or 50
+			destName = (type(a4) == "string" and a4 ~= "") and a4 or destZone
+		else
+			destName = a1
+			destZone = a2
+			destX = tonumber(a3) or 50
+			destY = tonumber(a4) or 50
+		end
 		startZone = (GetRealZoneText and GetRealZoneText()) or "Elwynn Forest"
 		px, py = 50, 50
 		if _G.PluribusUtils and _G.PluribusUtils.GetUnitMapPosition then
@@ -2210,6 +2246,9 @@ function PluribusHivePathfinder:SetRouteTo(a1, a2, a3, a4, a5, a6, a7)
 		_G.PluribusHiveTerrainMesh.lastNativeSyncKey = nil
 		_G.PluribusHiveTerrainMesh:SyncNativeWaypointToActiveLeg(route.legs[1])
 	end
+	if route and _G.PluribusHiveTerrainMesh and _G.PluribusHiveTerrainMesh.SyncRouteToSPF then
+		_G.PluribusHiveTerrainMesh:SyncRouteToSPF(route.destZone or destZone, route.destX or destX, route.destY or destY, route.destName or destName)
+	end
 	if _G.PluribusMessaging and _G.PluribusMessaging.Publish then
 		pcall(function() _G.PluribusMessaging:Publish("HIVE_ROUTE_CHANGED", route) end)
 	end
@@ -2220,6 +2259,9 @@ function PluribusHivePathfinder:ClearRoute()
 	self.activeRoute = nil
 	self.activeLegIndex = 1
 	self.activeLegStartedAt = 0
+	if _G.PluribusHiveTerrainMesh and _G.PluribusHiveTerrainMesh.ClearSPFRoute then
+		_G.PluribusHiveTerrainMesh:ClearSPFRoute()
+	end
 	if _G.PluribusMessaging and _G.PluribusMessaging.Publish then
 		pcall(function() _G.PluribusMessaging:Publish("HIVE_ROUTE_CHANGED", nil) end)
 	end
