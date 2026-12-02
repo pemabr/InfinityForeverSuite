@@ -55,25 +55,57 @@ local function EnsureTaxDB()
 	local t = db.tax
 	t.policy = t.policy or {
 		enabled = true,
-		ratePct = 10,             -- Default 10% guild tax on loot, quest & AH gold
+		tariffMode = "progressive",      -- "progressive" | "flat"
+		ratePct = 10,                    -- Basis-Einkommensteuersatz (%)
+		ahRatePct = 10,                  -- Gewerbe-/Umsatzsteuer auf Auktionshaus-Gewinne (%)
+		soliPct = 5.5,                   -- Solidaritätszuschlag (% auf berechnete Einkommensteuer)
+		freibetragCopper = 100000,       -- Grundfreibetrag (10g steuerfrei)
+		minTaxLevel = 10,                -- Stufen-Freibetrag / Twink-Schutz (bis inkl. Lvl X steuerfrei)
+		kleinbetragCopper = 10000,       -- Kleinbetragsgrenze / Bagatellgrenze (1g)
+		deductExpenses = true,           -- Werbungskosten (Reparaturen, Reagenzien, Munition, Flug) absetzen
+		deductExpensePct = 100,          -- Absetzbare Quote der Werbungskosten (50 / 75 / 100%)
+		petTaxEnabled = true,            -- Haustiersteuer (Jäger-Begleiter, Dämonen, Haustiere)
+		petTaxWeeklyCopper = 10000,      -- Haustiersteuer pro Woche (Standard: 1g)
+		luxuryTaxWeeklyCopper = 0,       -- Optionale Reittier-/Luxussteuer pro Woche
+		lateFeePct = 0,                  -- Säumniszuschlag (%) bei überfälliger Steuerschuld
+		overdueThresholdCopper = 100000, -- Ab diesem offenen Betrag gilt der Bescheid als ÜBERFÄLLIG (10g)
+		evasionCheck = true,             -- Steuerfahndung: prüft unexplained Goldzuwachs bei deaktiviertem Addon
+		showGuildBankBar = true,         -- 1-Klick "Steuern zahlen"-Leiste an der Gildenbank anzeigen
 		taxLootGold = true,
 		taxQuestGold = true,
 		taxAuctionSales = true,
 		taxVendorSales = false,
-		weeklyFlatCopper = 0,     -- Optional flat weekly dues in copper
-		bankerName = "",          -- Guild Banker character name for 1-click Mail Tax
+		weeklyFlatCopper = 0,
+		bankerName = "",
 		updatedAt = 0,
 		updatedBy = "",
 		_ahTaxMigrated = true,
+		_finanzamtV2 = true,
 	}
-	-- Migrate older SavedVariables where AH tax defaulted to false with no UI checkbox
-	if t.policy._ahTaxMigrated ~= true then
-		t.policy.taxAuctionSales = true
-		t.policy._ahTaxMigrated = true
+	local p = t.policy
+	-- Migrate older SavedVariables cleanly with sensible German Finanzamt defaults
+	if p._ahTaxMigrated ~= true then
+		p.taxAuctionSales = true
+		p._ahTaxMigrated = true
 	end
-	if t.policy.taxVendorSales == nil then
-		t.policy.taxVendorSales = false
-	end
+	if p.taxVendorSales == nil then p.taxVendorSales = false end
+	if p.tariffMode == nil then p.tariffMode = "progressive" end
+	if p.ahRatePct == nil then p.ahRatePct = tonumber(p.ratePct) or 10 end
+	if p.soliPct == nil then p.soliPct = 5.5 end
+	if p.freibetragCopper == nil then p.freibetragCopper = 100000 end
+	if p.minTaxLevel == nil then p.minTaxLevel = 10 end
+	if p.kleinbetragCopper == nil then p.kleinbetragCopper = 10000 end
+	if p.deductExpenses == nil then p.deductExpenses = true end
+	if p.deductExpensePct == nil then p.deductExpensePct = 100 end
+	if p.petTaxEnabled == nil then p.petTaxEnabled = true end
+	if p.petTaxWeeklyCopper == nil then p.petTaxWeeklyCopper = 10000 end
+	if p.luxuryTaxWeeklyCopper == nil then p.luxuryTaxWeeklyCopper = 0 end
+	if p.lateFeePct == nil then p.lateFeePct = 0 end
+	if p.overdueThresholdCopper == nil then p.overdueThresholdCopper = 100000 end
+	if p.evasionCheck == nil then p.evasionCheck = true end
+	if p.showGuildBankBar == nil then p.showGuildBankBar = true end
+	p._finanzamtV2 = true
+
 	t.members = t.members or {}
 	t.history = t.history or {}
 	return t
@@ -128,6 +160,42 @@ function PluribusHiveTax:GetPolicy()
 	return EnsureTaxDB().policy
 end
 
+local function MakeSteuernummer(name)
+	local s = tostring(name or "AZEROTH")
+	local h = 1337
+	for i = 1, #s do
+		h = (h * 33 + string.byte(s, i)) % 89999
+	end
+	return string.format("FA-AZ-%05d", 10000 + h)
+end
+
+local function EnsureMemberFields(rec, name)
+	rec.name = name or rec.name or ""
+	rec.grossEarned = math.floor(tonumber(rec.grossEarned) or 0)
+	rec.taxAccrued = math.floor(tonumber(rec.taxAccrued) or 0)
+	rec.taxPaid = math.floor(tonumber(rec.taxPaid) or 0)
+	rec.lastPaymentAt = tonumber(rec.lastPaymentAt) or 0
+	rec.updatedAt = tonumber(rec.updatedAt) or time()
+	rec.steuernummer = rec.steuernummer or MakeSteuernummer(rec.name)
+	rec.incomeBySource = rec.incomeBySource or { loot = 0, quest = 0, ah = 0, vendor = 0 }
+	rec.deductibleExpenses = math.floor(tonumber(rec.deductibleExpenses) or 0)
+	rec._deductibleCredit = math.floor(tonumber(rec._deductibleCredit) or 0)
+	rec.expenseByType = rec.expenseByType or { repair = 0, consumables = 0, travel = 0 }
+	rec.taxBreakdown = rec.taxBreakdown or { incomeTax = 0, ahTax = 0, soli = 0, petTax = 0, luxuryTax = 0, lateFee = 0 }
+	rec.taxBreakdown.incomeTax = math.floor(tonumber(rec.taxBreakdown.incomeTax) or 0)
+	rec.taxBreakdown.ahTax = math.floor(tonumber(rec.taxBreakdown.ahTax) or 0)
+	rec.taxBreakdown.soli = math.floor(tonumber(rec.taxBreakdown.soli) or 0)
+	rec.taxBreakdown.petTax = math.floor(tonumber(rec.taxBreakdown.petTax) or 0)
+	rec.taxBreakdown.luxuryTax = math.floor(tonumber(rec.taxBreakdown.luxuryTax) or 0)
+	rec.taxBreakdown.lateFee = math.floor(tonumber(rec.taxBreakdown.lateFee) or 0)
+	rec.hasPet = rec.hasPet == true
+	rec.petLabel = rec.petLabel or ""
+	rec.hasMount = rec.hasMount == true
+	rec.evasionDelta = math.floor(tonumber(rec.evasionDelta) or 0)
+	rec.evasionFlag = rec.evasionFlag == true
+	return rec
+end
+
 function PluribusHiveTax:GetMyRecord()
 	self:PruneDuplicateTaxMembers()
 	local t = EnsureTaxDB()
@@ -143,9 +211,8 @@ function PluribusHiveTax:GetMyRecord()
 			updatedAt = time(),
 		}
 	end
-	t.members[me].name = me
 	t.members[me].class = PluribusHive:GetPlayerClass()
-	return t.members[me]
+	return EnsureMemberFields(t.members[me], me)
 end
 
 function PluribusHiveTax:GetBalanceDue(rec)
@@ -155,6 +222,63 @@ end
 
 function PluribusHiveTax:GetOwedCopper(rec)
 	return self:GetBalanceDue(rec)
+end
+
+function PluribusHiveTax:GetCurrentTaxWeek()
+	return math.floor((time and time() or 0) / (7 * 86400))
+end
+
+-- Progressive German income tax schedule (scaled cleanly around pol.ratePct) or flat rate
+function PluribusHiveTax:GetEffectiveIncomeRatePct(netTaxableCopper)
+	local pol = self:GetPolicy()
+	local base = math.max(0, math.min(50, tonumber(pol.ratePct) or 0))
+	if base <= 0 then return 0, "Steuerfrei (0%)" end
+	if pol.tariffMode == "flat" then
+		return base, string.format("Pauschaltarif (%d%%)", base)
+	end
+	local taxable = math.max(0, tonumber(netTaxableCopper) or 0)
+	-- Progressive brackets: 0-25g (Eingangsstufe), 25-100g (Grundtarif), 100-300g (Spitzenzone), >300g (Höchststufe)
+	if taxable < 250000 then
+		local r = math.max(1, math.floor(base * 0.5 + 0.5))
+		return r, string.format("Stufe I · Eingangstarif (%d%%)", r)
+	elseif taxable < 1000000 then
+		return base, string.format("Stufe II · Grundtarif (%d%%)", base)
+	elseif taxable < 3000000 then
+		local r = math.min(35, math.floor(base * 1.5 + 0.5))
+		return r, string.format("Stufe III · Spitzensteuersatz (%d%%)", r)
+	else
+		local r = math.min(45, math.floor(base * 2.0 + 0.5))
+		return r, string.format("Stufe IV · Reichensteuer (%d%%)", r)
+	end
+end
+
+function PluribusHiveTax:GetMemberTaxStatus(rec, isSelf)
+	rec = rec or self:GetMyRecord()
+	local pol = self:GetPolicy()
+	local due = self:GetBalanceDue(rec)
+	local accrued = math.floor(rec.taxAccrued or 0)
+	local overdueThresh = math.max(10000, tonumber(pol.overdueThresholdCopper) or 100000)
+	local kleinbetrag = math.max(0, tonumber(pol.kleinbetragCopper) or 0)
+
+	if rec.evasionFlag then
+		return { code = "FAHNDUNG", label = "STEUERFAHNDUNG", color = "|cffff4444", r = 0.96, g = 0.28, b = 0.28 }
+	end
+	if isSelf and (pol.minTaxLevel or 0) > 0 and UnitLevel and (UnitLevel("player") or 60) <= (pol.minTaxLevel or 0) and due <= 0 then
+		return { code = "BEFREIT", label = "STEUERFREI (LVL)", color = "|cff38bdf8", r = 0.22, g = 0.74, b = 0.97 }
+	end
+	if due >= overdueThresh then
+		return { code = "ÜBERFÄLLIG", label = "ÜBERFÄLLIG", color = "|cfff87171", r = 0.95, g = 0.34, b = 0.34 }
+	end
+	if due > 0 and due > kleinbetrag then
+		return { code = "OFFEN", label = "OFFEN", color = "|cfffbbf24", r = 0.95, g = 0.74, b = 0.20 }
+	end
+	if due > 0 and due <= kleinbetrag then
+		return { code = "BAGATELLE", label = "KLEINBETRAG", color = "|cff94a3b8", r = 0.58, g = 0.64, b = 0.72 }
+	end
+	if accrued > 0 then
+		return { code = "QUITT", label = "QUITT", color = "|cff4ade80", r = 0.24, g = 0.84, b = 0.48 }
+	end
+	return { code = "QUITT", label = "QUITT (0c)", color = "|cff4ade80", r = 0.24, g = 0.84, b = 0.48 }
 end
 
 function PluribusHiveTax:ComputeTaxCopper(copperEarned, ratePct)
@@ -173,33 +297,344 @@ function PluribusHiveTax:AddHistory(kind, copper, note)
 		copper = math.floor(copper or 0),
 		note = tostring(note or ""),
 	})
-	while #t.history > 60 do table.remove(t.history) end
+	while #t.history > 80 do table.remove(t.history) end
 end
 
-function PluribusHiveTax:RecordTaxableIncome(copperEarned, sourceLabel)
+function PluribusHiveTax:DetectPetOwnership()
+	if UnitExists and UnitExists("pet") then
+		local pname = (UnitName and UnitName("pet")) or "Begleiter"
+		return true, pname
+	end
+	local cls = PluribusHive and PluribusHive.GetPlayerClass and PluribusHive:GetPlayerClass() or ""
+	if cls == "HUNTER" then
+		return true, "Jäger-Begleiter"
+	elseif cls == "WARLOCK" then
+		return true, "Hexer-Dämon"
+	end
+	-- Scan bags safely for non-combat companion pets (Classic/Forever)
+	local numSlotsFn = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+	local itemIdFn = (C_Container and C_Container.GetContainerItemID) or GetContainerItemID
+	local getItemInfoFn = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+	if numSlotsFn and itemIdFn and (getItemInfoFn or (_G.PluribusUtils and _G.PluribusUtils.GetItemInfo)) then
+		for bag = 0, 4 do
+			local slots = numSlotsFn(bag) or 0
+			for slot = 1, slots do
+				local id = itemIdFn(bag, slot)
+				if id then
+					local name, _, _, _, _, _, subType
+					if _G.PluribusUtils and _G.PluribusUtils.GetItemInfo then
+						name, _, _, _, _, _, subType = _G.PluribusUtils:GetItemInfo(id)
+					elseif getItemInfoFn then
+						name, _, _, _, _, _, subType = getItemInfoFn(id)
+					end
+					if subType then
+						local sl = tostring(subType):lower()
+						if sl == "pet" or sl == "haustier" or sl == "companion pets" or sl == "begleiter" then
+							return true, name or "Haustier"
+						end
+					end
+				end
+			end
+		end
+	end
+	return false, ""
+end
+
+function PluribusHiveTax:DetectMountOwnership()
+	if IsMounted and IsMounted() then return true end
+	if GetNumSkillLines and GetSkillLineInfo then
+		for i = 1, GetNumSkillLines() do
+			local name, isHeader, _, rank = GetSkillLineInfo(i)
+			if name and not isHeader then
+				local low = string.lower(name)
+				if (low == "riding" or low == "reiten") and (tonumber(rank) or 0) >= 75 then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+function PluribusHiveTax:EvaluatePeriodicTaxes()
 	local pol = self:GetPolicy()
-	if not pol.enabled or (pol.ratePct or 0) <= 0 then return 0 end
-	copperEarned = math.floor(tonumber(copperEarned) or 0)
-	if copperEarned <= 0 then return 0 end
-
+	if not pol.enabled then return end
 	local rec = self:GetMyRecord()
-	-- Fractional carry accumulator ensures small looted copper adds up accurately instead of rounding to 0 forever
-	local exactTax = (copperEarned * (tonumber(pol.ratePct) or 0)) / 100
-	local totalWithCarry = exactTax + (tonumber(rec._taxCarry) or 0)
-	local taxDue = math.floor(totalWithCarry + 0.000001)
-	rec._taxCarry = totalWithCarry - taxDue
+	local week = self:GetCurrentTaxWeek()
+	local pLvl = (UnitLevel and UnitLevel("player")) or 60
+	local isLevelExempt = (pol.minTaxLevel or 0) > 0 and pLvl <= (pol.minTaxLevel or 0)
+	local changed = false
 
-	rec.grossEarned = (rec.grossEarned or 0) + copperEarned
-	rec.taxAccrued = (rec.taxAccrued or 0) + taxDue
-	rec.updatedAt = time()
+	-- 1. Haustiersteuer (wöchentlich bei Begleiter / Dämon / Haustier)
+	local hasPet, petLabel = self:DetectPetOwnership()
+	if hasPet then
+		rec.hasPet = true
+		if petLabel ~= "" then rec.petLabel = petLabel end
+	end
+	if pol.petTaxEnabled and (pol.petTaxWeeklyCopper or 0) > 0 and rec.hasPet and not isLevelExempt then
+		if (tonumber(rec.lastPetTaxWeek) or 0) < week then
+			rec.lastPetTaxWeek = week
+			local amt = math.floor(pol.petTaxWeeklyCopper)
+			rec.taxBreakdown.petTax = (rec.taxBreakdown.petTax or 0) + amt
+			rec.taxAccrued = (rec.taxAccrued or 0) + amt
+			if not rec.firstDueAt or rec.firstDueAt == 0 then rec.firstDueAt = time() end
+			rec.updatedAt = time()
+			self:AddHistory("PETTAX", amt, "Wöchentliche Haustiersteuer (" .. (rec.petLabel ~= "" and rec.petLabel or "Begleiter") .. ")")
+			if _G.PluribusUIFramework then
+				_G.PluribusUIFramework:ShowNotification("|cfffbbf24Finanzamt: Wöchentliche Haustiersteuer (" .. PluribusUtils:FormatGold(amt) .. ") festgesetzt!|r", 4.0)
+			end
+			changed = true
+		end
+	end
 
-	if taxDue > 0 then
-		self:AddHistory("ACCRUED", taxDue, string.format("%d%% von %s (%s)", pol.ratePct, PluribusUtils:FormatGold(copperEarned), sourceLabel or "Loot"))
+	-- 2. Reittier- / Luxussteuer (optional wöchentlich ab Mount)
+	if self:DetectMountOwnership() then
+		rec.hasMount = true
+	end
+	if (pol.luxuryTaxWeeklyCopper or 0) > 0 and rec.hasMount and not isLevelExempt then
+		if (tonumber(rec.lastLuxuryTaxWeek) or 0) < week then
+			rec.lastLuxuryTaxWeek = week
+			local amt = math.floor(pol.luxuryTaxWeeklyCopper)
+			rec.taxBreakdown.luxuryTax = (rec.taxBreakdown.luxuryTax or 0) + amt
+			rec.taxAccrued = (rec.taxAccrued or 0) + amt
+			if not rec.firstDueAt or rec.firstDueAt == 0 then rec.firstDueAt = time() end
+			rec.updatedAt = time()
+			self:AddHistory("LUXURY", amt, "Wöchentliche Reittier-/Luxussteuer")
+			changed = true
+		end
+	end
+
+	-- 3. Säumniszuschlag (optional bei >7 Tage überfälliger Restschuld)
+	local due = self:GetBalanceDue(rec)
+	local overdueThresh = math.max(10000, tonumber(pol.overdueThresholdCopper) or 100000)
+	local refTime = math.max(tonumber(rec.lastPaymentAt) or 0, tonumber(rec.firstDueAt) or 0)
+	if (pol.lateFeePct or 0) > 0 and due >= overdueThresh and refTime > 0 and (time() - refTime) >= (7 * 86400) then
+		if (tonumber(rec.lastLateFeeWeek) or 0) < week then
+			rec.lastLateFeeWeek = week
+			local fee = math.floor((due * pol.lateFeePct) / 100 + 0.5)
+			if fee > 0 then
+				rec.taxBreakdown.lateFee = (rec.taxBreakdown.lateFee or 0) + fee
+				rec.taxAccrued = (rec.taxAccrued or 0) + fee
+				rec.updatedAt = time()
+				self:AddHistory("LATEFEE", fee, string.format("Säumniszuschlag (%d%% auf überfällige Schuld)", pol.lateFeePct))
+				changed = true
+			end
+		end
+	end
+
+	if changed then
 		self:BroadcastMyLedger()
 		self:RefreshGuildBankTaxBar()
 		self:NotifyTaxChanged()
 	end
-	return taxDue
+end
+
+function PluribusHiveTax:CheckTaxEvasion(curMoney)
+	local pol = self:GetPolicy()
+	local rec = self:GetMyRecord()
+	curMoney = math.floor(tonumber(curMoney) or (GetMoney and GetMoney()) or 0)
+	if pol.evasionCheck and rec.lastKnownMoney ~= nil then
+		local diff = curMoney - (tonumber(rec.lastKnownMoney) or curMoney)
+		-- Flag unexplained offline gold jumps >= 5g (addon disabled while farming/selling)
+		if diff >= 50000 then
+			rec.evasionDelta = (rec.evasionDelta or 0) + diff
+			rec.evasionFlag = true
+			self:AddHistory("EVASION", diff, "Steuerfahndung: Nicht erfasster Goldzuwachs seit letztem Logout (" .. PluribusUtils:FormatGold(diff) .. ")")
+			if _G.PluribusUIFramework then
+				_G.PluribusUIFramework:ShowNotification("|cffff4444Finanzamt-Steuerfahndung: +" .. PluribusUtils:FormatGold(diff) .. " außerhalb der Erfassung bemerkt!|r", 5.0)
+			end
+			self:BroadcastMyLedger()
+		end
+	end
+	rec.lastKnownMoney = curMoney
+end
+
+function PluribusHiveTax:ClearEvasionFlag()
+	local rec = self:GetMyRecord()
+	rec.evasionFlag = false
+	rec.evasionDelta = 0
+	rec.lastKnownMoney = (GetMoney and GetMoney()) or rec.lastKnownMoney
+	self:AddHistory("AUDIT", 0, "Steuerfahndung-Prüfung geklärt / erledigt")
+	self:BroadcastMyLedger()
+	self:NotifyTaxChanged()
+end
+
+function PluribusHiveTax:RecordDeductibleExpense(copperSpent, expenseType, note)
+	local pol = self:GetPolicy()
+	copperSpent = math.floor(tonumber(copperSpent) or 0)
+	if copperSpent <= 0 then return 0 end
+	local rec = self:GetMyRecord()
+	local et = expenseType or "consumables"
+	rec.expenseByType[et] = (rec.expenseByType[et] or 0) + copperSpent
+	rec.deductibleExpenses = (rec.deductibleExpenses or 0) + copperSpent
+	local pct = pol.deductExpenses and math.max(0, math.min(100, tonumber(pol.deductExpensePct) or 100)) or 0
+	local credit = math.floor((copperSpent * pct) / 100 + 0.5)
+	if credit > 0 then
+		rec._deductibleCredit = (rec._deductibleCredit or 0) + credit
+		self:AddHistory("DEDUCT", credit, string.format("Werbungskosten (%s · %d%% absetzbar)", note or et, pct))
+		self:NotifyTaxChanged()
+	end
+	return credit
+end
+
+function PluribusHiveTax:RecordTaxableIncome(copperEarned, sourceLabel, sourceKey)
+	local pol = self:GetPolicy()
+	if not pol.enabled then return 0 end
+	copperEarned = math.floor(tonumber(copperEarned) or 0)
+	if copperEarned <= 0 then return 0 end
+
+	local rec = self:GetMyRecord()
+	local sKey = sourceKey
+	if not sKey then
+		local sl = tostring(sourceLabel or ""):lower()
+		if sl:find("ah", 1, true) or sl:find("auktion", 1, true) then sKey = "ah"
+		elseif sl:find("quest", 1, true) then sKey = "quest"
+		elseif sl:find("händler", 1, true) or sl:find("vendor", 1, true) then sKey = "vendor"
+		else sKey = "loot" end
+	end
+	rec.incomeBySource[sKey] = (rec.incomeBySource[sKey] or 0) + copperEarned
+
+	local prevGross = rec.grossEarned or 0
+	rec.grossEarned = prevGross + copperEarned
+	rec.updatedAt = time()
+
+	-- 1. Stufen-Freibetrag (Twink-Schutz bis Lvl X)
+	local pLvl = (UnitLevel and UnitLevel("player")) or 60
+	if (pol.minTaxLevel or 0) > 0 and pLvl <= (pol.minTaxLevel or 0) then
+		return 0
+	end
+
+	-- 2. Werbungskosten-Abzug (senkt die Bemessungsgrundlage!)
+	local taxableChunk = copperEarned
+	if pol.deductExpenses and (rec._deductibleCredit or 0) > 0 then
+		local used = math.min(taxableChunk, rec._deductibleCredit)
+		taxableChunk = taxableChunk - used
+		rec._deductibleCredit = rec._deductibleCredit - used
+	end
+
+	-- 3. Grundfreibetrag (Einnahmen bis zur Freigrenze bleiben 100% steuerfrei!)
+	local freibetrag = math.max(0, math.floor(tonumber(pol.freibetragCopper) or 0))
+	if freibetrag > 0 then
+		local netAfterPrev = math.max(0, prevGross - (rec.deductibleExpenses or 0))
+		if netAfterPrev < freibetrag then
+			local freeRem = freibetrag - netAfterPrev
+			local shielded = math.min(taxableChunk, freeRem)
+			taxableChunk = taxableChunk - shielded
+		end
+	end
+
+	if taxableChunk <= 0 then
+		self:NotifyTaxChanged()
+		return 0
+	end
+
+	-- 4. Steuersatz bestimmen: Gewerbe-/Umsatzsteuer (AH) vs. Einkommensteuer (Progressiv oder Pauschal)
+	local baseRatePct = 0
+	local isAH = (sKey == "ah")
+	if isAH then
+		baseRatePct = math.max(0, math.min(50, tonumber(pol.ahRatePct) or tonumber(pol.ratePct) or 0))
+	else
+		local netTotal = math.max(0, rec.grossEarned - (rec.deductibleExpenses or 0) - freibetrag)
+		baseRatePct = self:GetEffectiveIncomeRatePct(netTotal)
+	end
+	if baseRatePct <= 0 then return 0 end
+
+	local exactBaseTax = (taxableChunk * baseRatePct) / 100
+	local soliRate = (not isAH) and math.max(0, tonumber(pol.soliPct) or 0) or 0
+	local exactSoli = (exactBaseTax * soliRate) / 100
+
+	-- Fractional carry accumulators prevent losing small copper tax amounts
+	local baseWithCarry = exactBaseTax + (tonumber(rec._taxCarry) or 0)
+	local baseDue = math.floor(baseWithCarry + 0.000001)
+	rec._taxCarry = baseWithCarry - baseDue
+
+	local soliWithCarry = exactSoli + (tonumber(rec._soliCarry) or 0)
+	local soliDue = math.floor(soliWithCarry + 0.000001)
+	rec._soliCarry = soliWithCarry - soliDue
+
+	local totalDue = baseDue + soliDue
+	if totalDue > 0 then
+		if isAH then
+			rec.taxBreakdown.ahTax = (rec.taxBreakdown.ahTax or 0) + baseDue
+		else
+			rec.taxBreakdown.incomeTax = (rec.taxBreakdown.incomeTax or 0) + baseDue
+		end
+		if soliDue > 0 then
+			rec.taxBreakdown.soli = (rec.taxBreakdown.soli or 0) + soliDue
+		end
+		rec.taxAccrued = (rec.taxAccrued or 0) + totalDue
+		if not rec.firstDueAt or rec.firstDueAt == 0 then rec.firstDueAt = time() end
+
+		local taxName = isAH and string.format("USt/GewSt %d%%", baseRatePct) or string.format("ESt %d%%", baseRatePct)
+		local soliTxt = soliDue > 0 and (" + Soli " .. PluribusUtils:FormatGold(soliDue)) or ""
+		self:AddHistory("ACCRUED", totalDue, string.format("%s%s von %s (%s)", taxName, soliTxt, PluribusUtils:FormatGold(copperEarned), sourceLabel or "Loot"))
+		self:BroadcastMyLedger()
+		self:RefreshGuildBankTaxBar()
+		self:NotifyTaxChanged()
+	end
+	return totalDue
+end
+
+function PluribusHiveTax:GetSteuerbescheid()
+	local pol = self:GetPolicy()
+	local rec = self:GetMyRecord()
+	local pLvl = (UnitLevel and UnitLevel("player")) or 60
+	local freibetrag = math.max(0, math.floor(tonumber(pol.freibetragCopper) or 0))
+	local gross = math.floor(rec.grossEarned or 0)
+	local dedPct = pol.deductExpenses and math.max(0, math.min(100, tonumber(pol.deductExpensePct) or 100)) or 0
+	local deductibleRaw = math.floor(rec.deductibleExpenses or 0)
+	local deductibleEff = math.floor((deductibleRaw * dedPct) / 100 + 0.5)
+	local afterDed = math.max(0, gross - deductibleEff)
+	local freibetragUsed = math.min(freibetrag, afterDed)
+	local freibetragRem = math.max(0, freibetrag - freibetragUsed)
+	local netTaxable = math.max(0, afterDed - freibetrag)
+	local effRate, bracketLabel = self:GetEffectiveIncomeRatePct(netTaxable)
+	local status = self:GetMemberTaxStatus(rec, true)
+	local isLevelExempt = (pol.minTaxLevel or 0) > 0 and pLvl <= (pol.minTaxLevel or 0)
+
+	local steuerklasse = "I (Einzelspieler)"
+	if isLevelExempt then
+		steuerklasse = "0 (Twink-/Stufen-Freibetrag)"
+	elseif rec.hasPet then
+		steuerklasse = "II (Begleiter-/Haustierhalter)"
+	elseif rec.hasMount then
+		steuerklasse = "III (Beritten)"
+	end
+
+	return {
+		steuernummer = rec.steuernummer,
+		steuerklasse = steuerklasse,
+		status = status,
+		isLevelExempt = isLevelExempt,
+		playerLevel = pLvl,
+		minTaxLevel = pol.minTaxLevel or 0,
+		grossEarned = gross,
+		incomeBySource = rec.incomeBySource,
+		deductibleRaw = deductibleRaw,
+		deductibleEff = deductibleEff,
+		deductPct = dedPct,
+		expenseByType = rec.expenseByType,
+		freibetrag = freibetrag,
+		freibetragUsed = freibetragUsed,
+		freibetragRem = freibetragRem,
+		netTaxable = netTaxable,
+		effectiveRatePct = effRate,
+		bracketLabel = bracketLabel,
+		ahRatePct = pol.ahRatePct or pol.ratePct or 0,
+		soliPct = pol.soliPct or 0,
+		taxBreakdown = rec.taxBreakdown,
+		taxAccrued = math.floor(rec.taxAccrued or 0),
+		taxPaid = math.floor(rec.taxPaid or 0),
+		balanceDue = self:GetBalanceDue(rec),
+		hasPet = rec.hasPet,
+		petLabel = rec.petLabel,
+		petTaxEnabled = pol.petTaxEnabled == true,
+		petTaxWeeklyCopper = pol.petTaxWeeklyCopper or 0,
+		hasMount = rec.hasMount,
+		luxuryTaxWeeklyCopper = pol.luxuryTaxWeeklyCopper or 0,
+		evasionFlag = rec.evasionFlag,
+		evasionDelta = rec.evasionDelta or 0,
+	}
 end
 
 function PluribusHiveTax:NotifyTaxChanged()
@@ -210,8 +645,8 @@ function PluribusHiveTax:NotifyTaxChanged()
 		if _G.PluribusMainFrame.RefreshSideBadges then
 			_G.PluribusMainFrame:RefreshSideBadges(_G.PluribusMainFrame.frame)
 		end
-		if _G.PluribusMainFrame.currentTab == "Guild Tax" then
-			_G.PluribusMainFrame:ShowTab(_G.PluribusMainFrame.frame, "Guild Tax")
+		if _G.PluribusMainFrame.currentTab == "Economy" and (_G.PluribusMainFrame.toolsSubTab == "tax" or _G.PluribusMainFrame.toolsSubTab == "cashflow") then
+			_G.PluribusMainFrame:ShowTab(_G.PluribusMainFrame.frame, "Economy")
 		end
 	end
 end
@@ -223,13 +658,16 @@ function PluribusHiveTax:RecordPayment(copperPaid, methodLabel)
 	rec.taxPaid = (rec.taxPaid or 0) + copperPaid
 	rec.lastPaymentAt = time()
 	rec.updatedAt = time()
-	self:AddHistory("PAID", copperPaid, methodLabel or "Guild Vault Deposit")
+	if self:GetBalanceDue(rec) <= 0 then
+		rec.firstDueAt = 0
+	end
+	self:AddHistory("PAID", copperPaid, methodLabel or "Gildenbank-Einzahlung")
 	self:BroadcastMyLedger()
 	self:RefreshGuildBankTaxBar()
 	self:NotifyTaxChanged()
-	PluribusHive:AddFeedEvent("TAX", string.format("Paid %s guild tax (%s)", PluribusUtils:FormatGold(copperPaid), methodLabel or "Deposit"))
+	PluribusHive:AddFeedEvent("TAX", string.format("Finanzamt-Steuer bezahlt: %s (%s)", PluribusUtils:FormatGold(copperPaid), methodLabel or "Gildenbank"))
 	if _G.PluribusUIFramework then
-		_G.PluribusUIFramework:ShowNotification("|cff4ade80Gildensteuer verbucht: " .. PluribusUtils:FormatGold(copperPaid) .. "|r", 3.5)
+		_G.PluribusUIFramework:ShowNotification("|cff4ade80Finanzamt: Zahlung verbucht (" .. PluribusUtils:FormatGold(copperPaid) .. ")|r", 3.5)
 	end
 	return true
 end
@@ -240,6 +678,16 @@ function PluribusHiveTax:UpdatePolicy(updates, broadcast)
 		pol[k] = v
 	end
 	pol.ratePct = math.max(0, math.min(50, tonumber(pol.ratePct) or 0))
+	pol.ahRatePct = math.max(0, math.min(50, tonumber(pol.ahRatePct) or 0))
+	pol.soliPct = math.max(0, math.min(25, tonumber(pol.soliPct) or 0))
+	pol.freibetragCopper = math.max(0, math.floor(tonumber(pol.freibetragCopper) or 0))
+	pol.minTaxLevel = math.max(0, math.min(60, math.floor(tonumber(pol.minTaxLevel) or 0)))
+	pol.kleinbetragCopper = math.max(0, math.floor(tonumber(pol.kleinbetragCopper) or 0))
+	pol.deductExpensePct = math.max(0, math.min(100, math.floor(tonumber(pol.deductExpensePct) or 100)))
+	pol.petTaxWeeklyCopper = math.max(0, math.floor(tonumber(pol.petTaxWeeklyCopper) or 0))
+	pol.luxuryTaxWeeklyCopper = math.max(0, math.floor(tonumber(pol.luxuryTaxWeeklyCopper) or 0))
+	pol.lateFeePct = math.max(0, math.min(25, math.floor(tonumber(pol.lateFeePct) or 0)))
+	pol.overdueThresholdCopper = math.max(10000, math.floor(tonumber(pol.overdueThresholdCopper) or 100000))
 	pol.weeklyFlatCopper = math.max(0, math.floor(tonumber(pol.weeklyFlatCopper) or 0))
 	pol.bankerName = PluribusHive:NormalizeName(pol.bankerName or "")
 	pol.updatedAt = time()
@@ -247,6 +695,7 @@ function PluribusHiveTax:UpdatePolicy(updates, broadcast)
 	if broadcast ~= false then
 		self:BroadcastPolicy()
 	end
+	self:EvaluatePeriodicTaxes()
 	self:RefreshGuildBankTaxBar()
 	self:NotifyTaxChanged()
 	return pol
@@ -254,7 +703,7 @@ end
 
 function PluribusHiveTax:BroadcastPolicy()
 	local pol = self:GetPolicy()
-	local payload = string.format("%d|%d|%d|%d|%d|%d|%s|%d|%d",
+	local payload = string.format("%d|%d|%d|%d|%d|%d|%s|%d|%d|%s|%d|%.1f|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d",
 		pol.enabled and 1 or 0,
 		math.floor(pol.ratePct or 0),
 		pol.taxLootGold and 1 or 0,
@@ -263,19 +712,36 @@ function PluribusHiveTax:BroadcastPolicy()
 		math.floor(pol.weeklyFlatCopper or 0),
 		(pol.bankerName or ""):gsub("|", ""),
 		pol.updatedAt or time(),
-		pol.taxVendorSales and 1 or 0
+		pol.taxVendorSales and 1 or 0,
+		pol.tariffMode == "flat" and "flat" or "progressive",
+		math.floor(pol.ahRatePct or 0),
+		tonumber(pol.soliPct) or 0,
+		math.floor(pol.freibetragCopper or 0),
+		math.floor(pol.minTaxLevel or 0),
+		pol.deductExpenses and 1 or 0,
+		math.floor(pol.deductExpensePct or 100),
+		pol.petTaxEnabled and 1 or 0,
+		math.floor(pol.petTaxWeeklyCopper or 0),
+		math.floor(pol.luxuryTaxWeeklyCopper or 0),
+		math.floor(pol.lateFeePct or 0),
+		math.floor(pol.overdueThresholdCopper or 100000),
+		pol.evasionCheck and 1 or 0,
+		math.floor(pol.kleinbetragCopper or 0)
 	)
 	PluribusHive:Send("TAXCFG", payload, "GUILD")
 end
 
 function PluribusHiveTax:BroadcastMyLedger()
 	local rec = self:GetMyRecord()
-	local payload = string.format("%s|%d|%d|%d|%d",
+	local payload = string.format("%s|%d|%d|%d|%d|%d|%d|%d",
 		rec.class or "WARRIOR",
 		math.floor(rec.grossEarned or 0),
 		math.floor(rec.taxAccrued or 0),
 		math.floor(rec.taxPaid or 0),
-		rec.lastPaymentAt or 0
+		rec.lastPaymentAt or 0,
+		rec.hasPet and 1 or 0,
+		rec.evasionFlag and 1 or 0,
+		math.floor(rec.deductibleExpenses or 0)
 	)
 	PluribusHive:Send("TAXLOG", payload, "GUILD")
 end
@@ -284,10 +750,11 @@ end
 function PluribusHiveTax:GetGuildLedger()
 	self:PruneDuplicateTaxMembers()
 	local t = EnsureTaxDB()
-	self:GetMyRecord() -- ensure self is always present
+	self:GetMyRecord()
 	local rows = {}
 	local seenCanon = {}
 	local totalAccrued, totalPaid, totalDue = 0, 0, 0
+	local overdueCount, evasionCount = 0, 0
 	local me = PluribusHive:GetPlayerShortName()
 
 	for memberName, rec in pairs(t.members or {}) do
@@ -295,10 +762,15 @@ function PluribusHiveTax:GetGuildLedger()
 		if cKey ~= "" and not seenCanon[cKey] and type(rec) == "table" then
 			seenCanon[cKey] = true
 			local displayName = PluribusHive:SamePlayer(memberName, me) and me or PluribusHive:NormalizeName(memberName)
+			EnsureMemberFields(rec, displayName)
+			local isSelf = PluribusHive:SamePlayer(memberName, me)
 			local accrued = math.floor(rec.taxAccrued or 0)
 			local paid = math.floor(rec.taxPaid or 0)
 			local due = math.max(0, accrued - paid)
 			local pct = accrued > 0 and math.min(100, math.floor((paid / accrued) * 100 + 0.5)) or 0
+			local status = self:GetMemberTaxStatus(rec, isSelf)
+			if status.code == "ÜBERFÄLLIG" then overdueCount = overdueCount + 1 end
+			if status.code == "FAHNDUNG" then evasionCount = evasionCount + 1 end
 			totalAccrued = totalAccrued + accrued
 			totalPaid = totalPaid + paid
 			totalDue = totalDue + due
@@ -306,17 +778,22 @@ function PluribusHiveTax:GetGuildLedger()
 				name = displayName,
 				class = rec.class or "WARRIOR",
 				grossEarned = math.floor(rec.grossEarned or 0),
+				deductibleExpenses = math.floor(rec.deductibleExpenses or 0),
 				taxAccrued = accrued,
 				taxPaid = paid,
 				balanceDue = due,
 				compliancePct = pct,
 				lastPaymentAt = rec.lastPaymentAt or 0,
-				isSelf = PluribusHive:SamePlayer(memberName, me),
+				hasPet = rec.hasPet == true,
+				evasionFlag = rec.evasionFlag == true,
+				status = status,
+				isSelf = isSelf,
 			})
 		end
 	end
 
 	table.sort(rows, function(a, b)
+		if a.evasionFlag ~= b.evasionFlag then return a.evasionFlag end
 		if a.balanceDue ~= b.balanceDue then return a.balanceDue > b.balanceDue end
 		if a.taxPaid ~= b.taxPaid then return a.taxPaid > b.taxPaid end
 		return a.name < b.name
@@ -326,6 +803,8 @@ function PluribusHiveTax:GetGuildLedger()
 		totalAccrued = totalAccrued,
 		totalPaid = totalPaid,
 		totalDue = totalDue,
+		overdueCount = overdueCount,
+		evasionCount = evasionCount,
 		memberCount = #rows,
 	}
 end
@@ -448,6 +927,11 @@ function PluribusHiveTax:RefreshGuildBankTaxBar()
 	end
 	local bar = self.guildBankBar
 	if not bar then return end
+	local pol = self:GetPolicy()
+	if pol.showGuildBankBar == false then
+		bar:Hide()
+		return
+	end
 	if _G.PluribusHiveInventory and _G.PluribusHiveInventory.IsUnifiedGuildBankActive and _G.PluribusHiveInventory:IsUnifiedGuildBankActive() then
 		bar:Hide()
 		return
@@ -455,17 +939,23 @@ function PluribusHiveTax:RefreshGuildBankTaxBar()
 
 	local due = self:GetBalanceDue()
 	local rec = self:GetMyRecord()
+	local status = self:GetMemberTaxStatus(rec, true)
 	local cash = (GetMoney and GetMoney()) or 0
-	local pol = self:GetPolicy()
+	local effRate = self:GetEffectiveIncomeRatePct()
+	local tariffTag = (pol.tariffMode == "flat")
+		and string.format("%d%% Pauschal", math.floor(pol.ratePct or 0))
+		or string.format("%d%% Prog.", math.floor(effRate or pol.ratePct or 0))
 
 	if due > 0 then
 		bar.statusText:SetText(string.format(
-			"|cfffbbf24Gildensteuer (%d%%):|r |cfff87171%s offen|r",
-			math.floor(pol.ratePct or 0),
+			"|cfffbbf24Finanzamt|r %s[%s]|r |cff94a3b8(%s)|r  |cfff87171%s offen|r",
+			status.color or "|cfffbbf24",
+			status.code or "OFFEN",
+			tariffTag,
 			PluribusUtils:FormatGold(due)
 		))
 		if cash >= due then
-			bar.payBtn:SetText("Steuern tilgen (" .. PluribusUtils:FormatGold(due) .. ")")
+			bar.payBtn:SetText("Steuern zahlen (" .. PluribusUtils:FormatGold(due) .. ")")
 			bar.payBtn:SetEnabled(true)
 			bar.payBtn:SetAlpha(1.0)
 		elseif cash > 0 then
@@ -480,17 +970,19 @@ function PluribusHiveTax:RefreshGuildBankTaxBar()
 	else
 		local hasPaidHistory = (rec.taxAccrued or 0) > 0
 		bar.statusText:SetText(string.format(
-			"|cfffbbf24Gildensteuer (%d%%):|r %s",
-			math.floor(pol.ratePct or 0),
-			hasPaidHistory and "|cff4ade80Alles bezahlt (0c)|r" or "|cff94a3b80c offen|r"
+			"|cfffbbf24Finanzamt|r %s[%s]|r |cff94a3b8(%s)|r  %s",
+			status.color or "|cff4ade80",
+			status.code or "QUITT",
+			tariffTag,
+			hasPaidHistory and "|cff4ade80Quitt (0c)|r" or "|cff94a3b80c offen|r"
 		))
-		bar.payBtn:SetText(hasPaidHistory and "Bezahlt" or "0c offen")
+		bar.payBtn:SetText(hasPaidHistory and "Quitt" or "0c offen")
 		bar.payBtn:SetEnabled(false)
 		bar.payBtn:SetAlpha(0.55)
 	end
 end
 
--- Attach a sleek, taint-free 1-click "Steuern tilgen" bar directly above Blizzard's GuildBankFrame
+-- Attach a sleek, taint-free 1-click "Steuern zahlen" Finanzamt bar directly above Blizzard's GuildBankFrame
 function PluribusHiveTax:AttachToGuildBank()
 	local gbFrame = _G.GuildBankFrame
 	local UI = _G.PluribusUIFramework
@@ -515,15 +1007,16 @@ function PluribusHiveTax:AttachToGuildBank()
 		statusText:SetJustifyH("LEFT")
 		bar.statusText = statusText
 
-		local hubBtn = UI:CreateButton(bar, "Steuer-Tab", 86, 24, function()
+		local hubBtn = UI:CreateButton(bar, "Finanzamt", 88, 24, function()
 			if _G.PluribusMainFrame and _G.PluribusMainFrame.OpenToTab then
+				_G.PluribusMainFrame.taxSubTab = "bescheid"
 				_G.PluribusMainFrame:OpenToTab("Guild Tax")
 			end
 		end)
 		hubBtn:SetPoint("RIGHT", bar, "RIGHT", -8, 0)
 		bar.hubBtn = hubBtn
 
-		local payBtn = UI:CreateButton(bar, "Steuern tilgen", 190, 24, function()
+		local payBtn = UI:CreateButton(bar, "Steuern zahlen", 192, 24, function()
 			PluribusHiveTax:DepositTaxToGuildBank()
 		end, true)
 		payBtn:SetPoint("RIGHT", hubBtn, "LEFT", -6, 0)
@@ -532,6 +1025,15 @@ function PluribusHiveTax:AttachToGuildBank()
 		statusText:SetPoint("RIGHT", payBtn, "LEFT", -8, 0)
 		if statusText.SetWordWrap then statusText:SetWordWrap(false) end
 
+		if UI.MakeResizable then
+			UI:MakeResizable(bar, {
+				storageKey = "PluribusGuildBankTaxBar",
+				minWidth = 360,
+				minHeight = 32,
+				maxWidth = 900,
+				maxHeight = 80,
+			})
+		end
 		bar:Hide()
 		self.guildBankBar = bar
 	end
@@ -541,6 +1043,8 @@ function PluribusHiveTax:AttachToGuildBank()
 	self.guildBankBar:SetPoint("BOTTOMRIGHT", gbFrame, "TOPRIGHT", -6, 4)
 
 	local function ShouldHideExternalBar()
+		local pol = PluribusHiveTax:GetPolicy()
+		if pol.showGuildBankBar == false then return true end
 		local inv = _G.PluribusHiveInventory
 		return inv and inv.IsUnifiedGuildBankActive and inv:IsUnifiedGuildBankActive() == true
 	end
@@ -724,7 +1228,23 @@ function PluribusHiveTax:HandleInboxMoneyCollected(mailIndex)
 	self._recentTaxedMailAt = now
 	self._prevAhSaleTotal = math.max(0, (self._prevAhSaleTotal or 0) - info.money)
 
-	self:RecordTaxableIncome(info.money, "AH Verkauf: " .. tostring(info.itemName or "Auktion"))
+	self:RecordTaxableIncome(info.money, "AH Verkauf: " .. tostring(info.itemName or "Auktion"), "ah")
+end
+
+local function SplitPipe(str)
+	local out = {}
+	if type(str) ~= "string" then return out end
+	local start = 1
+	while true do
+		local pos = str:find("|", start, true)
+		if not pos then
+			table.insert(out, str:sub(start))
+			break
+		end
+		table.insert(out, str:sub(start, pos - 1))
+		start = pos + 1
+	end
+	return out
 end
 
 function PluribusHiveTax:Initialize()
@@ -733,48 +1253,68 @@ function PluribusHiveTax:Initialize()
 	EnsureTaxDB()
 	self:GetMyRecord()
 
-	-- Receive guild tax policy updates from officers / guild master
+	-- Receive guild Finanzamt policy updates from officers / guild master (backward-compatible with 9-field & 23-field payloads)
 	PluribusHive:RegisterHandler("TAXCFG", function(sender, body)
-		local en, rate, lootF, questF, ahF, flatC, banker, ts, vendorF =
-			body:match("^(%d+)|(%d+)|(%d+)|(%d+)|(%d+)|(%d+)|([^|]*)|?([^|]*)|?(.*)$")
-		if not en then return end
+		local f = SplitPipe(body)
+		if #f < 6 then return end
 		local pol = PluribusHiveTax:GetPolicy()
-		local incomingTs = tonumber(ts) or time()
+		local incomingTs = tonumber(f[8]) or time()
 		if incomingTs >= (pol.updatedAt or 0) then
-			pol.enabled = (en == "1")
-			pol.ratePct = math.max(0, math.min(50, tonumber(rate) or 10))
-			pol.taxLootGold = (lootF == "1")
-			pol.taxQuestGold = (questF == "1")
-			pol.taxAuctionSales = (ahF == "1")
-			if vendorF and vendorF ~= "" then
-				pol.taxVendorSales = (vendorF == "1")
-			end
-			pol.weeklyFlatCopper = tonumber(flatC) or 0
-			pol.bankerName = PluribusHive:NormalizeName(banker or "")
+			pol.enabled = (f[1] == "1")
+			pol.ratePct = math.max(0, math.min(50, tonumber(f[2]) or 10))
+			pol.taxLootGold = (f[3] == "1")
+			pol.taxQuestGold = (f[4] == "1")
+			pol.taxAuctionSales = (f[5] == "1")
+			pol.weeklyFlatCopper = tonumber(f[6]) or 0
+			pol.bankerName = PluribusHive:NormalizeName(f[7] or "")
+			if f[9] and f[9] ~= "" then pol.taxVendorSales = (f[9] == "1") end
+			if f[10] and f[10] ~= "" then pol.tariffMode = (f[10] == "flat") and "flat" or "progressive" end
+			if f[11] and f[11] ~= "" then pol.ahRatePct = math.max(0, math.min(50, tonumber(f[11]) or pol.ratePct)) end
+			if f[12] and f[12] ~= "" then pol.soliPct = math.max(0, math.min(25, tonumber(f[12]) or 0)) end
+			if f[13] and f[13] ~= "" then pol.freibetragCopper = math.max(0, tonumber(f[13]) or 0) end
+			if f[14] and f[14] ~= "" then pol.minTaxLevel = math.max(0, math.min(60, tonumber(f[14]) or 0)) end
+			if f[15] and f[15] ~= "" then pol.deductExpenses = (f[15] == "1") end
+			if f[16] and f[16] ~= "" then pol.deductExpensePct = math.max(0, math.min(100, tonumber(f[16]) or 100)) end
+			if f[17] and f[17] ~= "" then pol.petTaxEnabled = (f[17] == "1") end
+			if f[18] and f[18] ~= "" then pol.petTaxWeeklyCopper = math.max(0, tonumber(f[18]) or 0) end
+			if f[19] and f[19] ~= "" then pol.luxuryTaxWeeklyCopper = math.max(0, tonumber(f[19]) or 0) end
+			if f[20] and f[20] ~= "" then pol.lateFeePct = math.max(0, math.min(25, tonumber(f[20]) or 0)) end
+			if f[21] and f[21] ~= "" then pol.overdueThresholdCopper = math.max(10000, tonumber(f[21]) or 100000) end
+			if f[22] and f[22] ~= "" then pol.evasionCheck = (f[22] == "1") end
+			if f[23] and f[23] ~= "" then pol.kleinbetragCopper = math.max(0, tonumber(f[23]) or 0) end
 			pol.updatedAt = incomingTs
 			pol.updatedBy = sender
+			PluribusHiveTax:EvaluatePeriodicTaxes()
 			PluribusHiveTax:RefreshGuildBankTaxBar()
 			PluribusHiveTax:NotifyTaxChanged()
 		end
 	end)
 
-	-- Receive guildmates' tax ledger summaries
+	-- Receive guildmates' Finanzamt ledger summaries (backward-compatible with 5-field & 8-field payloads)
 	PluribusHive:RegisterHandler("TAXLOG", function(sender, body)
-		local cls, gross, accrued, paid, lastPay =
-			body:match("^([^|]*)|(%d+)|(%d+)|(%d+)|?(.*)$")
-		if not gross then return end
+		local f = SplitPipe(body)
+		if #f < 4 or not tonumber(f[2]) then return end
 		local t = EnsureTaxDB()
 		local key = PluribusHive:NormalizeName(sender)
 		if key == "" or PluribusHive:SamePlayer(key, PluribusHive:GetPlayerShortName()) then return end
-		t.members[key] = {
+		local prev = t.members[key] or {}
+		local accrued = tonumber(f[3]) or 0
+		local paid = tonumber(f[4]) or 0
+		local due = math.max(0, accrued - paid)
+		t.members[key] = EnsureMemberFields({
 			name = key,
-			class = cls ~= "" and cls or "WARRIOR",
-			grossEarned = tonumber(gross) or 0,
-			taxAccrued = tonumber(accrued) or 0,
-			taxPaid = tonumber(paid) or 0,
-			lastPaymentAt = tonumber(lastPay) or 0,
+			class = (f[1] and f[1] ~= "") and f[1] or (prev.class or "WARRIOR"),
+			grossEarned = tonumber(f[2]) or 0,
+			taxAccrued = accrued,
+			taxPaid = paid,
+			lastPaymentAt = tonumber(f[5]) or 0,
+			firstDueAt = due > 0 and (prev.firstDueAt and prev.firstDueAt > 0 and prev.firstDueAt or time()) or 0,
+			hasPet = (f[6] == "1"),
+			evasionFlag = (f[7] == "1"),
+			deductibleExpenses = tonumber(f[8]) or prev.deductibleExpenses or 0,
 			updatedAt = time(),
-		}
+		}, key)
+		PluribusHiveTax:NotifyTaxChanged()
 	end)
 
 	-- Auto-detect AH sale gold collected via Blizzard Mailbox, Shift-Click, Open All Mail, or Mail Addons!
@@ -787,6 +1327,24 @@ function PluribusHiveTax:Initialize()
 		if _G.AutoLootMailItem then
 			pcall(hooksecurefunc, "AutoLootMailItem", function(mailIndex)
 				PluribusHiveTax:HandleInboxMoneyCollected(mailIndex)
+			end)
+		end
+		-- Auto-detect Werbungskosten (Reparaturen & Flugrouten)
+		if _G.RepairAllItems then
+			pcall(hooksecurefunc, "RepairAllItems", function(useGuildBank)
+				if not useGuildBank then
+					PluribusHiveTax._repairPendingAt = (GetTime and GetTime()) or 0
+				end
+			end)
+		end
+		if _G.RepairItem then
+			pcall(hooksecurefunc, "RepairItem", function()
+				PluribusHiveTax._repairPendingAt = (GetTime and GetTime()) or 0
+			end)
+		end
+		if _G.TakeTaxiNode then
+			pcall(hooksecurefunc, "TakeTaxiNode", function()
+				PluribusHiveTax._taxiPendingAt = (GetTime and GetTime()) or 0
 			end)
 		end
 	end
@@ -817,11 +1375,13 @@ function PluribusHiveTax:Initialize()
 		end)
 	end
 
-	-- Track AH mailbox income, looted gold, quest gold, vendor sales, banker trades, and Guild Bank UI automatically
+	-- Track AH mailbox income, looted gold, quest gold, vendor sales, Werbungskosten, Haustiere, Logout & Guild Bank UI
 	local f = CreateFrame("Frame")
 	for _, ev in ipairs({
 		"PLAYER_ENTERING_WORLD",
+		"PLAYER_LOGOUT",
 		"PLAYER_MONEY",
+		"UNIT_PET",
 		"CHAT_MSG_MONEY",
 		"CHAT_MSG_SYSTEM",
 		"LOOT_OPENED",
@@ -851,8 +1411,9 @@ function PluribusHiveTax:Initialize()
 		PluribusHiveTax:AttachToGuildBank()
 		local function ShowTaxBarIfNative()
 			PluribusHiveTax:AttachToGuildBank()
+			local pol = PluribusHiveTax:GetPolicy()
 			local unifiedActive = _G.PluribusHiveInventory and _G.PluribusHiveInventory.IsUnifiedGuildBankActive and _G.PluribusHiveInventory:IsUnifiedGuildBankActive()
-			if PluribusHiveTax.guildBankBar and not unifiedActive and PluribusHiveTax.guildBankOpen then
+			if PluribusHiveTax.guildBankBar and pol.showGuildBankBar ~= false and not unifiedActive and PluribusHiveTax.guildBankOpen then
 				PluribusHiveTax.guildBankBar:Show()
 				PluribusHiveTax:RefreshGuildBankTaxBar()
 			elseif _G.PluribusHiveInventory and _G.PluribusHiveInventory.RefreshUnifiedGuildBankTaxStrip then
@@ -877,11 +1438,21 @@ function PluribusHiveTax:Initialize()
 	f:SetScript("OnEvent", function(_, ev, arg1, arg2, arg3)
 		local now = (GetTime and GetTime()) or 0
 		if ev == "PLAYER_ENTERING_WORLD" then
-			PluribusHiveTax.lastMoney = GetMoney and GetMoney() or 0
+			local curMoney = (GetMoney and GetMoney()) or 0
+			PluribusHiveTax.lastMoney = curMoney
+			PluribusHiveTax:CheckTaxEvasion(curMoney)
 			PluribusHiveTax:AttachToGuildBank()
 			if C_Timer and C_Timer.After then
+				C_Timer.After(5, function()
+					PluribusHiveTax:EvaluatePeriodicTaxes()
+				end)
 				C_Timer.After(8, function() PluribusHiveTax:BroadcastMyLedger() end)
 			end
+		elseif ev == "PLAYER_LOGOUT" then
+			local rec = PluribusHiveTax:GetMyRecord()
+			rec.lastKnownMoney = (GetMoney and GetMoney()) or rec.lastKnownMoney or 0
+		elseif ev == "UNIT_PET" and arg1 == "player" then
+			PluribusHiveTax:EvaluatePeriodicTaxes()
 		elseif ev == "ADDON_LOADED" and arg1 == "Blizzard_GuildBankUI" then
 			PluribusHiveTax:AttachToGuildBank()
 		elseif ev == "GUILDBANKFRAME_OPENED" then
@@ -933,7 +1504,7 @@ function PluribusHiveTax:Initialize()
 						local untaxed = diff - recentHooked
 						PluribusHiveTax._recentTaxedMailCopper = recentHooked + untaxed
 						PluribusHiveTax._recentTaxedMailAt = now
-						PluribusHiveTax:RecordTaxableIncome(untaxed, "AH Verkauf (Post)")
+						PluribusHiveTax:RecordTaxableIncome(untaxed, "AH Verkauf (Post)", "ah")
 					end
 				end
 				PluribusHiveTax._prevAhSaleTotal = newTotal
@@ -960,7 +1531,7 @@ function PluribusHiveTax:Initialize()
 			if pol.enabled and pol.taxQuestGold and moneyReward > 0 then
 				PluribusHiveTax._recentTaxedQuestCopper = moneyReward
 				PluribusHiveTax._recentTaxedQuestAt = now
-				PluribusHiveTax:RecordTaxableIncome(moneyReward, "Quest-Belohnung")
+				PluribusHiveTax:RecordTaxableIncome(moneyReward, "Quest-Belohnung", "quest")
 			end
 		elseif ev == "CHAT_MSG_MONEY" then
 			local pol = PluribusHiveTax:GetPolicy()
@@ -969,7 +1540,7 @@ function PluribusHiveTax:Initialize()
 				if copper > 0 then
 					PluribusHiveTax._recentTaxedLootCopper = copper
 					PluribusHiveTax._recentTaxedLootAt = now
-					PluribusHiveTax:RecordTaxableIncome(copper, "Loot Gold")
+					PluribusHiveTax:RecordTaxableIncome(copper, "Loot Gold", "loot")
 				end
 			end
 		elseif ev == "CHAT_MSG_SYSTEM" then
@@ -985,7 +1556,7 @@ function PluribusHiveTax:Initialize()
 					if copper > 0 then
 						PluribusHiveTax._recentTaxedQuestCopper = copper
 						PluribusHiveTax._recentTaxedQuestAt = now
-						PluribusHiveTax:RecordTaxableIncome(copper, "Quest-Belohnung")
+						PluribusHiveTax:RecordTaxableIncome(copper, "Quest-Belohnung", "quest")
 					end
 				end
 			end
@@ -993,6 +1564,8 @@ function PluribusHiveTax:Initialize()
 			local curMoney = (GetMoney and GetMoney()) or 0
 			local prevMoney = PluribusHiveTax.lastMoney
 			PluribusHiveTax.lastMoney = curMoney
+			local rec = PluribusHiveTax:GetMyRecord()
+			rec.lastKnownMoney = curMoney
 
 			if prevMoney ~= nil and curMoney > prevMoney then
 				local delta = curMoney - prevMoney
@@ -1020,7 +1593,7 @@ function PluribusHiveTax:Initialize()
 								PluribusHiveTax._recentTaxedMailAt = now
 								PluribusHiveTax._recentTaxedMailCopper = 0
 								PluribusHiveTax._prevAhSaleTotal = math.max(0, (PluribusHiveTax._prevAhSaleTotal or 0) - delta)
-								PluribusHiveTax:RecordTaxableIncome(delta, "AH Verkauf: " .. tostring(matched.itemName or "Auktion"))
+								PluribusHiveTax:RecordTaxableIncome(delta, "AH Verkauf: " .. tostring(matched.itemName or "Auktion"), "ah")
 							end
 						end
 					end
@@ -1030,7 +1603,7 @@ function PluribusHiveTax:Initialize()
 				then
 					PluribusHiveTax._recentTaxedQuestAt = now
 					PluribusHiveTax._recentTaxedQuestCopper = delta
-					PluribusHiveTax:RecordTaxableIncome(delta, "Quest-Belohnung")
+					PluribusHiveTax:RecordTaxableIncome(delta, "Quest-Belohnung", "quest")
 				elseif pol.enabled and pol.taxLootGold
 					and (PluribusHiveTax.inLootWindow or (now - (PluribusHiveTax.lastLootClosedAt or 0)) <= 1.0)
 					and not PluribusHiveTax.merchantOpen and not PluribusHiveTax.guildBankOpen
@@ -1043,10 +1616,10 @@ function PluribusHiveTax:Initialize()
 						local untaxed = delta - recentlyCovered
 						PluribusHiveTax._recentTaxedLootAt = now
 						PluribusHiveTax._recentTaxedLootCopper = 0
-						PluribusHiveTax:RecordTaxableIncome(untaxed, "Loot Gold")
+						PluribusHiveTax:RecordTaxableIncome(untaxed, "Loot Gold", "loot")
 					end
 				elseif pol.enabled and pol.taxVendorSales and PluribusHiveTax.merchantOpen then
-					PluribusHiveTax:RecordTaxableIncome(delta, "Händler-Verkauf")
+					PluribusHiveTax:RecordTaxableIncome(delta, "Händler-Verkauf", "vendor")
 				end
 				-- Finanzamt Session Cashflow Tracking (Income)
 				local cat = PluribusHiveTax.mailOpen and "ah" or ((now - (PluribusHiveTax._questTurnedInAt or 0)) <= 1.5 and "quest") or (PluribusHiveTax.merchantOpen and "vendor") or ((PluribusHiveTax.inLootWindow or (now - (PluribusHiveTax.lastLootClosedAt or 0)) <= 1.2) and "loot") or "other"
@@ -1054,6 +1627,7 @@ function PluribusHiveTax:Initialize()
 			elseif prevMoney ~= nil and curMoney < prevMoney then
 				local delta = curMoney - prevMoney
 				local spent = prevMoney - curMoney
+				local wasGuildBankDeposit = false
 				-- Confirm pending Guild Bank tax deposit ONLY when real copper left player bags!
 				local pending = PluribusHiveTax._pendingGuildBankDeposit
 				if pending and not pending.confirmed and PluribusHiveTax:IsGuildBankOpen() and (now - (pending.startedAt or 0)) <= 4.0 and spent > 0 then
@@ -1061,6 +1635,7 @@ function PluribusHiveTax:Initialize()
 					local credited = math.min(spent, dueNow, pending.expected > 0 and pending.expected or spent)
 					pending.confirmed = true
 					PluribusHiveTax._pendingGuildBankDeposit = nil
+					wasGuildBankDeposit = true
 					if credited > 0 then
 						PluribusHiveTax:RecordPayment(credited, pending.method or "Gildenbank-Einzahlung")
 						local remaining = PluribusHiveTax:GetBalanceDue()
@@ -1072,8 +1647,25 @@ function PluribusHiveTax:Initialize()
 						end
 					end
 				end
-				-- Finanzamt Session Cashflow Tracking (Expenses: Repairs, Vendor Buys, Mail, AH)
-				local cat = PluribusHiveTax.merchantOpen and "repair" or (PluribusHiveTax.mailOpen and "mail") or "other"
+
+				-- Werbungskosten & Cashflow categorization
+				local cat = "other"
+				if not wasGuildBankDeposit then
+					if (now - (PluribusHiveTax._repairPendingAt or 0)) <= 1.5 then
+						PluribusHiveTax._repairPendingAt = 0
+						cat = "repair"
+						PluribusHiveTax:RecordDeductibleExpense(spent, "repair", "Ausrüstungs-Reparatur")
+					elseif (now - (PluribusHiveTax._taxiPendingAt or 0)) <= 2.5 then
+						PluribusHiveTax._taxiPendingAt = 0
+						cat = "other"
+						PluribusHiveTax:RecordDeductibleExpense(spent, "flight", "Flugmeister / Reisekosten")
+					elseif PluribusHiveTax.merchantOpen and not PluribusHiveTax:IsGuildBankOpen() then
+						cat = "vendor"
+						PluribusHiveTax:RecordDeductibleExpense(spent, "consumable", "Händler / Reagenzien & Bedarf")
+					elseif PluribusHiveTax.mailOpen then
+						cat = "mail"
+					end
+				end
 				PluribusHiveTax:RecordCashflow(delta, cat)
 			end
 

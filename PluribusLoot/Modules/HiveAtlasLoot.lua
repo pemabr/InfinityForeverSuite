@@ -2,7 +2,7 @@
 -- Pluribus Loot Vault (HiveAtlasLoot) — Classic Loot Atlas, Wishlists & Drop Browser
 -- Credits & Community Inspiration: AtlasLootClassic (by Lag & Daviesh)
 --   * All Classic/1.60.1 Dungeons, Raids, World Bosses, Tier Sets/Collections, PvP, Factions & Crafting
---   * Dynamic Guild/Server Custom Drop Enrichment from PluribusHiveNetworkDB & PluribusWowheadDB
+--   * Dynamic Guild/Server Custom Drop Enrichment from PluribusHiveNetworkDB & PluribusDB
 --   * Multi-List Favourites / Wishlists with Notes, Import/Export & Drop/Roll Alerts
 --   * Global Search, Class/Quality/Upgrade filters, Auto-Select Current Instance
 --   * Live Integration with GearAdvisor (% Upgrade), HiveInventory, PluribusMarket & To-Do List
@@ -821,10 +821,10 @@ function PluribusHiveAtlasLoot:CreateFrame()
 	local sLbl = UI:CreateLabel(filterBar, "|cff38bdf8Suche:|r", 1, 1, 1, "GameFontHighlightSmall")
 	sLbl:SetPoint("LEFT", filterBar, "LEFT", 8, 0)
 
-	local searchBox = UI:CreateInputBox(filterBar, 232, 22)
+	local searchBox = UI:CreateInputBox(filterBar, 232, 22, nil, "item")
 	searchBox:SetPoint("LEFT", sLbl, "RIGHT", 6, 0)
 	local searchDebounce = nil
-	searchBox:SetScript("OnTextChanged", function(selfBox, userInput)
+	searchBox:HookScript("OnTextChanged", function(selfBox, userInput)
 		if not userInput then return end
 		local txt = selfBox:GetText() or ""
 		PluribusHiveAtlasLoot.searchQuery = txt

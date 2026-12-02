@@ -580,6 +580,14 @@ end
 -- 3. AUTO-SHOWING DRAGGABLE RAID / PARTY MARKER BAR (SYMBOLS + PINS + PULL + RC)
 -- ============================================================================
 
+function PluribusHiveRaidTools:StartPullTimer(seconds, fromRemote)
+	return self:StartPullCountdown(seconds, fromRemote)
+end
+
+function PluribusHiveRaidTools:OpenReadyCheckWindow()
+	return self:OpenReadyCheckInspector()
+end
+
 function PluribusHiveRaidTools:RefreshWorldMarkerStates()
 	if not self.worldPinButtons then return end
 	local checkActive = _G.IsRaidMarkerActive
@@ -944,6 +952,20 @@ function PluribusHiveRaidTools:CreateMarkerBar()
 	end)
 
 	pinRow:SetShown(self.worldPinsExpanded)
+	if UI and UI.MakeResizable then
+		UI:MakeResizable(bar, {
+			storageKey = "PluribusRaidMarkerBar",
+			blockInCombat = true,
+			minWidth = 360,
+			minHeight = 34,
+			maxWidth = 760,
+			maxHeight = 140,
+			onResize = function(newW, _, isFinal)
+				if not isFinal or (InCombatLockdown and InCombatLockdown()) then return end
+				pinRow:SetWidth(newW)
+			end,
+		})
+	end
 	self.worldPinRow = pinRow
 	self.markerBar = bar
 	self:RefreshWorldMarkerStates()

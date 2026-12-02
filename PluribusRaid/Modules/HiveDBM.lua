@@ -10,7 +10,7 @@ PluribusHiveDBM = PluribusHiveDBM or {
 	initialized = false,
 	frame = nil,
 	activeTab = "bosses",    -- bosses | tools | options | stats
-	selectedRaid = "mc",
+	selectedRaid = "allmobs",
 	anchorsUnlocked = false,
 	timers = {},             -- array of active timer objects
 	activeBoss = nil,
@@ -18,6 +18,8 @@ PluribusHiveDBM = PluribusHiveDBM or {
 	bossLastHP = 100,
 	triggeredPhases = {},
 	seenSelfDebuffs = {},
+	seenEnemyBuffs = {},
+	lastSoundByKind = {},
 	whisperReplyCooldown = {},
 	rangeYards = 10,
 	rangeOpen = false,
@@ -113,6 +115,10 @@ function PluribusHiveDBM:GetDB()
 	if db.prefs.pvpTimers == nil then db.prefs.pvpTimers = true end
 	if db.prefs.trackNormalEnemies == nil then db.prefs.trackNormalEnemies = true end
 	if db.prefs.trackAllEnemyCasts == nil then db.prefs.trackAllEnemyCasts = true end
+	if db.prefs.trackEnemyBuffs == nil then db.prefs.trackEnemyBuffs = true end
+	if db.prefs.soundOnlyImportant == nil then db.prefs.soundOnlyImportant = true end
+	if db.prefs.soundChannel == nil then db.prefs.soundChannel = "Master" end
+	if db.prefs.recordToDataDump == nil then db.prefs.recordToDataDump = true end
 	if db.prefs.skipRaidCinematics == nil then db.prefs.skipRaidCinematics = false end
 	if db.prefs.autoMarkBomb == nil then db.prefs.autoMarkBomb = true end
 
@@ -176,39 +182,93 @@ function PluribusHiveDBM:ClearBossTimers()
 end
 
 -- ============================================================================
--- SPECIAL WARNING BANNER + SCREEN EDGE FLASH + SOUND
+-- MULTI-TIER SOUND ALERT ENGINE (DRINGEND vs. WICHTIG vs. INFO — ZERO SPAM!)
 -- ============================================================================
-function PluribusHiveDBM:ShowSpecialWarning(text, cat, playSnd)
+local SOUND_PROFILES = {
+	urgent    = { id = 8959, altId = 12867, file = "Sound\\Interface\\AlarmClockWarning3.wav", fallback = "RaidWarning", cd = 1.6 },
+	interrupt = { id = 8960, altId = 8959,  file = "Sound\\Interface\\RaidWarning.wav",        fallback = "ReadyCheck",  cd = 1.5 },
+	avoid     = { id = 8959, altId = 8459,  file = "Sound\\Interface\\RaidWarning.wav",        fallback = "RaidWarning", cd = 1.8 },
+	dispel    = { id = 3175, altId = 8960,  file = "Sound\\Interface\\MapPing.wav",            fallback = "MapPing",     cd = 2.0 },
+	important = { id = 8960, altId = 3175,  file = "Sound\\Interface\\ReadyCheck.wav",         fallback = "ReadyCheck",  cd = 2.0 },
+}
+
+function PluribusHiveDBM:PlayAlertSound(soundKind, urgency, force)
+	local db = self:GetDB()
+	if not force and db.prefs.soundAlerts == false then return end
+	local urg = tonumber(urgency) or 2
+	if not force and urg < 2 and db.prefs.soundOnlyImportant ~= false then return end
+	local kind = (soundKind and SOUND_PROFILES[soundKind]) and soundKind
+		or (urg >= 3 and "urgent" or "important")
+	if soundKind == "none" and not force then return end
+
+	local prof = SOUND_PROFILES[kind] or SOUND_PROFILES.important
+	local now = GetTime and GetTime() or 0
+	self.lastSoundByKind = self.lastSoundByKind or {}
+	if not force and (now - (self.lastSoundByKind[kind] or 0)) < (prof.cd or 1.6) then
+		return
+	end
+	self.lastSoundByKind[kind] = now
+
+	local ch = (db.prefs.soundChannel and db.prefs.soundChannel ~= "") and db.prefs.soundChannel or "Master"
+	local played = false
+	if PlaySound and prof.id then
+		local ok, willPlay = pcall(PlaySound, prof.id, ch)
+		if ok and willPlay ~= false then played = true end
+	end
+	if not played and PlaySoundFile and prof.file then
+		local ok, willPlay = pcall(PlaySoundFile, prof.file, ch)
+		if ok and willPlay ~= false then played = true end
+	end
+	if not played and PlaySound and prof.fallback then
+		pcall(PlaySound, prof.fallback)
+	end
+	-- For URGENT (dringend, urgency >= 3), play a crisp secondary alarm chime 0.25s later so it never goes unnoticed!
+	if urg >= 3 and C_Timer and C_Timer.After and PlaySound and prof.altId then
+		C_Timer.After(0.24, function()
+			if PluribusHiveDBM:GetDB().prefs.soundAlerts ~= false then
+				pcall(PlaySound, prof.altId, ch)
+			end
+		end)
+	end
+end
+
+-- ============================================================================
+-- SPECIAL WARNING BANNER + SCREEN EDGE FLASH + URGENCY SOUND
+-- ============================================================================
+function PluribusHiveDBM:ShowSpecialWarning(text, cat, playSnd, urgency, soundKind)
 	local db = self:GetDB()
 	if db.prefs.specialWarnings == false then return end
 	self:EnsureHUD()
 
+	local urg = tonumber(urgency) or ((cat == "interrupt" or cat == "aoe" or cat == "special") and 3 or 2)
 	local sw = self.hud.specialWarn
 	if not sw then return end
 	local col = CAT_COLORS[cat or "special"] or CAT_COLORS.special
-	sw.text:SetText(">> " .. tostring(text or "ACHTUNG!") .. " <<")
+	local prefix = urg >= 3 and ">> [DRINGEND] " or ">> "
+	sw.text:SetText(prefix .. tostring(text or "ACHTUNG!") .. " <<")
 	sw.text:SetTextColor(col[1], col[2], col[3], 1)
 	if _G.PluribusUIFramework then
 		_G.PluribusUIFramework:ApplyBackdrop(sw, 0.08, 0.05, 0.07, 0.94, col[1], col[2], col[3], 0.98)
 	end
-	sw._hideAt = (GetTime and GetTime() or 0) + 4.2
+	sw._hideAt = (GetTime and GetTime() or 0) + (urg >= 3 and 4.6 or 3.6)
 	sw:SetAlpha(1)
 	sw:Show()
 
-	-- Subtle Screen-Edge Vignette Flash
-	if db.prefs.screenFlash ~= false and self.hud.flashFrame then
+	-- Screen-Edge Vignette Flash (stronger on URGENT alerts)
+	if db.prefs.screenFlash ~= false and urg >= 2 and self.hud.flashFrame then
 		local fl = self.hud.flashFrame
+		local alpha = urg >= 3 and 0.65 or 0.42
 		for _, edge in ipairs(fl.edges) do
-			edge:SetColorTexture(col[1], col[2], col[3], 0.55)
+			edge:SetColorTexture(col[1], col[2], col[3], alpha)
 		end
-		fl._endAt = (GetTime and GetTime() or 0) + 0.65
+		fl._endAt = (GetTime and GetTime() or 0) + (urg >= 3 and 0.85 or 0.55)
 		fl:Show()
 	end
 
-	-- Sound alert
-	if playSnd ~= false and db.prefs.soundAlerts ~= false and PlaySound then
-		local sid = (cat == "interrupt" and 8960) or 8959 -- RaidWarning / ReadyCheck
-		pcall(PlaySound, sid)
+	-- Urgency-tiered Sound Alert (DRINGEND & WICHTIG!)
+	if playSnd ~= false then
+		local sKind = soundKind or (cat == "interrupt" and "interrupt") or (cat == "aoe" and "avoid") or (cat == "curse" and "dispel") or (urg >= 3 and "urgent" or "important")
+		self:PlayAlertSound(sKind, urg, false)
 	end
 end
 
@@ -845,11 +905,11 @@ end
 
 function PluribusHiveDBM:RunTestMode()
 	self:EnsureHUD()
-	self:StartTimer("test_1", "Zorn von Ragnaros (Knockback)", 14, "tank", CAT_ICONS.tank, false)
-	self:StartTimer("test_2", "Frostblitz (UNTERBRECHEN!)", 8, "interrupt", CAT_ICONS.interrupt, false)
-	self:StartTimer("test_3", "Tiefes Einatmen (HUGE Test!)", 5, "special", CAT_ICONS.special, true)
-	self:StartTimer("test_4", "Polaritätswechsel (+ / -)", 22, "phase", CAT_ICONS.phase, false)
-	self:ShowSpecialWarning("DBM TEST-MODUS — BEWEG DICH: SCHATTENSPALT!", "special", true)
+	self:StartTimer("test_1", "Herod: Wirbelwind (RAUS!)", 12, "aoe", CAT_ICONS.aoe, false)
+	self:StartTimer("test_2", "Kultist: Große Heilung [KICK!]", 7, "interrupt", CAT_ICONS.interrupt, false)
+	self:StartTimer("test_3", "Mob: Gedankenkontrolle (DRINGEND!)", 5, "special", CAT_ICONS.special, true)
+	self:StartTimer("test_4", "Elite: Wutanfall (Tank-CD!)", 18, "tank", CAT_ICONS.tank, false)
+	self:ShowSpecialWarning("DBM TEST — SOFORT UNTERBRECHEN: Große Heilung!", "interrupt", true, 3, "urgent")
 	self:ToggleRangeCheck(10, true)
 	self:ToggleInfoFrame(true)
 end
@@ -941,16 +1001,15 @@ function PluribusHiveDBM:MatchTriggerText(text)
 		end
 	end
 
-	-- 2. Normal / Elite / Dungeon Trash flee & help emotes
+	-- 2. Normal / Elite / Dungeon Trash flee & help emotes (from Python DBMAbilities rules)
 	if db.prefs.trackNormalEnemies ~= false then
-		if low:find("attempts to run away", 1, true) or low:find("runs away in fear", 1, true)
-			or low:find("versucht zu fliehen", 1, true) or low:find("voller furcht zu fliehen", 1, true)
-			or low:find("calls for help", 1, true) or low:find("ruft um hilfe", 1, true)
-		then
+		local data = _G.PluribusHiveDBMData
+		local emMatch = data and data.MatchGeneralEnemySpell and data:MatchGeneralEnemySpell(text, nil, "emote") or nil
+		if emMatch then
 			local now = GetTime and GetTime() or 0
 			if (now - (self._lastFleeWarnAt or 0)) >= 4.0 then
 				self._lastFleeWarnAt = now
-				self:ShowSpecialWarning("GEGNER FLIEHT — VERLANGSAMEN / STUNNEN!", "special", true)
+				self:ShowSpecialWarning(emMatch.warn or "GEGNER FLIEHT — VERLANGSAMEN / STUNNEN!", emMatch.cat or "special", true, emMatch.urgency or 2, emMatch.sound or "important")
 			end
 			return
 		end
@@ -983,28 +1042,29 @@ function PluribusHiveDBM:CancelUnitCastTimer(unit)
 	end
 end
 
-function PluribusHiveDBM:HandleEnemyUnitCast(unit, isChannel, fallbackSpellName)
+function PluribusHiveDBM:HandleEnemyUnitCast(unit, isChannel, fallbackSpellName, fallbackSpellId)
 	local db = self:GetDB()
 	if db.prefs.trackNormalEnemies == false then return end
 	if not unit or type(unit) ~= "string" then return end
 	if unit == "player" or unit == "pet" then return end
 	if not (UnitExists and UnitExists(unit)) then return end
-	-- Track hostile enemies only (target, focus, nameplates, bosses, party targets)
+	-- Track hostile enemies only (target, focus, nameplates, bosses, party/raid targets)
 	local okAtk, canAtk = pcall(UnitCanAttack, "player", unit)
 	if not okAtk or not canAtk then return end
 
-	local cName, _, cTex, cStart, cEnd, _, _, cNotInt
+	local cName, _, cTex, cStart, cEnd, _, _, cNotInt, cSpellId
 	if isChannel and UnitChannelInfo then
-		local okC, n, _, tex, sMs, eMs, _, ni = pcall(UnitChannelInfo, unit)
-		if okC then cName, cTex, cStart, cEnd, cNotInt = n, tex, sMs, eMs, ni end
+		local okC, n, _, tex, sMs, eMs, _, ni, sid = pcall(UnitChannelInfo, unit)
+		if okC then cName, cTex, cStart, cEnd, cNotInt, cSpellId = n, tex, sMs, eMs, ni, sid end
 	elseif UnitCastingInfo then
-		local okC, n, _, tex, sMs, eMs, _, _, ni = pcall(UnitCastingInfo, unit)
-		if okC then cName, cTex, cStart, cEnd, cNotInt = n, tex, sMs, eMs, ni end
+		local okC, n, _, tex, sMs, eMs, _, _, ni, sid = pcall(UnitCastingInfo, unit)
+		if okC then cName, cTex, cStart, cEnd, cNotInt, cSpellId = n, tex, sMs, eMs, ni, sid end
 	end
 
 	local spellName = SafeStrDBM(cName)
 	if spellName == "" then spellName = SafeStrDBM(fallbackSpellName) end
 	if spellName == "" then return end
+	local spellId = (not IsSecretDBM(cSpellId) and tonumber(cSpellId)) or tonumber(fallbackSpellId) or nil
 
 	local dur = 2.5
 	local sNum = (not IsSecretDBM(cStart)) and tonumber(cStart) or nil
@@ -1013,12 +1073,21 @@ function PluribusHiveDBM:HandleEnemyUnitCast(unit, isChannel, fallbackSpellName)
 		dur = math.max(0.6, math.min(20, (eNum - sNum) / 1000))
 	end
 
-	local data = _G.PluribusHiveDBMData
-	local matched = data and data.MatchGeneralEnemySpell and data:MatchGeneralEnemySpell(spellName) or nil
-	local isPrimaryUnit = (unit == "target" or unit == "focus" or unit:sub(1, 4) == "boss")
+	-- Feed real Forever enemy cast into HiveDataDump so Python compiles future raids/mobs automatically!
+	if db.prefs.recordToDataDump ~= false and _G.PluribusHiveDataDump and _G.PluribusHiveDataDump.RecordMobAbility then
+		pcall(_G.PluribusHiveDataDump.RecordMobAbility, _G.PluribusHiveDataDump, unit, spellName, spellId, dur, isChannel)
+	end
 
-	-- For non-target nameplates/party targets, only alert on recognized dangerous casts (heals/CC/AoE/enrage)
+	local data = _G.PluribusHiveDBMData
+	local matched = data and data.MatchGeneralEnemySpell and data:MatchGeneralEnemySpell(spellName, spellId, "cast") or nil
+	local isPrimaryUnit = (unit == "target" or unit == "focus" or unit:sub(1, 4) == "boss")
+	local urgency = (matched and tonumber(matched.urgency)) or 1
+
+	-- For non-target nameplates/party targets, alert on any important/urgent ability (urgency >= 2)!
 	if not matched and not (isPrimaryUnit and db.prefs.trackAllEnemyCasts ~= false) then
+		return
+	end
+	if not isPrimaryUnit and urgency < 2 then
 		return
 	end
 
@@ -1029,50 +1098,111 @@ function PluribusHiveDBM:HandleEnemyUnitCast(unit, isChannel, fallbackSpellName)
 	local unInt = (not IsSecretDBM(cNotInt)) and (cNotInt == true) or false
 	local suffix = (cat == "interrupt" and not unInt) and " [KICK]" or ""
 
-	self:StartTimer("mobcast_" .. unit, shortMob .. spellName .. suffix, dur, cat, icon, matched ~= nil and dur <= 3.5)
+	self:StartTimer("mobcast_" .. unit, shortMob .. spellName .. suffix, dur, cat, icon, urgency >= 3 or (matched ~= nil and dur <= 3.5))
 
-	if matched and matched.warn and matched.warn ~= "" then
+	if matched and matched.warn and matched.warn ~= "" and urgency >= 2 then
 		local now = GetTime and GetTime() or 0
 		local wKey = unit .. "_" .. spellName
 		self._lastMobWarn = self._lastMobWarn or {}
-		if (now - (self._lastMobWarn[wKey] or 0)) >= 3.0 then
+		if (now - (self._lastMobWarn[wKey] or 0)) >= 2.8 then
 			self._lastMobWarn[wKey] = now
 			local warnMsg = (unitLabel ~= "" and (unitLabel .. " — ") or "") .. matched.warn
-			self:ShowSpecialWarning(warnMsg, cat, isPrimaryUnit or cat == "interrupt")
+			local shouldPlaySound = (urgency >= 3) or isPrimaryUnit or (cat == "interrupt")
+			self:ShowSpecialWarning(warnMsg, cat, shouldPlaySound, urgency, matched.sound)
+		end
+	end
+end
+
+-- Warn immediately when ANY hostile mob gains Enrage, Frenzy, Magic Reflection, Retaliation, Shield, etc.!
+function PluribusHiveDBM:CheckEnemyUnitBuffs(unit)
+	local db = self:GetDB()
+	if db.prefs.trackNormalEnemies == false or db.prefs.trackEnemyBuffs == false then return end
+	if not unit or unit == "player" or unit == "pet" then return end
+	if not (UnitExists and UnitExists(unit)) then return end
+	local okAtk, canAtk = pcall(UnitCanAttack, "player", unit)
+	if not okAtk or not canAtk then return end
+	local data = _G.PluribusHiveDBMData
+	if not data or not data.MatchGeneralEnemySpell then return end
+
+	local uGuid = (UnitGUID and SafeStrDBM(UnitGUID(unit))) or unit
+	local uName = SafeStrDBM(UnitName and UnitName(unit))
+	local now = GetTime and GetTime() or 0
+	self.seenEnemyBuffs = self.seenEnemyBuffs or {}
+
+	for i = 1, 20 do
+		local bName, spellId
+		if C_UnitAuras and C_UnitAuras.GetBuffDataByIndex then
+			local ok, a = pcall(C_UnitAuras.GetBuffDataByIndex, unit, i)
+			if not ok or not a then break end
+			bName = SafeStrDBM(a.name)
+			spellId = (not IsSecretDBM(a.spellId)) and tonumber(a.spellId) or nil
+		elseif UnitBuff then
+			local n, _, _, _, _, _, _, _, _, sid = UnitBuff(unit, i)
+			if not n then break end
+			bName = SafeStrDBM(n)
+			spellId = (not IsSecretDBM(sid)) and tonumber(sid) or nil
+		else
+			break
+		end
+		if bName ~= "" then
+			local m = data:MatchGeneralEnemySpell(bName, spellId, "buff")
+			if m and (m.urgency or 1) >= 2 and (m.cat == "special" or m.cat == "tank") then
+				local bKey = uGuid .. "_" .. bName
+				if (now - (self.seenEnemyBuffs[bKey] or 0)) >= 12.0 then
+					self.seenEnemyBuffs[bKey] = now
+					local msg = (uName ~= "" and (uName .. " — ") or "") .. (m.warn ~= "" and m.warn or bName)
+					self:ShowSpecialWarning(msg, m.cat or "special", true, m.urgency or 3, m.sound or "urgent")
+				end
+			end
 		end
 	end
 end
 
 function PluribusHiveDBM:CheckPlayerSelfDebuffs()
-	if not self.activeBoss or not self.activeBoss.selfDebuffs then return end
 	local db = self:GetDB()
+	local data = _G.PluribusHiveDBMData
 	local activeNow = {}
-	for i = 1, 16 do
-		local name
+	for i = 1, 24 do
+		local name, spellId
 		if C_UnitAuras and C_UnitAuras.GetDebuffDataByIndex then
 			local ok, d = pcall(C_UnitAuras.GetDebuffDataByIndex, "player", i)
 			if not ok or not d then break end
 			name = d.name
+			spellId = (not IsSecretDBM(d.spellId)) and tonumber(d.spellId) or nil
 		elseif UnitDebuff then
-			name = UnitDebuff("player", i)
-			if not name then break end
+			local n, _, _, _, _, _, _, _, _, sid = UnitDebuff("player", i)
+			if not n then break end
+			name = n
+			spellId = (not IsSecretDBM(sid)) and tonumber(sid) or nil
 		else
 			break
 		end
-		if _G.PluribusUtils and _G.PluribusUtils.IsSecret and _G.PluribusUtils:IsSecret(name) then
-			name = nil
-		end
+		if IsSecretDBM(name) then name = nil end
 		if name then
 			local low = tostring(name):lower()
-		for _, sd in ipairs(self.activeBoss.selfDebuffs) do
-			if low:find(sd.match, 1, true) then
-				activeNow[sd.match] = true
-				if not self.seenSelfDebuffs[sd.match] then
-					self.seenSelfDebuffs[sd.match] = true
-					self:ShowSpecialWarning(sd.warn, "special", true)
-					-- Zero non-hardware SendChatMessage / SetRaidTarget calls during combat (prevents Blizzard ADDON_ACTION_BLOCKED!)
+			-- 1. Active boss self-debuffs
+			if self.activeBoss and self.activeBoss.selfDebuffs then
+				for _, sd in ipairs(self.activeBoss.selfDebuffs) do
+					if low:find(sd.match, 1, true) then
+						activeNow[sd.match] = true
+						if not self.seenSelfDebuffs[sd.match] then
+							self.seenSelfDebuffs[sd.match] = true
+							self:ShowSpecialWarning(sd.warn, "special", true, 3, "urgent")
+						end
+					end
 				end
 			end
+			-- 2. Universal dangerous debuffs from ANY mob (cursed, webbed, MC, bomb, deep sleep, etc.)
+			if db.prefs.trackNormalEnemies ~= false and data and data.MatchGeneralEnemySpell then
+				local m = data:MatchGeneralEnemySpell(tostring(name), spellId, "debuff")
+				if m and (m.urgency or 1) >= 2 and m.warn and m.warn ~= "" then
+					local dk = "univ_" .. low
+					activeNow[dk] = true
+					if not self.seenSelfDebuffs[dk] then
+						self.seenSelfDebuffs[dk] = true
+						self:ShowSpecialWarning("AUF DIR: " .. m.warn, m.cat or "curse", true, m.urgency or 2, m.sound or "dispel")
+					end
+				end
 			end
 		end
 	end
@@ -1131,20 +1261,22 @@ function PluribusHiveDBM:CreateFrame()
 	local UI = _G.PluribusUIFramework
 	if not UI then return nil end
 
-	local f = UI:CreateFrame("PluribusDBMFrame", UIParent, 800, 540, "Pluribus Deadly Boss Mods (DBM)", "Boss-Timer · Spezialwarnungen · Range-Radar · InfoFrame · Pull/Pause/Pizza · Rekorde")
+	local f = UI:CreateFrame("PluribusDBMFrame", UIParent, 800, 540, "Pluribus Deadly Boss Mods (DBM)", "Boss-Timer · Spezialwarnungen · Range-Radar · InfoFrame · Pull/Pause · Rekorde")
 	f:SetPoint("CENTER")
 	f:Hide()
 
 	if f.header and f.closeBtn then
-		local testBtn = UI:CreateButton(f.header, "Test-Modus", 86, 22, function()
-			PluribusHiveDBM:RunTestMode()
-		end, true)
-		testBtn:SetPoint("RIGHT", f.closeBtn, "LEFT", -6, 0)
+		local optBtn = UI:CreateButton(f.header, "Optionen", 72, 22, function()
+			if _G.PluribusSettingsPanel and _G.PluribusSettingsPanel.Open then
+				_G.PluribusSettingsPanel:Open("Raid, DBM & Cooldowns")
+			end
+		end)
+		optBtn:SetPoint("RIGHT", f.closeBtn, "LEFT", -6, 0)
 
 		local lockBtn = UI:CreateButton(f.header, "Anker bewegen", 104, 22, function()
 			PluribusHiveDBM:SetAnchorsUnlocked(not PluribusHiveDBM.anchorsUnlocked)
 		end)
-		lockBtn:SetPoint("RIGHT", testBtn, "LEFT", -6, 0)
+		lockBtn:SetPoint("RIGHT", optBtn, "LEFT", -6, 0)
 		f.lockBtn = lockBtn
 	end
 
@@ -1153,10 +1285,9 @@ function PluribusHiveDBM:CreateFrame()
 	tabBar:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -46)
 	f.tabs = {}
 	local tabDefs = {
-		{ key = "bosses",  label = "Module (Raids, Dungeons & Mobs)", w = 224 },
-		{ key = "tools",   label = "Live-Tools (Pull/Pause/Pizza)", w = 204 },
-		{ key = "options", label = "Optionen & Warnungen", w = 168 },
-		{ key = "stats",   label = "Kampf-Statistik", w = 148 },
+		{ key = "bosses",  label = "Module (Raids, Dungeons & Mobs)", w = 236 },
+		{ key = "tools",   label = "Live-Tools (Pull/Pause/HUD)", w = 216 },
+		{ key = "stats",   label = "Kampf-Statistik", w = 160 },
 	}
 	local tx = 0
 	for _, td in ipairs(tabDefs) do
@@ -1206,36 +1337,55 @@ local function RenderBossesTab(c, w)
 	local dbm = PluribusHiveDBM
 	local data = _G.PluribusHiveDBMData
 	if not data then return -40 end
+	if data.BuildIndex then data:BuildIndex() end
 	local db = dbm:GetDB()
 	local y = -2
 
-	-- Raid filter pills (2 clean rows of 5)
+	-- Info banner showing Python-generated DB source & Forever raid notice
+	local infoCard = UI:CreateCard(c, w, 46)
+	infoCard:SetPoint("TOPLEFT", c, "TOPLEFT", 0, y)
+	local srcTxt = string.format("|cff38bdf8Quelle: %s|r  |cff4ade80(%d Regeln · Warntöne aktiv)|r", tostring(data.sourceLabel or "Python"), #(data.GENERAL_ENEMY_SPELLS or {}))
+	local i1 = UI:CreateLabel(infoCard, srcTxt, 1, 1, 1, "GameFontHighlightSmall")
+	i1:SetPoint("TOPLEFT", infoCard, "TOPLEFT", 10, -7)
+	local i2 = UI:CreateLabel(infoCard, "|cfffbbf24Hinweis:|r " .. tostring(data.raidsNotice or ""), 0.85, 0.88, 0.94, "GameFontHighlightSmall")
+	i2:SetPoint("TOPLEFT", i1, "BOTTOMLEFT", 0, -4)
+	i2:SetWidth(w - 20); i2:SetJustifyH("LEFT")
+	y = y - 52
+
+	-- Category filter tabs (Python-generated groups: Alle Mobs, Dungeons, DataDump Gelernt, PvP)
 	local rx = 0
-	for idx, rKey in ipairs(data.RAID_ORDER) do
+	for idx, rKey in ipairs(data.RAID_ORDER or {}) do
 		local grp = data.RAIDS[rKey]
 		if grp then
-			local short = grp.name:gsub("%s*%([^)]+%)$", ""):sub(1, 16)
-			local btn = UI:CreateButton(c, short, 142, 22, function()
+			local short = grp.name:gsub("%s*%([^)]+%)$", ""):sub(1, 22)
+			local btn = UI:CreateButton(c, short, 174, 24, function()
 				dbm.selectedRaid = rKey
 				dbm:RefreshUI()
 			end, dbm.selectedRaid == rKey)
 			btn:SetPoint("TOPLEFT", c, "TOPLEFT", rx, y)
-			rx = rx + 146
-			if idx % 5 == 0 then
+			rx = rx + 178
+			if idx % 4 == 0 then
 				rx = 0
-				y = y - 26
+				y = y - 28
 			end
 		end
 	end
-	if rx > 0 then y = y - 28 end
+	if rx > 0 then y = y - 30 end
 	y = y - 4
 
-	local grp = data.RAIDS[dbm.selectedRaid] or data.RAIDS["mc"]
+	local grp = data.RAIDS[dbm.selectedRaid] or data.RAIDS[data.RAID_ORDER[1]]
 	if not grp then return y end
 
 	local gHdr = UI:CreateLabel(c, string.format("|cff38bdf8%s|r  |cff94a3b8— %s|r", grp.name, grp.subtitle or ""), 1, 1, 1, "GameFontNormal")
 	gHdr:SetPoint("TOPLEFT", c, "TOPLEFT", 4, y)
 	y = y - 22
+
+	if #(grp.bosses or {}) == 0 then
+		local empty = UI:CreateLabel(c, "Noch keine Einträge in dieser Kategorie. Sobald du neue Forever-Mobs oder zukünftige Raids bekämpfst, zeichnet HiveDataDump deren Fähigkeiten auf -> Python-Skript (--import-dump) kompiliert sie automatisch hierher!", 0.75, 0.82, 0.92, "GameFontHighlightSmall")
+		empty:SetPoint("TOPLEFT", c, "TOPLEFT", 6, y - 6)
+		empty:SetWidth(w - 16); empty:SetJustifyH("LEFT")
+		return y - 46
+	end
 
 	for idx, boss in ipairs(grp.bosses or {}) do
 		local enabled = db.disabledBosses[boss.id] ~= true
@@ -1301,36 +1451,7 @@ local function RenderToolsTab(c, w)
 	stopBtn:SetPoint("RIGHT", pbCard, "RIGHT", -12, -12)
 	y = y - 82
 
-	-- Custom "Pizza" Timer Card
-	local pzCard = UI:CreateCard(c, w, 78)
-	pzCard:SetPoint("TOPLEFT", c, "TOPLEFT", 0, y)
-	local pzTitle = UI:CreateLabel(pzCard, "|cfffbbf24Eigener Timer (DBM Pizza-Timer — lokal oder an gesamten Raid senden):|r", 1, 1, 1, "GameFontNormal")
-	pzTitle:SetPoint("TOPLEFT", pzCard, "TOPLEFT", 12, -10)
-
-	local secLbl = UI:CreateLabel(pzCard, "Sek:", 0.80, 0.88, 0.96, "GameFontHighlightSmall")
-	secLbl:SetPoint("TOPLEFT", pzTitle, "BOTTOMLEFT", 0, -14)
-	local secBox = UI:CreateInputBox(pzCard, 56, 22)
-	secBox:SetPoint("LEFT", secLbl, "RIGHT", 6, 0)
-	secBox:SetText("60")
-
-	local txtLbl = UI:CreateLabel(pzCard, "Text:", 0.80, 0.88, 0.96, "GameFontHighlightSmall")
-	txtLbl:SetPoint("LEFT", secBox, "RIGHT", 10, 0)
-	local txtBox = UI:CreateInputBox(pzCard, 260, 22)
-	txtBox:SetPoint("LEFT", txtLbl, "RIGHT", 6, 0)
-	txtBox:SetText("Pizza fertig / Weltbuff Drop")
-
-	local localBtn = UI:CreateButton(pzCard, "Start (Lokal)", 100, 22, function()
-		dbm:StartCustomTimer(tonumber(secBox:GetText()) or 60, txtBox:GetText(), false)
-	end)
-	localBtn:SetPoint("LEFT", txtBox, "RIGHT", 8, 0)
-
-	local raidBtn = UI:CreateButton(pzCard, "An Raid senden", 116, 22, function()
-		dbm:StartCustomTimer(tonumber(secBox:GetText()) or 60, txtBox:GetText(), true)
-	end, true)
-	raidBtn:SetPoint("LEFT", localBtn, "RIGHT", 6, 0)
-	y = y - 86
-
-	-- HUD Modules Card (Range Check, InfoFrame, Test Mode, Unlock Anchors)
+	-- HUD Modules Card (Range Check, InfoFrame, Unlock Anchors)
 	local hudCard = UI:CreateCard(c, w, 108)
 	hudCard:SetPoint("TOPLEFT", c, "TOPLEFT", 0, y)
 	local hudTitle = UI:CreateLabel(hudCard, "|cff4ade80HUD-Fenster (Abstands-Radar, InfoFrame & Anker-Positionierung):|r", 1, 1, 1, "GameFontNormal")
@@ -1345,49 +1466,12 @@ local function RenderToolsTab(c, w)
 	local infBtn = UI:CreateButton(hudCard, "InfoFrame An/Aus", 132, 24, function() dbm:ToggleInfoFrame() end)
 	infBtn:SetPoint("LEFT", r20, "RIGHT", 10, 0)
 
-	local tstBtn = UI:CreateButton(hudCard, "Vollständigen DBM Test starten (/dbm test)", 280, 26, function()
-		dbm:RunTestMode()
-	end, true)
-	tstBtn:SetPoint("TOPLEFT", r10, "BOTTOMLEFT", 0, -10)
-
-	local ulkBtn = UI:CreateButton(hudCard, dbm.anchorsUnlocked and "Anker sperren (/dbm lock)" or "Anker entsperren (/dbm unlock)", 220, 26, function()
+	local ulkBtn = UI:CreateButton(hudCard, dbm.anchorsUnlocked and "Anker sperren" or "Anker entsperren", 180, 26, function()
 		dbm:SetAnchorsUnlocked(not dbm.anchorsUnlocked)
 	end)
-	ulkBtn:SetPoint("LEFT", tstBtn, "RIGHT", 10, 0)
+	ulkBtn:SetPoint("TOPLEFT", r10, "BOTTOMLEFT", 0, -10)
 
 	return y - 116
-end
-
-local function RenderOptionsTab(c, w)
-	local UI = _G.PluribusUIFramework
-	local db = PluribusHiveDBM:GetDB()
-	local y = -4
-	local opts = {
-		{ key = "enabled",            label = "Pluribus DBM Boss-Module aktivieren (Hauptschalter)" },
-		{ key = "trackNormalEnemies", label = "Normale Gegner & Dungeon-Trash: Live-Zauberleisten, Unterbrechen-, AoE- & Flucht-Warnungen" },
-		{ key = "trackAllEnemyCasts", label = "Alle Zauber des aktuellen Ziels/Fokus als DBM-Balken anzeigen (auch normale Mobs)" },
-		{ key = "specialWarnings",    label = "Zentrierte Spezialwarnungen (>> BEWEG DICH / UNTERBRECHEN <<) anzeigen" },
-		{ key = "screenFlash",        label = "Bildschirmrand-Blitz (Vignette Flash) bei kritischen Spezialwarnungen" },
-		{ key = "soundAlerts",        label = "Akustische Warntöne bei Boss-Warnungen abspielen" },
-		{ key = "emphasizeHuge",      label = "Timer unter 5 Sekunden automatisch als HUGE-Leiste hervorheben" },
-		{ key = "audioCountdown",     label = "5-4-3-2-1 Countdown-Klicks auf hervorgehobenen Timern & Pulls" },
-		{ key = "autoRangeCheck",     label = "Abstands-Radar automatisch bei Spread-Bossen öffnen (C'Thun, Geddon, KT...)" },
-		{ key = "showBossHP",         label = "Boss-Lebensbalken mit Kampfzeit während Bosskämpfen anzeigen" },
-		{ key = "showInfoFrame",      label = "InfoFrame (Überlebende, Heiler-Mana %, Boss HP%) im Kampf anzeigen" },
-		{ key = "autoWhisperReply",   label = "Automatische Flüster-Antwort im Bosskampf (Status, Boss HP% & Überlebende)" },
-		{ key = "sayOnBomb",          label = "Automatischer /say Ruf bei Bomben-Debuffs (Lebende Bombe, Adrenalin, Injektion)" },
-		{ key = "autoMarkBomb",       label = "Automatisch Totenkopf setzen, wenn du Bomben-Ziel bist (als Lead/Assist)" },
-		{ key = "pvpTimers",          label = "DBM-PvP: Schlachtfeld-Timer für Arathibecken, Alteractal & Start-Countdown" },
-		{ key = "skipRaidCinematics", label = "Zwischensequenzen in Raids/Dungeons automatisch überspringen" },
-	}
-	for _, o in ipairs(opts) do
-		local cb = UI:CreateCheckbox(c, o.label, db.prefs[o.key] ~= false, function(v)
-			db.prefs[o.key] = v
-		end)
-		cb:SetPoint("TOPLEFT", c, "TOPLEFT", 8, y)
-		y = y - 26
-	end
-	return y - 10
 end
 
 local function RenderStatsTab(c, w)
@@ -1447,9 +1531,11 @@ function PluribusHiveDBM:RefreshUI()
 	local w = math.max(620, math.floor((f:GetWidth() or 800) - 66))
 	c:SetWidth(w)
 	local endY = -100
+	if self.activeTab == "options" then
+		self.activeTab = "bosses"
+	end
 	if self.activeTab == "bosses" then endY = RenderBossesTab(c, w)
 	elseif self.activeTab == "tools" then endY = RenderToolsTab(c, w)
-	elseif self.activeTab == "options" then endY = RenderOptionsTab(c, w)
 	elseif self.activeTab == "stats" then endY = RenderStatsTab(c, w) end
 	c:SetHeight(math.max(420, math.abs(endY) + 20))
 end
@@ -1581,8 +1667,12 @@ function PluribusHiveDBM:Initialize()
 			if PluribusHiveDBM.activeBoss and not IsSecretDBM(arg1) and (arg1 == "target" or arg1 == "boss1" or arg1 == "focus") then
 				PluribusHiveDBM:CheckBossHealthAndPhases(arg1)
 			end
-		elseif event == "UNIT_AURA" and not IsSecretDBM(arg1) and arg1 == "player" then
-			PluribusHiveDBM:CheckPlayerSelfDebuffs()
+		elseif event == "UNIT_AURA" and not IsSecretDBM(arg1) then
+			if arg1 == "player" then
+				PluribusHiveDBM:CheckPlayerSelfDebuffs()
+			elseif type(arg1) == "string" and arg1 ~= "pet" then
+				PluribusHiveDBM:CheckEnemyUnitBuffs(arg1)
+			end
 		elseif event == "UNIT_SPELLCAST_STOP" or event == "UNIT_SPELLCAST_INTERRUPTED" or event == "UNIT_SPELLCAST_CHANNEL_STOP" then
 			if not IsSecretDBM(arg1) and type(arg1) == "string" then
 				PluribusHiveDBM:CancelUnitCastTimer(arg1)
@@ -1592,10 +1682,17 @@ function PluribusHiveDBM:Initialize()
 				local spellId = (not IsSecretDBM(arg3)) and tonumber(arg3) or nil
 				local spellName
 				if spellId then
-					if GetSpellInfo then
-						spellName = GetSpellInfo(spellId)
+					if _G.PluribusUtils and _G.PluribusUtils.GetSpellName then
+						spellName = _G.PluribusUtils:GetSpellName(spellId)
 					elseif C_Spell and C_Spell.GetSpellName then
-						spellName = C_Spell.GetSpellName(spellId)
+						local okS, n = pcall(C_Spell.GetSpellName, spellId)
+						if okS then spellName = n end
+					elseif C_Spell and C_Spell.GetSpellInfo then
+						local okS, info = pcall(C_Spell.GetSpellInfo, spellId)
+						if okS and type(info) == "table" then spellName = info.name end
+					elseif GetSpellInfo then
+						local okS, n = pcall(GetSpellInfo, spellId)
+						if okS then spellName = n end
 					end
 				end
 				if not spellName and not IsSecretDBM(arg2) and type(arg2) == "string" then
@@ -1611,20 +1708,24 @@ function PluribusHiveDBM:Initialize()
 					PluribusHiveDBM:MatchTriggerText(spellName)
 				end
 				if event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START" then
-					PluribusHiveDBM:HandleEnemyUnitCast(arg1, event == "UNIT_SPELLCAST_CHANNEL_START", spellName)
+					PluribusHiveDBM:HandleEnemyUnitCast(arg1, event == "UNIT_SPELLCAST_CHANNEL_START", spellName, spellId)
 				elseif event == "UNIT_SPELLCAST_SUCCEEDED" and spellName ~= "" and data and data.MatchGeneralEnemySpell then
-					-- Instant dangerous casts on normal/trash mobs (e.g. Enrage, Frenzy, Whirlwind, War Stomp, Psychic Scream)
 					local okAtk, canAtk = pcall(UnitCanAttack, "player", arg1)
 					if okAtk and canAtk and db.prefs.trackNormalEnemies ~= false then
-						local m = data:MatchGeneralEnemySpell(spellName)
-						if m and (m.cat == "aoe" or m.cat == "tank") then
+						if db.prefs.recordToDataDump ~= false and _G.PluribusHiveDataDump and _G.PluribusHiveDataDump.RecordMobAbility then
+							pcall(_G.PluribusHiveDataDump.RecordMobAbility, _G.PluribusHiveDataDump, arg1, spellName, spellId, 0, false)
+						end
+						local m = data:MatchGeneralEnemySpell(spellName, spellId, nil)
+						local urg = m and (tonumber(m.urgency) or 1) or 1
+						if m and urg >= 2 and m.warn and m.warn ~= "" then
 							local uLbl = SafeStrDBM(UnitName and UnitName(arg1))
 							local nowT = GetTime and GetTime() or 0
 							local wk = tostring(arg1) .. "_inst_" .. spellName
 							PluribusHiveDBM._lastMobWarn = PluribusHiveDBM._lastMobWarn or {}
-							if (nowT - (PluribusHiveDBM._lastMobWarn[wk] or 0)) >= 4.0 then
+							if (nowT - (PluribusHiveDBM._lastMobWarn[wk] or 0)) >= 3.5 then
 								PluribusHiveDBM._lastMobWarn[wk] = nowT
-								PluribusHiveDBM:ShowSpecialWarning((uLbl ~= "" and (uLbl .. " — ") or "") .. m.warn, m.cat, arg1 == "target" or arg1 == "focus")
+								local playS = (urg >= 3) or (arg1 == "target" or arg1 == "focus")
+								PluribusHiveDBM:ShowSpecialWarning((uLbl ~= "" and (uLbl .. " — ") or "") .. m.warn, m.cat, playS, urg, m.sound)
 							end
 						end
 					end

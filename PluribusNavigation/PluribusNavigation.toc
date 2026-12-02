@@ -4,10 +4,11 @@
 ## Author: Pluribus Suite Team
 ## Version: 2.2.0
 ## Dependencies: PluribusCore
-## OptionalDeps: PluribusWowheadDB
+## OptionalDeps: PluribusDB
 ## X-Category: Map & Minimap
 ## X-License: MIT
 
+Data\ExtractedNavMesh.lua
 Modules\HiveGuildTransit.lua
 Modules\HivePathfinder.lua
 Modules\HiveTerrainMesh.lua

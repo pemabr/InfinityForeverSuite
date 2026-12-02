@@ -529,6 +529,15 @@ function PluribusHiveForever:ShowGearQuestToast(itemName, sourceText)
 
 		t.body = body
 		t.sub = sub
+		if UI.MakeResizable then
+			UI:MakeResizable(t, {
+				storageKey = "PluribusGearQuestToast",
+				minWidth = 260,
+				minHeight = 56,
+				maxWidth = 620,
+				maxHeight = 160,
+			})
+		end
 		t:Hide()
 		self.toastFrame = t
 	end

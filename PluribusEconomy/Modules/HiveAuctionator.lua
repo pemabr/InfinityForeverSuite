@@ -2639,7 +2639,7 @@ function PluribusHiveAuctionator:BuildShoppingView(panel)
 	delListBtn:SetPoint("LEFT", impExpBtn, "RIGHT", 3, 0)
 
 	-- Row 2: Search input + Search + Add to list + Filter + Recent Searches
-	local searchBox = UI:CreateInputBox(container, 162, 22)
+	local searchBox = UI:CreateInputBox(container, 162, 22, nil, "item")
 	searchBox:SetPoint("TOPLEFT", container, "TOPLEFT", 0, -26)
 
 	local function BuildCurrentFilter()

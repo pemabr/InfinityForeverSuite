@@ -115,7 +115,7 @@ function PerformanceOptimizer:ProfileFrame()
 	-- Profile active suite addons
 	local addons = {
 		"PluribusCore",
-		"PluribusWowheadDB",
+		"PluribusDB",
 	}
 	
 	for _, addonName in ipairs(addons) do

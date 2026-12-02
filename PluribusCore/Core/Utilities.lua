@@ -459,4 +459,64 @@ function PluribusUtils:GetUnitMapPosition(unit)
 	return 0, 0, nil
 end
 
+function PluribusUtils:GetMerchantItemInfo(index)
+	if not index then return nil end
+	if C_MerchantFrame and C_MerchantFrame.GetItemInfo then
+		local ok, info = pcall(C_MerchantFrame.GetItemInfo, index)
+		if ok and type(info) == "table" then
+			return info.name, info.texture, info.price or 0, info.stackCount or 1, info.numAvailable or -1, info.isUsable
+		end
+	end
+	if GetMerchantItemInfo then
+		local ok, name, tex, price, qty, numAvail, isUsable = pcall(GetMerchantItemInfo, index)
+		if ok then
+			return name, tex, price or 0, qty or 1, numAvail or -1, isUsable
+		end
+	end
+	return nil
+end
+
+function PluribusUtils:GetSpellName(spell)
+	if spell == nil or self:IsSecret(spell) then return nil end
+	if C_Spell and C_Spell.GetSpellName then
+		local ok, n = pcall(C_Spell.GetSpellName, spell)
+		if ok then
+			local s = self:SafeString(n, nil)
+			if s and s ~= "" then return s end
+		end
+	end
+	if C_Spell and C_Spell.GetSpellInfo then
+		local ok, info = pcall(C_Spell.GetSpellInfo, spell)
+		if ok and type(info) == "table" then
+			local s = self:SafeString(info.name, nil)
+			if s and s ~= "" then return s end
+		end
+	end
+	if GetSpellInfo then
+		local ok, n = pcall(GetSpellInfo, spell)
+		if ok then
+			local s = self:SafeString(n, nil)
+			if s and s ~= "" then return s end
+		end
+	end
+	return nil
+end
+
+function PluribusUtils:Print(message, tag)
+	local prefix = tag and ("|cff00ccff[Pluribus:" .. tostring(tag) .. "]|r ") or "|cff00ccff[Pluribus]|r "
+	local line = prefix .. tostring(message or "")
+	if DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.AddMessage then
+		DEFAULT_CHAT_FRAME:AddMessage(line)
+	elseif print then
+		print(line)
+	end
+end
+
+function PluribusUtils:TableSize(tbl)
+	if type(tbl) ~= "table" then return 0 end
+	local n = 0
+	for _ in pairs(tbl) do n = n + 1 end
+	return n
+end
+
 return PluribusUtils

@@ -1332,7 +1332,7 @@ function Dashboard:ShowDKPManagement(parent)
 
 	local nameLbl = UI:CreateLabel(formCard, "Player Name:", 0.75, 0.82, 0.90, "GameFontHighlightSmall")
 	nameLbl:SetPoint("TOPLEFT", formCard, "TOPLEFT", 12, -32)
-	local nameBox = UI:CreateInputBox(formCard, 170, 24)
+	local nameBox = UI:CreateInputBox(formCard, 170, 24, nil, "player")
 	nameBox:SetPoint("TOPLEFT", formCard, "TOPLEFT", 12, -48)
 	if UnitName then
 		nameBox:SetText(NormalizePlayer(UnitName("target") or UnitName("player") or ""))
@@ -1693,11 +1693,11 @@ function Dashboard:ShowTransactionHistory(parent)
 		end, self.txManualKind == "AUDIT")
 		auditModeBtn:SetPoint("LEFT", lootModeBtn, "RIGHT", 4, 0)
 
-		local mMember = UI:CreateInputBox(mCard, 118, 22)
+		local mMember = UI:CreateInputBox(mCard, 118, 22, nil, "player")
 		mMember:SetPoint("LEFT", auditModeBtn, "RIGHT", 8, 0)
 		mMember:SetText(NormalizePlayer((UnitName and (UnitName("target") or UnitName("player"))) or ""))
 
-		local mItem = UI:CreateInputBox(mCard, 176, 22)
+		local mItem = UI:CreateInputBox(mCard, 176, 22, nil, "item")
 		mItem:SetPoint("LEFT", mMember, "RIGHT", 6, 0)
 		mItem:SetText(self.txManualKind == "LOOT" and "Item Name or Shift-Click" or "Policy / Audit Subject")
 

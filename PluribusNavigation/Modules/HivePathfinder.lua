@@ -763,20 +763,26 @@ end
 -- ============================================================================
 function PluribusHivePathfinder:GetMovementSpeeds()
 	local landSpeed = BASE_RUN_SPEED
+	local indoorSpeed = BASE_RUN_SPEED -- Indoors/caves: NEVER mounts, Travel Form, or Ghost Wolf!
 	local waterSpeed = BASE_SWIM_SPEED
 	local landTag = "Fuß"
+	local indoorTag = "Fuß (Innen)"
 	local waterTag = "Schwimmen"
 
 	local lvl = (UnitLevel and UnitLevel("player")) or 60
 	local cls = (PluribusHive and PluribusHive:GetPlayerClass()) or "WARRIOR"
 
 	-- Live UnitSpeed check (captures active mounts & buffs accurately!)
+	local isMountedNow = (IsMounted and IsMounted()) and true or false
 	if GetUnitSpeed then
 		local ok, cur, run, _, swim = pcall(GetUnitSpeed, "player")
 		if ok then
 			if tonumber(run) and run > landSpeed then landSpeed = run end
 			if tonumber(cur) and cur > landSpeed then landSpeed = cur end
 			if tonumber(swim) and swim > waterSpeed then waterSpeed = swim end
+			if not isMountedNow and IsIndoors and IsIndoors() and tonumber(run) and run > indoorSpeed and run <= BASE_RUN_SPEED * 1.45 then
+				indoorSpeed = run
+			end
 		end
 	end
 
@@ -794,7 +800,9 @@ function PluribusHivePathfinder:GetMovementSpeeds()
 				landTag = "Reisegestalt/Wolf"
 			elseif low:find("cheetah", 1, true) or low:find("gepard", 1, true) or low:find("pack", 1, true) then
 				landSpeed = math.max(landSpeed, BASE_RUN_SPEED * 1.30)
+				indoorSpeed = math.max(indoorSpeed, BASE_RUN_SPEED * 1.30) -- Cheetah works indoors!
 				landTag = "Gepard"
+				indoorTag = "Gepard (Innen)"
 			end
 		end
 	end
@@ -812,7 +820,9 @@ function PluribusHivePathfinder:GetMovementSpeeds()
 		if landTag == "Fuß" then landTag = "Geisterwolf" end
 	elseif cls == "HUNTER" and lvl >= 20 then
 		landSpeed = math.max(landSpeed, BASE_RUN_SPEED * 1.30)
+		indoorSpeed = math.max(indoorSpeed, BASE_RUN_SPEED * 1.30)
 		if landTag == "Fuß" then landTag = "Aspekt des Geparden" end
+		indoorTag = "Gepard (Innen)"
 	end
 
 	-- Check equipped Fishing Pole / Hydrocane / Azure Silk Belt / Swim Hook in bags/equipped
@@ -825,8 +835,8 @@ function PluribusHivePathfinder:GetMovementSpeeds()
 		end
 	end
 
-	-- Mount availability heuristic from IsMounted or Classic mount levels
-	if IsMounted and IsMounted() then
+	-- Mount availability heuristic from IsMounted or Classic mount levels (OUTDOOR ONLY!)
+	if isMountedNow then
 		if landSpeed >= BASE_RUN_SPEED * 1.9 then
 			landTag = "100% Mount"
 		else
@@ -843,8 +853,10 @@ function PluribusHivePathfinder:GetMovementSpeeds()
 
 	return {
 		landSpeed = landSpeed,
+		indoorSpeed = indoorSpeed,
 		waterSpeed = waterSpeed,
 		landTag = landTag,
+		indoorTag = indoorTag,
 		waterTag = waterTag,
 	}
 end
@@ -2188,11 +2200,16 @@ function PluribusHivePathfinder:GetRoutePathForMap(viewedZone, curZone, playerX,
 		if lx and ly then
 			if prevX and prevY then
 				local dist = math.sqrt((lx - prevX) ^ 2 + (ly - prevY) ^ 2)
-				if dist >= 0.4 then
+				if dist >= 0.1 then
 					table.insert(segments, {
 						x1 = prevX, y1 = prevY,
 						x2 = lx, y2 = ly,
 						mode = mode,
+						z = leg.z,
+						zDelta = leg.zDelta or 0,
+						indoor = leg.indoor == true,
+						dropYds = leg.dropYds or 0,
+						fallDmgPct = leg.fallDmgPct or 0,
 						leg = leg,
 						legIdx = i,
 					})

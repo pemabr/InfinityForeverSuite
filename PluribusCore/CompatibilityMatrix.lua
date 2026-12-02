@@ -11,7 +11,7 @@ local CompatibilityMatrix = {
 	
 	addons = {
 		"PluribusCore",
-		"PluribusWowheadDB",
+		"PluribusDB",
 	},
 	
 	namespaceMap = {}, -- {addonName = {symbols = {name = "usage_count"}}}

@@ -341,6 +341,46 @@ function collectAddonZipEntries(rootDir) {
     }
   }
 
+  // Also bundle CurseForge branding assets (PNG logos + project page summaries & credits) under CurseForge_Assets/
+  const downloadsDir = path.join(rootDir, "downloads");
+  if (fs.existsSync(downloadsDir) && fs.statSync(downloadsDir).isDirectory()) {
+    dirs.add("CurseForge_Assets/");
+    function walkDownloads(currentDir) {
+      const entries = fs.readdirSync(currentDir, { withFileTypes: true })
+        .sort((a, b) => a.name.localeCompare(b.name));
+      for (const entry of entries) {
+        if (entry.name.startsWith(".")) continue;
+        const fullPath = path.join(currentDir, entry.name);
+        const relFromDownloads = path.relative(downloadsDir, fullPath).split(path.sep).join("/");
+        const zipRel = "CurseForge_Assets/" + relFromDownloads;
+        if (entry.isDirectory()) {
+          dirs.add(zipRel + "/");
+          walkDownloads(fullPath);
+        } else if (entry.isFile()) {
+          const stat = fs.statSync(fullPath);
+          files.push({ rel: zipRel, fullPath, mtime: stat.mtime });
+        }
+      }
+    }
+    walkDownloads(downloadsDir);
+  }
+
+  // Also bundle the Python offline DB, NavMesh, DBM, GearSim & Leveling Guide builder toolkit under tools/
+  const toolsDir = path.join(rootDir, "tools");
+  if (fs.existsSync(toolsDir) && fs.statSync(toolsDir).isDirectory()) {
+    dirs.add("tools/");
+    const entries = fs.readdirSync(toolsDir, { withFileTypes: true })
+      .sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (entry.name.startsWith(".") || entry.name === "__pycache__") continue;
+      if (!entry.isFile()) continue;
+      if (!entry.name.endsWith(".py") && entry.name !== "README.md") continue;
+      const fullPath = path.join(toolsDir, entry.name);
+      const stat = fs.statSync(fullPath);
+      files.push({ rel: "tools/" + entry.name, fullPath, mtime: stat.mtime });
+    }
+  }
+
   return { dirs: Array.from(dirs).sort(), files };
 }
 
@@ -516,6 +556,57 @@ function safeResolveAddonFile(relPath) {
   return { full, normalized };
 }
 
+function safeResolveDownloadAsset(subDir, filename) {
+  if (!filename || typeof filename !== "string") return null;
+  if (!/^[A-Za-z0-9._-]+$/.test(filename)) return null;
+  const baseDir = path.resolve(__dirname, "downloads", subDir);
+  const full = path.resolve(baseDir, filename);
+  if (!full.startsWith(baseDir + path.sep)) return null;
+  if (!fs.existsSync(full) || !fs.statSync(full).isFile()) return null;
+  return full;
+}
+
+function getCurseForgeAssets() {
+  const pagesDir = path.join(__dirname, "downloads", "pages");
+  const logosDir = path.join(__dirname, "downloads", "logos");
+  if (!fs.existsSync(pagesDir)) return [];
+  const entries = fs.readdirSync(pagesDir)
+    .filter((f) => f.endsWith(".md"))
+    .sort((a, b) => {
+      if (a === "PluribusSuite.md") return -1;
+      if (b === "PluribusSuite.md") return 1;
+      return a.localeCompare(b);
+    });
+
+  return entries.map((mdFile) => {
+    const id = mdFile.replace(/\.md$/, "");
+    const raw = fs.readFileSync(path.join(pagesDir, mdFile), "utf8");
+    const titleM = raw.match(/\*\*Project Title:\*\*\s*(.+)/);
+    const catM = raw.match(/\*\*Suggested Category:\*\*\s*(.+)/);
+    const depM = raw.match(/\*\*Dependencies:\*\*\s*(.+)/);
+    const sumM = raw.match(/```text\r?\n([\s\S]*?)\r?\n```/);
+    const bodyIdx = raw.indexOf("## Project Page Text");
+    const pageBody = bodyIdx >= 0
+      ? raw.slice(bodyIdx).replace(/^## Project Page Text[^\n]*\r?\n+/, "").trim()
+      : raw;
+    const pngName = `${id}.png`;
+    const hasLogo = fs.existsSync(path.join(logosDir, pngName));
+    return {
+      id,
+      title: titleM ? titleM[1].trim() : id,
+      category: catM ? catM[1].trim() : "Addon",
+      dependencies: depM ? depM[1].trim() : "",
+      summary: sumM ? sumM[1].trim() : "",
+      pageBody,
+      rawMarkdown: raw,
+      logoFile: pngName,
+      logoUrl: hasLogo ? `/downloads/logos/${encodeURIComponent(pngName)}` : "",
+      pageFile: mdFile,
+      pageUrl: `/downloads/pages/${encodeURIComponent(mdFile)}`,
+    };
+  });
+}
+
 function renderHtml() {
   return `<!DOCTYPE html>
 <html lang="en">
@@ -670,6 +761,122 @@ function renderHtml() {
       white-space: pre-wrap;
     }
     .modal-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+    .cf-modal {
+      width: 1080px;
+      max-width: 95vw;
+      height: 84vh;
+      max-height: 780px;
+      display: flex;
+      flex-direction: column;
+      padding: 18px 20px;
+    }
+    .cf-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 12px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .cf-head h2 { margin: 0; font-size: 16px; color: var(--gold); }
+    .cf-head p { margin: 3px 0 0; font-size: 12px; color: var(--muted); }
+    .cf-body {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      gap: 14px;
+    }
+    @media (max-width: 860px) {
+      .cf-body { grid-template-columns: 1fr; }
+    }
+    .cf-grid {
+      overflow-y: auto;
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+      align-content: start;
+      padding-right: 4px;
+    }
+    .cf-card {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      padding: 10px 8px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #0d121d;
+      color: var(--text);
+      cursor: pointer;
+      text-align: center;
+    }
+    .cf-card:hover { background: var(--panel-2); border-color: #38bdf8; }
+    .cf-card.active { background: var(--panel-2); border-color: var(--gold); box-shadow: 0 0 0 1px rgba(234,179,8,0.4); }
+    .cf-card img { width: 72px; height: 72px; object-fit: contain; display: block; }
+    .cf-card-name { font-size: 12px; font-weight: 600; color: var(--text); word-break: break-word; }
+    .cf-detail {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      background: #0b0f18;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px;
+      gap: 10px;
+    }
+    .cf-detail-top {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .cf-detail-top img { width: 76px; height: 76px; flex-shrink: 0; }
+    .cf-detail-meta { flex: 1; min-width: 0; }
+    .cf-detail-title { font-size: 14.5px; font-weight: 700; color: var(--gold); margin: 0 0 4px; }
+    .cf-detail-sub { font-size: 11.5px; color: var(--muted); }
+    .cf-detail-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .cf-summary-box {
+      background: #101624;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 9px 11px;
+      font-size: 12.5px;
+      line-height: 1.45;
+      color: #e2e8f0;
+    }
+    .cf-label-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .cf-md {
+      flex: 1;
+      min-height: 0;
+      margin: 0;
+      padding: 12px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #070a10;
+      color: #dbe4f0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      line-height: 1.5;
+      overflow: auto;
+      white-space: pre-wrap;
+    }
+    .btn-sm {
+      padding: 5px 10px;
+      font-size: 11.5px;
+      border-radius: 5px;
+    }
     .hive-status-wrap { position: relative; }
     .hive-status-btn {
       display: inline-flex;
@@ -923,6 +1130,7 @@ function renderHtml() {
         </section>
       </div>
       <input id="search" class="search" type="search" placeholder="Filter addons or files..." />
+      <button id="curseforgeBtn" class="btn-sync" type="button">CurseForge Assets</button>
       <button id="wowheadSyncBtn" class="btn-sync" type="button">Sync Wowhead DB</button>
       <button id="downloadBtn" class="btn-download" type="button">Download AddOns (.zip)</button>
     </div>
@@ -958,6 +1166,49 @@ function renderHtml() {
       <div id="whStatus" class="modal-status">Checking current cache status...</div>
       <div class="modal-footer">
         <button id="whCloseBtn" class="btn-sync" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+  <div id="cfModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="cfModalTitle">
+    <div class="modal cf-modal">
+      <div class="cf-head">
+        <div>
+          <h2 id="cfModalTitle">CurseForge Logos, Summaries &amp; Project Pages</h2>
+          <p>All 12 transparent 512×512 PNG logos and Markdown project pages (with full author credits) are stored in <code>downloads/</code> and bundled under <code>CurseForge_Assets/</code> inside the ZIP.</p>
+        </div>
+        <button id="cfCloseBtn" class="btn-sync" type="button">Close</button>
+      </div>
+      <div class="cf-body">
+        <div id="cfGrid" class="cf-grid" aria-label="CurseForge Addon Logos"></div>
+        <div class="cf-detail">
+          <div class="cf-detail-top">
+            <img id="cfDetailLogo" src="" alt="Selected addon logo" />
+            <div class="cf-detail-meta">
+              <div id="cfDetailTitle" class="cf-detail-title">Select an addon</div>
+              <div id="cfDetailSub" class="cf-detail-sub"></div>
+              <div class="cf-detail-actions">
+                <a id="cfDownloadPng" class="btn-download btn-sm" href="#" download>Download PNG (512×512)</a>
+                <a id="cfDownloadMd" class="btn-sync btn-sm" href="#" download>Download .md</a>
+                <button id="cfCopySummary" class="btn-sync btn-sm" type="button">Copy Summary</button>
+                <button id="cfCopyPage" class="btn-sync btn-sm" type="button">Copy Page Text</button>
+              </div>
+            </div>
+          </div>
+          <div>
+            <div class="cf-label-row">
+              <span>CurseForge Summary</span>
+              <span id="cfSummaryLen">0 chars</span>
+            </div>
+            <div id="cfSummaryBox" class="cf-summary-box"></div>
+          </div>
+          <div style="flex:1;min-height:0;display:flex;flex-direction:column;">
+            <div class="cf-label-row">
+              <span>Project Page Description &amp; Acknowledgments</span>
+              <span id="cfFileLabel"></span>
+            </div>
+            <pre id="cfMdView" class="cf-md"></pre>
+          </div>
+        </div>
       </div>
     </div>
   </div>
@@ -1276,7 +1527,105 @@ function renderHtml() {
       if (e.key === "Escape") {
         setHivePopoverOpen(false);
         syncModal.classList.remove("open");
+        cfModal.classList.remove("open");
       }
+    });
+
+    // CurseForge Branding Assets Modal (12 PNG logos + 12 Summaries & Project Pages)
+    const cfModal = document.getElementById("cfModal");
+    const cfGrid = document.getElementById("cfGrid");
+    const cfDetailLogo = document.getElementById("cfDetailLogo");
+    const cfDetailTitle = document.getElementById("cfDetailTitle");
+    const cfDetailSub = document.getElementById("cfDetailSub");
+    const cfDownloadPng = document.getElementById("cfDownloadPng");
+    const cfDownloadMd = document.getElementById("cfDownloadMd");
+    const cfCopySummary = document.getElementById("cfCopySummary");
+    const cfCopyPage = document.getElementById("cfCopyPage");
+    const cfSummaryBox = document.getElementById("cfSummaryBox");
+    const cfSummaryLen = document.getElementById("cfSummaryLen");
+    const cfFileLabel = document.getElementById("cfFileLabel");
+    const cfMdView = document.getElementById("cfMdView");
+
+    let cfAssets = [];
+    let selectedCf = null;
+
+    function selectCfAsset(asset) {
+      if (!asset) return;
+      selectedCf = asset;
+      cfGrid.querySelectorAll(".cf-card").forEach((el) => {
+        el.classList.toggle("active", el.dataset.id === asset.id);
+      });
+      cfDetailLogo.src = asset.logoUrl;
+      cfDetailLogo.alt = asset.id + " CurseForge Logo";
+      cfDetailTitle.textContent = asset.title;
+      cfDetailSub.textContent = asset.category + (asset.dependencies ? " · " + asset.dependencies : "");
+      cfDownloadPng.href = asset.logoUrl + "?download=1";
+      cfDownloadPng.download = asset.logoFile;
+      cfDownloadMd.href = asset.pageUrl + "?download=1";
+      cfDownloadMd.download = asset.pageFile;
+      cfSummaryBox.textContent = asset.summary;
+      cfSummaryLen.textContent = asset.summary.length + " chars";
+      cfFileLabel.textContent = "CurseForge_Assets/pages/" + asset.pageFile;
+      cfMdView.textContent = asset.pageBody;
+    }
+
+    async function loadCurseForgeAssets() {
+      if (cfAssets.length === 0) {
+        const res = await fetch("/api/curseforge-assets", { cache: "no-store" });
+        const data = await res.json();
+        cfAssets = data.assets || [];
+        cfGrid.innerHTML = cfAssets.map((a) => \`
+          <button class="cf-card" type="button" data-id="\${escapeHtml(a.id)}">
+            <img src="\${escapeHtml(a.logoUrl)}" alt="\${escapeHtml(a.id)} logo" />
+            <span class="cf-card-name">\${escapeHtml(a.id)}</span>
+          </button>
+        \`).join("");
+        cfGrid.querySelectorAll(".cf-card").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const found = cfAssets.find((x) => x.id === btn.dataset.id);
+            if (found) selectCfAsset(found);
+          });
+        });
+      }
+      if (!selectedCf && cfAssets.length > 0) {
+        selectCfAsset(cfAssets[0]);
+      }
+    }
+
+    function flashCopyBtn(btn, label) {
+      const orig = btn.textContent;
+      btn.textContent = label;
+      setTimeout(() => { btn.textContent = orig; }, 1600);
+    }
+
+    cfCopySummary.addEventListener("click", async () => {
+      if (!selectedCf) return;
+      try {
+        await navigator.clipboard.writeText(selectedCf.summary);
+        flashCopyBtn(cfCopySummary, "Copied!");
+      } catch {
+        flashCopyBtn(cfCopySummary, "Copy failed");
+      }
+    });
+    cfCopyPage.addEventListener("click", async () => {
+      if (!selectedCf) return;
+      try {
+        await navigator.clipboard.writeText(selectedCf.pageBody);
+        flashCopyBtn(cfCopyPage, "Copied!");
+      } catch {
+        flashCopyBtn(cfCopyPage, "Copy failed");
+      }
+    });
+    document.getElementById("curseforgeBtn").addEventListener("click", () => {
+      setHivePopoverOpen(false);
+      cfModal.classList.add("open");
+      loadCurseForgeAssets();
+    });
+    document.getElementById("cfCloseBtn").addEventListener("click", () => {
+      cfModal.classList.remove("open");
+    });
+    cfModal.addEventListener("click", (e) => {
+      if (e.target === cfModal) cfModal.classList.remove("open");
     });
 
     document.getElementById("wowheadSyncBtn").addEventListener("click", () => {
@@ -1444,6 +1793,52 @@ const server = http.createServer(async (req, res) => {
     const content = fs.readFileSync(target.full, "utf8");
     res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
     res.end(content);
+    return;
+  }
+
+  if (url.pathname === "/api/curseforge-assets") {
+    try {
+      const assets = getCurseForgeAssets();
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(JSON.stringify({ assets }));
+    } catch (err) {
+      res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ error: String(err) }));
+    }
+    return;
+  }
+
+  if (url.pathname.startsWith("/downloads/logos/")) {
+    const fname = decodeURIComponent(url.pathname.slice("/downloads/logos/".length));
+    const full = safeResolveDownloadAsset("logos", fname);
+    if (!full || !fname.endsWith(".png")) {
+      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Not found");
+      return;
+    }
+    const headers = { "Content-Type": "image/png", "Cache-Control": "no-store" };
+    if (url.searchParams.get("download") === "1") {
+      headers["Content-Disposition"] = `attachment; filename="${fname}"`;
+    }
+    res.writeHead(200, headers);
+    res.end(fs.readFileSync(full));
+    return;
+  }
+
+  if (url.pathname.startsWith("/downloads/pages/")) {
+    const fname = decodeURIComponent(url.pathname.slice("/downloads/pages/".length));
+    const full = safeResolveDownloadAsset("pages", fname);
+    if (!full || !fname.endsWith(".md")) {
+      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Not found");
+      return;
+    }
+    const headers = { "Content-Type": "text/markdown; charset=utf-8", "Cache-Control": "no-store" };
+    if (url.searchParams.get("download") === "1") {
+      headers["Content-Disposition"] = `attachment; filename="${fname}"`;
+    }
+    res.writeHead(200, headers);
+    res.end(fs.readFileSync(full, "utf8"));
     return;
   }
 

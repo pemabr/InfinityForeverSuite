@@ -166,11 +166,42 @@ local HOT_SPELLS = {
 	{ id = 29166, en = "Innervate",               de = "Anregen",                 tag = "IN", r = 0.30, g = 0.78, b = 0.98 },
 }
 
--- Missing Raid Buff Watcher per Healer/Support Class
+-- Full Smart Class Buff Catalog for HealBot 1-Click Buffing (EN + DE)
+local CLASS_BUFF_CATALOG = {
+	PRIEST = {
+		{ id = "fort",   label = "Seelenst.", spellID = 1243,  en = "Power Word: Fortitude", de = "Machtwort: Seelenstärke", groupSpellID = 21562, groupEN = "Prayer of Fortitude",         groupDE = "Gebet der Seelenstärke",   match = { "power word: fortitude", "prayer of fortitude", "machtwort: seelenstärke", "gebet der seelenstärke" } },
+		{ id = "spirit", label = "Willen",    spellID = 14752, en = "Divine Spirit",         de = "Göttlicher Willen",       groupSpellID = 27681, groupEN = "Prayer of Spirit",            groupDE = "Gebet der Willenskraft",   match = { "divine spirit", "prayer of spirit", "göttlicher willen", "gebet der willenskraft" } },
+		{ id = "shadow", label = "Schatten",  spellID = 976,   en = "Shadow Protection",     de = "Schattenschutz",          groupSpellID = 27683, groupEN = "Prayer of Shadow Protection", groupDE = "Gebet des Schattenschutzes", match = { "shadow protection", "prayer of shadow", "schattenschutz", "gebet des schattenschutzes" } },
+	},
+	DRUID = {
+		{ id = "motw",   label = "Wildnis",   spellID = 1126,  en = "Mark of the Wild",      de = "Mal der Wildnis",         groupSpellID = 21849, groupEN = "Gift of the Wild",            groupDE = "Gabe der Wildnis",         match = { "mark of the wild", "gift of the wild", "mal der wildnis", "gabe der wildnis" } },
+		{ id = "thorns", label = "Dornen",    spellID = 467,   en = "Thorns",                de = "Dornen",                  match = { "thorns", "dornen" } },
+	},
+	MAGE = {
+		{ id = "ai",     label = "Intell.",   spellID = 1459,  en = "Arcane Intellect",      de = "Arkane Intelligenz",      groupSpellID = 23028, groupEN = "Arcane Brilliance",           groupDE = "Arkane Brillanz",          match = { "arcane intellect", "arcane brilliance", "arkane intelligenz", "arkane brillanz" } },
+	},
+	PALADIN = {
+		{ id = "bok",    label = "Könige",    spellID = 20217, en = "Blessing of Kings",     de = "Segen der Könige",        groupSpellID = 25898, groupEN = "Greater Blessing of Kings",     groupDE = "Großer Segen der Könige",     match = { "blessing of kings", "segen der könige" } },
+		{ id = "bom",    label = "Macht",     spellID = 19740, en = "Blessing of Might",     de = "Segen der Macht",         groupSpellID = 25782, groupEN = "Greater Blessing of Might",     groupDE = "Großer Segen der Macht",      match = { "blessing of might", "segen der macht" } },
+		{ id = "bow",    label = "Weisheit",  spellID = 19742, en = "Blessing of Wisdom",    de = "Segen der Weisheit",      groupSpellID = 25894, groupEN = "Greater Blessing of Wisdom",    groupDE = "Großer Segen der Weisheit",   match = { "blessing of wisdom", "segen der weisheit" } },
+		{ id = "bosalv", label = "Rettung",   spellID = 1038,  en = "Blessing of Salvation", de = "Segen der Rettung",       groupSpellID = 25895, groupEN = "Greater Blessing of Salvation", groupDE = "Großer Segen der Rettung",    match = { "blessing of salvation", "segen der rettung" } },
+		{ id = "bosanc", label = "Refugium",  spellID = 20911, en = "Blessing of Sanctuary", de = "Segen des Refugiums",     groupSpellID = 25899, groupEN = "Greater Blessing of Sanctuary", groupDE = "Großer Segen des Refugiums",  match = { "blessing of sanctuary", "segen des refugiums" } },
+		{ id = "bol",    label = "Licht",     spellID = 19977, en = "Blessing of Light",     de = "Segen des Lichts",        groupSpellID = 25890, groupEN = "Greater Blessing of Light",     groupDE = "Großer Segen des Lichts",     match = { "blessing of light", "segen des lichts" } },
+	},
+	WARLOCK = {
+		{ id = "ub",     label = "Atem",      spellID = 5697,  en = "Unending Breath",       de = "Unendlicher Atem",        match = { "unending breath", "unendlicher atem" } },
+	},
+	SHAMAN = {
+		{ id = "ww",     label = "Wasser",    spellID = 546,   en = "Water Walking",         de = "Wasserwandeln",           match = { "water walking", "wasserwandeln" } },
+	},
+	WARRIOR = {
+		{ id = "bs",     label = "Schlachtr.",spellID = 6673,  en = "Battle Shout",          de = "Schlachtruf",             selfOnly = true, match = { "battle shout", "schlachtruf" } },
+	},
+}
 local CLASS_RAID_BUFFS = {
-	PRIEST  = { "power word: fortitude", "prayer of fortitude", "machtwort: seelenstärke", "gebet der seelenstärke" },
-	DRUID   = { "mark of the wild", "gift of the wild", "mal der wildnis", "gabe der wildnis" },
-	MAGE    = { "arcane intellect", "arcane brilliance", "arkane intelligenz", "arkane brillanz" },
+	PRIEST  = CLASS_BUFF_CATALOG.PRIEST[1].match,
+	DRUID   = CLASS_BUFF_CATALOG.DRUID[1].match,
+	MAGE    = CLASS_BUFF_CATALOG.MAGE[1].match,
 	PALADIN = { "blessing of ", "greater blessing of ", "segen der ", "segen des ", "großer segen" },
 }
 
@@ -206,6 +237,58 @@ function PluribusHealDecursive:GetClassResSpell(classFile)
 	if cls == "SHAMAN"  then return ResolveSpell(2008,  "Ancestral Spirit", "Geist der Ahnen") end
 	if cls == "DRUID"   then return ResolveSpell(20484, "Rebirth",          "Wiedergeburt") end
 	return nil
+end
+
+function PluribusHealDecursive:GetClassBuffList(classFile)
+	local cls = classFile or self:GetPlayerClass()
+	return CLASS_BUFF_CATALOG[cls] or {}
+end
+
+function PluribusHealDecursive:GetActiveClassBuffDef(classFile)
+	local list = self:GetClassBuffList(classFile)
+	if #list == 0 then return nil end
+	local wanted = self.config and self.config.selectedBuffId
+	if wanted then
+		for _, def in ipairs(list) do
+			if def.id == wanted then return def end
+		end
+	end
+	return list[1]
+end
+
+function PluribusHealDecursive:ResolveBuffSpellName(def, preferGroup)
+	if not def then return nil end
+	if preferGroup and def.groupSpellID then
+		local known = false
+		if IsSpellKnown then
+			local ok, k = pcall(IsSpellKnown, def.groupSpellID)
+			if ok and k then known = true end
+		elseif IsPlayerSpell then
+			local ok, k = pcall(IsPlayerSpell, def.groupSpellID)
+			if ok and k then known = true end
+		end
+		if known then
+			return ResolveSpell(def.groupSpellID, def.groupEN, def.groupDE)
+		end
+	end
+	return ResolveSpell(def.spellID, def.en, def.de)
+end
+
+function PluribusHealDecursive:CycleClassBuff()
+	local list = self:GetClassBuffList()
+	if #list <= 1 then return end
+	local cur = self:GetActiveClassBuffDef()
+	local idx = 1
+	for i, d in ipairs(list) do
+		if cur and d.id == cur.id then idx = i; break end
+	end
+	local nxt = list[(idx % #list) + 1]
+	self.config.selectedBuffId = nxt.id
+	self:SaveConfig()
+	self:UpdateAllTilesVisuals()
+	if _G.PluribusUIFramework then
+		_G.PluribusUIFramework:ShowNotification("|cff38bdf8HealBot Buff gewechselt:|r |cfffbbf24" .. tostring(self:ResolveBuffSpellName(nxt, false)) .. "|r", 2.0)
+	end
 end
 
 function PluribusHealDecursive:GetClassDefaults(classFile)
@@ -495,7 +578,8 @@ local function ScanUnitHoTsAndMissingBuff(unit, checkMissingBuff)
 	local hasClassBuff = not checkMissingBuff
 	if not unit or not UnitExists or not UnitExists(unit) then return found, false end
 	local now = GetTime()
-	local buffMatches = checkMissingBuff and CLASS_RAID_BUFFS[PluribusHealDecursive:GetPlayerClass()] or nil
+	local activeBuffDef = checkMissingBuff and PluribusHealDecursive:GetActiveClassBuffDef() or nil
+	local buffMatches = (activeBuffDef and activeBuffDef.match) or (checkMissingBuff and CLASS_RAID_BUFFS[PluribusHealDecursive:GetPlayerClass()]) or nil
 	if not buffMatches then hasClassBuff = true end
 
 	for i = 1, 40 do
@@ -978,8 +1062,97 @@ function PluribusHealDecursive:CreateGridFrame()
 	mufBtn:SetPoint("RIGHT", cfgBtn, "LEFT", -3, 0)
 	f.mufBtn = mufBtn
 
+	-- Combat-safe 1-Click Smart Buff SecureActionButton + Class Buff Cycle Button
+	local buffList = self:GetClassBuffList()
+	if #buffList > 0 then
+		local rightAnchor = mufBtn
+		if #buffList > 1 then
+			local cycBtn = UI:CreateButton(f, "*", 16, 15, function()
+				PluribusHealDecursive:CycleClassBuff()
+			end)
+			cycBtn:SetPoint("RIGHT", rightAnchor, "LEFT", -3, 0)
+			cycBtn:HookScript("OnEnter", function(selfB)
+				if GameTooltip then
+					local curDef = PluribusHealDecursive:GetActiveClassBuffDef()
+					GameTooltip:SetOwner(selfB, "ANCHOR_TOP")
+					GameTooltip:SetText("|cff38bdf8Buff wechseln|r")
+					GameTooltip:AddLine("Aktiv: |cfffbbf24" .. tostring(PluribusHealDecursive:ResolveBuffSpellName(curDef, false)) .. "|r", 1, 1, 1)
+					GameTooltip:AddLine("Klicken zum Durchschalten aller Klassen-Buffs.", 0.78, 0.86, 0.94)
+					GameTooltip:Show()
+				end
+			end)
+			cycBtn:HookScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+			f.buffCycleBtn = cycBtn
+			rightAnchor = cycBtn
+		end
+
+		local buffBtn = CreateFrame("Button", "PluribusHealBotSmartBuffBtn", f, "SecureActionButtonTemplate")
+		buffBtn:SetSize(64, 15)
+		buffBtn:SetPoint("RIGHT", rightAnchor, "LEFT", -3, 0)
+		local useKD = (GetCVarBool and GetCVarBool("ActionButtonUseKeyDown")) and true or false
+		buffBtn:RegisterForClicks("AnyDown", "AnyUp")
+		buffBtn:SetAttribute("useOnKeyDown", useKD)
+		local bBg = buffBtn:CreateTexture(nil, "BACKGROUND")
+		bBg:SetAllPoints(buffBtn)
+		if bBg.SetColorTexture then bBg:SetColorTexture(0.10, 0.24, 0.36, 0.94)
+		else bBg:SetTexture("Interface\\Buttons\\WHITE8X8"); bBg:SetVertexColor(0.10, 0.24, 0.36, 0.94) end
+		buffBtn._bg = bBg
+		local bTxt = buffBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		bTxt:SetPoint("CENTER", 0, 0)
+		bTxt:SetText("|cff4ade80Buff|r")
+		buffBtn.txt = bTxt
+		buffBtn:SetScript("OnEnter", function(selfB)
+			if GameTooltip then
+				local curDef = PluribusHealDecursive:GetActiveClassBuffDef()
+				local spName = PluribusHealDecursive:ResolveBuffSpellName(curDef, (selfB._missingCount or 0) >= 3)
+				GameTooltip:SetOwner(selfB, "ANCHOR_TOP")
+				GameTooltip:SetText("|cff38bdf8HealBot 1-Klick Buffen|r")
+				GameTooltip:AddLine("Zauber: |cfffbbf24" .. tostring(spName or "-") .. "|r", 1, 1, 1)
+				if (selfB._missingCount or 0) > 0 then
+					GameTooltip:AddLine(string.format("Fehlend: |cfffbbf24%d Spieler|r (Nächstes Ziel: %s)", selfB._missingCount, tostring(selfB._nextTargetName or "-")), 0.92, 0.94, 0.98)
+				else
+					GameTooltip:AddLine("|cff4ade80Alle Spieler in Reichweite sind gebufft!|r", 0.6, 1, 0.7)
+				end
+				GameTooltip:Show()
+			end
+		end)
+		buffBtn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+		f.buffBtn = buffBtn
+	end
+
 	for i = 1, MAX_TILES do
 		self.unitButtons[i] = self:CreateUnitTile(f, i)
+	end
+
+	if UI and UI.MakeResizable then
+		UI:MakeResizable(f, {
+			storageKey = "PluribusHealDecursiveGrid",
+			blockInCombat = true,
+			minWidth = 220,
+			minHeight = 64,
+			maxWidth = 1100,
+			maxHeight = 760,
+			onResize = function(newW, newH, isFinal)
+				if not isFinal or (InCombatLockdown and InCombatLockdown()) then return end
+				if PluribusHealDecursive.config.compactMUF then return end
+				local cols = math.max(1, math.min(10, tonumber(PluribusHealDecursive.config.columns) or 5))
+				local shownCnt = 0
+				for j = 1, MAX_TILES do
+					if PluribusHealDecursive.unitButtons[j] and PluribusHealDecursive.unitButtons[j]:IsShown() then
+						shownCnt = shownCnt + 1
+					end
+				end
+				if shownCnt <= 0 then return end
+				local actCols = math.min(shownCnt, cols)
+				local rows = math.max(1, math.ceil(shownCnt / cols))
+				local tileW = math.max(76, math.min(220, math.floor((newW - 12 - math.max(0, actCols - 1) * 4) / actCols)))
+				local tileH = math.max(30, math.min(92, math.floor((newH - 34 - math.max(0, rows - 1) * 4) / rows)))
+				PluribusHealDecursive.config.frameWidth = tileW
+				PluribusHealDecursive.config.frameHeight = tileH
+				PluribusHealDecursive:SaveConfig()
+				PluribusHealDecursive:RebuildLayout()
+			end,
+		})
 	end
 
 	local accum = 0
@@ -994,6 +1167,57 @@ function PluribusHealDecursive:CreateGridFrame()
 	f:Hide()
 	self.gridFrame = f
 	return f
+end
+
+function PluribusHealDecursive:UpdateSmartBuffButton(missingList)
+	local f = self.gridFrame
+	if not f or not f.buffBtn then return end
+	local btn = f.buffBtn
+	local curDef = self:GetActiveClassBuffDef()
+	if not curDef then
+		if not (InCombatLockdown and InCombatLockdown()) then
+			btn:Hide()
+		end
+		return
+	end
+	if not btn:IsShown() and not (InCombatLockdown and InCombatLockdown()) then
+		btn:Show()
+	end
+	local list = missingList or {}
+	local cnt = #list
+	btn._missingCount = cnt
+	local first = list[1]
+	btn._nextTargetName = first and first.name or nil
+
+	if cnt > 0 then
+		btn.txt:SetText(string.format("|cfffbbf24Buff(%d)|r", cnt))
+		if btn._bg then
+			if btn._bg.SetColorTexture then btn._bg:SetColorTexture(0.42, 0.24, 0.06, 0.96)
+			else btn._bg:SetVertexColor(0.42, 0.24, 0.06, 0.96) end
+		end
+	else
+		btn.txt:SetText("|cff4ade80" .. tostring(curDef.label or "Buff"):sub(1, 6) .. "|r")
+		if btn._bg then
+			if btn._bg.SetColorTexture then btn._bg:SetColorTexture(0.08, 0.26, 0.18, 0.92)
+			else btn._bg:SetVertexColor(0.08, 0.26, 0.18, 0.92) end
+		end
+	end
+
+	-- Secure attribute updates strictly outside combat lockdown!
+	if not (InCombatLockdown and InCombatLockdown()) then
+		local targetUnit = curDef.selfOnly and "player" or ((first and first.unit) or "player")
+		local spellName = self:ResolveBuffSpellName(curDef, cnt >= 3)
+		if spellName and spellName ~= "" then
+			btn:SetAttribute("type", "spell")
+			btn:SetAttribute("type1", "spell")
+			btn:SetAttribute("unit", targetUnit)
+			btn:SetAttribute("unit1", targetUnit)
+			btn:SetAttribute("spell", spellName)
+			btn:SetAttribute("spell1", spellName)
+		end
+	else
+		self.pendingRebuild = true
+	end
 end
 
 function PluribusHealDecursive:RequestRebuild()
@@ -1051,7 +1275,7 @@ function PluribusHealDecursive:RebuildLayout()
 
 	local actualCols = math.min(#entries, cols)
 	local rows = math.ceil(#entries / cols)
-	local gridW = math.max(180, pad * 2 + actualCols * w + math.max(0, actualCols - 1) * gap)
+	local gridW = math.max(256, pad * 2 + actualCols * w + math.max(0, actualCols - 1) * gap)
 	local gridH = headerH + pad + rows * h + math.max(0, rows - 1) * gap + pad
 
 	f:SetScale(tonumber(self.config.scale) or 1.0)
@@ -1060,7 +1284,7 @@ function PluribusHealDecursive:RebuildLayout()
 		if self.testBarCount > 0 then
 			f.hdr:SetText("|cfffbbf24HealBot TEST (" .. self.testBarCount .. ")|r")
 		else
-			f.hdr:SetText(compact and "|cffa855f7Decursive MUF|r" or "|cff38bdf8HealBot + Decursive|r")
+			f.hdr:SetText(compact and "|cffa855f7MUF|r" or "|cff38bdf8HealBot|r")
 		end
 	end
 	if f.mufBtn and f.mufBtn.SetActiveState then f.mufBtn:SetActiveState(compact) end
@@ -1125,6 +1349,7 @@ function PluribusHealDecursive:UpdateAllTilesVisuals()
 	local compact = cfg.compactMUF == true
 	local anyNewDebuff = false
 	local currentAfflicted = {}
+	local missingBuffUnits = {}
 	local now = GetTime and GetTime() or 0
 	if self.readyCheckActive and now > (self.readyCheckExpires or 0) then
 		self.readyCheckActive = false
@@ -1374,17 +1599,21 @@ function PluribusHealDecursive:UpdateAllTilesVisuals()
 						end
 					end
 
-					-- HoT Timers + Missing Raid Buff Badge
+					-- HoT Timers + Missing Raid Buff Badge + Smart Buff Queue
 					local hotParts = {}
-					if cfg.showHoTTimers or cfg.showMissingBuffs then
-						local hots, missingBuff = ScanUnitHoTsAndMissingBuff(unit, cfg.showMissingBuffs and not isDead and not isOffline and not entry.isPet)
-						if cfg.showHoTTimers then
-							for _, ht in ipairs(hots) do
-								table.insert(hotParts, string.format("|cff4ade80%s%s|r", ht.tag, ht.rem > 0 and tostring(ht.rem) or ""))
-							end
+					local checkBuff = (not isDead) and (not isOffline) and (not entry.isPet) and (not entry.specialTag)
+					local hots, missingBuff = ScanUnitHoTsAndMissingBuff(unit, checkBuff)
+					if cfg.showHoTTimers then
+						for _, ht in ipairs(hots) do
+							table.insert(hotParts, string.format("|cff4ade80%s%s|r", ht.tag, ht.rem > 0 and tostring(ht.rem) or ""))
 						end
-						if missingBuff and #hotParts < 3 then
-							table.insert(hotParts, "|cfffbbf24B|r")
+					end
+					if missingBuff then
+						if IsUnitInHealRange(unit) then
+							table.insert(missingBuffUnits, { unit = unit, name = uName })
+						end
+						if cfg.showMissingBuffs ~= false and #hotParts < 3 then
+							table.insert(hotParts, "|cfffbbf24[B]|r")
 						end
 					end
 					tile.hotLbl:SetText(table.concat(hotParts, " "))
@@ -1438,6 +1667,7 @@ function PluribusHealDecursive:UpdateAllTilesVisuals()
 	end
 
 	self.knownAfflicted = currentAfflicted
+	self:UpdateSmartBuffButton(missingBuffUnits)
 
 	if anyNewDebuff and cfg.alertSound and PlaySound then
 		if (now - self.lastSoundAt) >= 2.5 then

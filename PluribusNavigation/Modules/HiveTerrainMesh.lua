@@ -12,6 +12,7 @@ PluribusHiveTerrainMesh = {
 	initialized = false,
 	zoneDimsCache = {},       -- [canonZone] = { w = yards, h = yards, measured = bool }
 	internalNodesCache = {},  -- [canonZone] = { { id, x, y, label, kind }... }
+	polyNavIndexCache = {},   -- [canonZone] = { aabb = ..., adj = ..., polyCount = int, portalCount = int }
 	sessionObstacles = {},    -- [canonZone] = { { x1, y1, x2, y2, label, expiresAt }... }
 	lastCell = nil,           -- { zone, gx, gy, x, y, t, surface }
 	stuckTracker = nil,       -- { x, y, t, lastLegKey, bumps }
@@ -922,11 +923,67 @@ local MICRO_TOPOLOGY_ADDITIONS = {
 }
 
 -- ============================================================================
--- REAL WORLD-YARD DISTANCE CALIBRATION (C_Map.GetWorldPosFromMapPos + Fallback)
+-- REAL WORLD-YARD DISTANCE & LIVE MAP-BOUNDS CALIBRATION (C_Map.GetWorldPosFromMapPos)
 -- ============================================================================
-function PluribusHiveTerrainMesh:CalibrateCurrentZoneDims()
+function PluribusHiveTerrainMesh:CalibrateZoneBoundsForMapID(zoneName, mapID)
 	local pf = _G.PluribusHivePathfinder
-	if not (C_Map and C_Map.GetBestMapForUnit and C_Map.GetWorldPosFromMapPos and CreateVector2D) then
+	if not (C_Map and C_Map.GetWorldPosFromMapPos and CreateVector2D) then
+		return nil
+	end
+	if not mapID or mapID <= 0 then return nil end
+
+	local cz = (pf and pf.CanonicalZone and pf:CanonicalZone(zoneName)) or tostring(zoneName or "")
+	if cz == "" and C_Map.GetMapInfo then
+		local okI, info = pcall(C_Map.GetMapInfo, mapID)
+		if okI and info and info.name and info.name ~= "" then
+			cz = (pf and pf.CanonicalZone and pf:CanonicalZone(info.name)) or info.name
+		end
+	end
+	if cz == "" then return nil end
+
+	local cached = self.zoneDimsCache[cz]
+	if cached and cached.measured and cached.liveLeft and cached.mapID == mapID then
+		return cached
+	end
+
+	-- Query WoW's internal 3D world-space transform at two interior map points (0.2,0.2) and (0.8,0.8)
+	-- and extrapolate linearly to exact map boundaries (0,0) and (1,1) for 0.00-yard NavMesh alignment!
+	local ok1, _, p1 = pcall(C_Map.GetWorldPosFromMapPos, mapID, CreateVector2D(0.2, 0.2))
+	local ok2, _, p2 = pcall(C_Map.GetWorldPosFromMapPos, mapID, CreateVector2D(0.8, 0.8))
+	if ok1 and ok2 and p1 and p2 and p1.x and p2.x and p1.y and p2.y then
+		-- WoW world coords: world Y runs West(+)/East(-), world X runs North(+)/South(-)
+		local dy = p2.y - p1.y
+		local dx = p2.x - p1.x
+		local spanW = math.abs(dy) / 0.6
+		local spanH = math.abs(dx) / 0.6
+		if spanW >= 250 and spanW <= 25000 and spanH >= 200 and spanH <= 25000 then
+			local liveLeft = p1.y - (dy / 3.0)
+			local liveRight = p2.y + (dy / 3.0)
+			local liveTop = p1.x - (dx / 3.0)
+			local liveBottom = p2.x + (dx / 3.0)
+			local dims = {
+				w = math.floor(spanW + 0.5),
+				h = math.floor(spanH + 0.5),
+				liveLeft = liveLeft,
+				liveRight = liveRight,
+				liveTop = liveTop,
+				liveBottom = liveBottom,
+				measured = true,
+				mapID = mapID,
+			}
+			self.zoneDimsCache[cz] = dims
+			-- Rebuild cached poly index with exact live map bounds so vertices align pixel-perfect!
+			if self.polyNavIndexCache[cz] and not self.polyNavIndexCache[cz].liveCalibrated then
+				self.polyNavIndexCache[cz] = nil
+			end
+			return dims
+		end
+	end
+	return nil
+end
+
+function PluribusHiveTerrainMesh:CalibrateCurrentZoneDims()
+	if not (C_Map and C_Map.GetBestMapForUnit) then
 		return nil
 	end
 	local okM, mapID = pcall(C_Map.GetBestMapForUnit, "player")
@@ -939,25 +996,34 @@ function PluribusHiveTerrainMesh:CalibrateCurrentZoneDims()
 			zoneName = info.name
 		end
 	end
-	local cz = pf and pf:CanonicalZone(zoneName) or zoneName
-	if not cz or cz == "" then return nil end
+	return self:CalibrateZoneBoundsForMapID(zoneName, mapID)
+end
 
+function PluribusHiveTerrainMesh:GetLiveZoneBounds(zoneName)
+	local pf = _G.PluribusHivePathfinder
+	local cz = (pf and pf.CanonicalZone and pf:CanonicalZone(zoneName)) or tostring(zoneName or "")
+	if cz == "" then return nil end
 	local cached = self.zoneDimsCache[cz]
-	if cached and cached.measured then
+	if cached and cached.measured and cached.liveLeft then
 		return cached
 	end
-
-	-- Query WoW's internal 3D world-space transform at two reference map points (0.2,0.2) and (0.8,0.8)
-	local ok1, _, p1 = pcall(C_Map.GetWorldPosFromMapPos, mapID, CreateVector2D(0.2, 0.2))
-	local ok2, _, p2 = pcall(C_Map.GetWorldPosFromMapPos, mapID, CreateVector2D(0.8, 0.8))
-	if ok1 and ok2 and p1 and p2 and p1.x and p2.x and p1.y and p2.y then
-		-- In WoW world coords: world Y runs West(+)/East(-), world X runs North(+)/South(-)
-		local spanW = math.abs(p2.y - p1.y) / 0.6
-		local spanH = math.abs(p2.x - p1.x) / 0.6
-		if spanW >= 350 and spanW <= 25000 and spanH >= 250 and spanH <= 25000 then
-			local dims = { w = math.floor(spanW + 0.5), h = math.floor(spanH + 0.5), measured = true, mapID = mapID }
-			self.zoneDimsCache[cz] = dims
-			return dims
+	-- Try calibrating from current player map if player is in this zone
+	local cur = self:CalibrateCurrentZoneDims()
+	if cur and self.zoneDimsCache[cz] and self.zoneDimsCache[cz].liveLeft then
+		return self.zoneDimsCache[cz]
+	end
+	-- Also try WorldMapFrame's currently viewed mapID if it matches this zone
+	local wm = _G.WorldMapFrame
+	if wm and wm.GetMapID and C_Map and C_Map.GetMapInfo then
+		local okW, wmID = pcall(wm.GetMapID, wm)
+		if okW and wmID and wmID > 0 then
+			local okI, info = pcall(C_Map.GetMapInfo, wmID)
+			if okI and info and info.name then
+				local wz = (pf and pf.CanonicalZone and pf:CanonicalZone(info.name)) or info.name
+				if wz == cz then
+					return self:CalibrateZoneBoundsForMapID(cz, wmID)
+				end
+			end
 		end
 	end
 	return nil
@@ -966,7 +1032,13 @@ end
 function PluribusHiveTerrainMesh:GetZoneDims(zoneName)
 	local pf = _G.PluribusHivePathfinder
 	local cz = (pf and pf.CanonicalZone and pf:CanonicalZone(zoneName)) or tostring(zoneName or "")
-	local dims = self.zoneDimsCache[cz] or self.ZONE_WORLD_DIMS[cz]
+	local dims = self.zoneDimsCache[cz]
+	if dims and dims.w and dims.h then return dims.w, dims.h end
+	local nav = self:GetExtractedNavMesh(cz)
+	if nav and nav.b and nav.b[6] and nav.b[7] and nav.b[6] > 100 and nav.b[7] > 100 then
+		return nav.b[6], nav.b[7]
+	end
+	dims = self.ZONE_WORLD_DIMS[cz]
 	if dims then return dims.w, dims.h end
 	return 3200, 2133 -- Standard Classic zone fallback (~32 yds/1% X, ~21.3 yds/1% Y)
 end
@@ -1318,6 +1390,796 @@ function PluribusHiveTerrainMesh:ClearSPFRoute()
 	end
 end
 
+-- ============================================================================
+-- WARCRAFT FOREVER EXTRACTED CONVEX POLYGON NAVMESH + SPEED-AWARE A* + FUNNEL
+-- ============================================================================
+-- Data format (emitted by tools/fetch_wowhead_db.py):
+--   z.b = { mapID, locLeft, locRight, locTop, locBottom, wYds, hYds }
+--   z.v = { x1, y1, x2, y2, ... }                     -- 1-based vertex pool (map % 0..100)
+--   z.p = { { surf, cx, cy, z, v1, v2, ... }, ... }   -- strictly convex CCW polygons (Y-down map%)
+--                                                     -- surf: 0=ground, 1=water, 2=steep slope
+--   z.a = { { polyA, polyB, vA, vB }, ... }           -- shared portal edges between convex polygons
+
+local function TriArea2(ax, ay, bx, by, cx, cy)
+	return (bx - ax) * (cy - ay) - (cx - ax) * (by - ay)
+end
+
+local function PointsAlmostEqual(ax, ay, bx, by)
+	local dx = ax - bx
+	local dy = ay - by
+	return (dx * dx + dy * dy) < 1e-6
+end
+
+local function SegmentRayIntersectParam(x1, y1, x2, y2, x3, y3, x4, y4)
+	-- Returns parameter t in [0..1] along (x1,y1)->(x2,y2) if it intersects portal (x3,y3)->(x4,y4)
+	local rdx, rdy = x2 - x1, y2 - y1
+	local sdx, sdy = x4 - x3, y4 - y3
+	local denom = rdx * sdy - rdy * sdx
+	if math.abs(denom) < 1e-8 then
+		return nil
+	end
+	local qpx, qpy = x3 - x1, y3 - y1
+	local t = (qpx * sdy - qpy * sdx) / denom
+	local u = (qpx * rdy - qpy * rdx) / denom
+	if t >= -1e-4 and t <= 1.0001 and u >= -1e-4 and u <= 1.0001 then
+		return t
+	end
+	return nil
+end
+
+local function PointInConvexPoly(verts, poly, px, py)
+	local nVerts = #poly - 4
+	if nVerts < 3 then return false end
+	for i = 1, nVerts do
+		local j = (i < nVerts) and (i + 1) or 1
+		local vi = poly[4 + i]
+		local vj = poly[4 + j]
+		local ax, ay = verts[vi * 2 - 1], verts[vi * 2]
+		local bx, by = verts[vj * 2 - 1], verts[vj * 2]
+		if not (ax and ay and bx and by) then return false end
+		if TriArea2(ax, ay, bx, by, px, py) < -1e-4 then
+			return false
+		end
+	end
+	return true
+end
+
+function PluribusHiveTerrainMesh:GetExtractedNavMeshTable()
+	if type(_G.PluribusExtractedNavMesh) == "table" then
+		return _G.PluribusExtractedNavMesh
+	end
+	if type(_G.PluribusDB) == "table" and type(_G.PluribusDB.NavMesh) == "table" then
+		return _G.PluribusDB.NavMesh
+	end
+	return nil
+end
+
+function PluribusHiveTerrainMesh:GetExtractedNavMesh(zoneName)
+	local tbl = self:GetExtractedNavMeshTable()
+	if not tbl then return nil end
+	local pf = _G.PluribusHivePathfinder
+	local cz = (pf and pf.CanonicalZone and pf:CanonicalZone(zoneName)) or tostring(zoneName or "")
+	local z = tbl[cz]
+	if type(z) == "table" and type(z.p) == "table" and type(z.v) == "table" and #z.p > 0 then
+		return z
+	end
+	return nil
+end
+
+function PluribusHiveTerrainMesh:BuildPolyNavIndex(zoneName)
+	local pf = _G.PluribusHivePathfinder
+	local cz = (pf and pf.CanonicalZone and pf:CanonicalZone(zoneName)) or tostring(zoneName or "")
+	local liveBounds = self:GetLiveZoneBounds(cz)
+	local cached = self.polyNavIndexCache[cz]
+	if cached then
+		-- If live in-game map bounds just became available, rebuild once so coordinates align 100%
+		if cached.liveCalibrated or not liveBounds then
+			return cached
+		end
+	end
+
+	local nav = self:GetExtractedNavMesh(cz)
+	if not nav then return nil end
+
+	local rawVerts = nav.v
+	local rawPolys = nav.p
+	local portals = nav.a or {}
+	local nPolys = #rawPolys
+
+	-- Coordinate calibration: convert NavMesh static-bound % -> WoW world (wx, wy) -> Live in-game map %!
+	-- Eliminates any offset/scale drift between compiled FOREVER_ZONE_BOUNDS and the live Warcraft Forever client map.
+	local verts = rawVerts
+	local polys = rawPolys
+	local liveCalibrated = false
+	if liveBounds and nav.b and nav.b[2] and nav.b[3] and nav.b[4] and nav.b[5] then
+		local navL, navR, navT, navB = tonumber(nav.b[2]), tonumber(nav.b[3]), tonumber(nav.b[4]), tonumber(nav.b[5])
+		local liveL, liveR, liveT, liveB = liveBounds.liveLeft, liveBounds.liveRight, liveBounds.liveTop, liveBounds.liveBottom
+		local navSpanY = (navL and navR) and (navL - navR) or 0
+		local navSpanX = (navT and navB) and (navT - navB) or 0
+		local liveSpanY = (liveL and liveR) and (liveR - liveL) or 0
+		local liveSpanX = (liveT and liveB) and (liveB - liveT) or 0
+		if math.abs(navSpanY) > 100 and math.abs(navSpanX) > 100 and math.abs(liveSpanY) > 100 and math.abs(liveSpanX) > 100 then
+			local function NavToLive(nx, ny)
+				local wy = navL - (nx / 100.0) * navSpanY
+				local wx = navT - (ny / 100.0) * navSpanX
+				local mx = ((wy - liveL) / liveSpanY) * 100.0
+				local my = ((wx - liveT) / liveSpanX) * 100.0
+				return mx, my
+			end
+			-- Only allocate transformed tables if there is a meaningful (>0.05%) difference
+			local t0x, t0y = NavToLive(0, 0)
+			local t1x, t1y = NavToLive(100, 100)
+			if math.abs(t0x) > 0.05 or math.abs(t0y) > 0.05 or math.abs(t1x - 100) > 0.05 or math.abs(t1y - 100) > 0.05 then
+				verts = {}
+				for vi = 1, #rawVerts, 2 do
+					local mx, my = NavToLive(rawVerts[vi], rawVerts[vi + 1])
+					verts[vi] = mx
+					verts[vi + 1] = my
+				end
+				polys = {}
+				for i = 1, nPolys do
+					local rp = rawPolys[i]
+					local cp = {}
+					for k = 1, #rp do cp[k] = rp[k] end
+					local cx, cy = NavToLive(rp[2] or 50, rp[3] or 50)
+					cp[2], cp[3] = cx, cy
+					polys[i] = cp
+				end
+			end
+			liveCalibrated = true
+		end
+	end
+
+	local aabb = {}
+	local adj = {}
+	for i = 1, nPolys do
+		local poly = polys[i]
+		local minX, maxX, minY, maxY = 1e9, -1e9, 1e9, -1e9
+		for k = 5, #poly do
+			local vi = poly[k]
+			local vx, vy = verts[vi * 2 - 1], verts[vi * 2]
+			if vx and vy then
+				if vx < minX then minX = vx end
+				if vx > maxX then maxX = vx end
+				if vy < minY then minY = vy end
+				if vy > maxY then maxY = vy end
+			end
+		end
+		aabb[i] = { minX - 1e-3, maxX + 1e-3, minY - 1e-3, maxY + 1e-3 }
+		adj[i] = {}
+	end
+
+	local portalCount = 0
+	for _, pt in ipairs(portals) do
+		local pa, pb, va, vb = pt[1], pt[2], pt[3], pt[4]
+		local pDir = tonumber(pt[5]) or 0 -- 0=bidirectional, 1=one-way safe/survivable drop-off, 2=one-way lethal deathskip cliff
+		local dropYds = tonumber(pt[6]) or 0
+		if pa and pb and va and vb and adj[pa] and adj[pb] then
+			local ax, ay = verts[va * 2 - 1], verts[va * 2]
+			local bx, by = verts[vb * 2 - 1], verts[vb * 2]
+			if ax and ay and bx and by then
+				local mx, my = (ax + bx) * 0.5, (ay + by) * 0.5
+				if pDir == 0 then
+					table.insert(adj[pa], { to = pb, va = va, vb = vb, ax = ax, ay = ay, bx = bx, by = by, mx = mx, my = my, dir = 0, dropYds = 0 })
+					table.insert(adj[pb], { to = pa, va = va, vb = vb, ax = ax, ay = ay, bx = bx, by = by, mx = mx, my = my, dir = 0, dropYds = 0 })
+				else
+					-- Strictly ONE-WAY cliff drop-off: pa -> pb ONLY (never pb -> pa!)
+					local dzFallback = math.max(0, (polys[pa][4] or 0) - (polys[pb][4] or 0))
+					local dY = dropYds > 0 and dropYds or dzFallback
+					table.insert(adj[pa], { to = pb, va = va, vb = vb, ax = ax, ay = ay, bx = bx, by = by, mx = mx, my = my, dir = pDir, dropYds = dY })
+				end
+				portalCount = portalCount + 1
+			end
+		end
+	end
+
+	local idx = {
+		nav = nav,
+		verts = verts,
+		polys = polys,
+		aabb = aabb,
+		adj = adj,
+		polyCount = nPolys,
+		portalCount = portalCount,
+		liveCalibrated = liveCalibrated,
+	}
+	self.polyNavIndexCache[cz] = idx
+	return idx
+end
+
+function PluribusHiveTerrainMesh:FindContainingPoly(zoneName, px, py, preferZ, preferIndoor)
+	local idx = self:BuildPolyNavIndex(zoneName)
+	if not idx then return nil, false, nil end
+	local x = tonumber(px) or 50
+	local y = tonumber(py) or 50
+	local verts, polys, aabb = idx.verts, idx.polys, idx.aabb
+
+	-- Pass 1: Fast AABB reject + exact CCW convex half-space containment test.
+	-- Multi-story buildings and caves can have overlapping 2D polygons at different Z heights/indoor flags:
+	-- collect all containing matches and pick the exact matching floor/layer!
+	local bestMatch, bestRank, bestZDiff = nil, 99, 1e12
+	for i = 1, idx.polyCount do
+		local bb = aabb[i]
+		if x >= bb[1] and x <= bb[2] and y >= bb[3] and y <= bb[4] then
+			if PointInConvexPoly(verts, polys[i], x, y) then
+				local p = polys[i]
+				local isIn = (p[1] == 3)
+				local rank = 0
+				if preferIndoor ~= nil and isIn ~= preferIndoor then
+					rank = 1
+				end
+				local zDiff = preferZ and math.abs((p[4] or 0) - preferZ) or 0
+				if not bestMatch or rank < bestRank or (rank == bestRank and zDiff < bestZDiff) then
+					bestMatch = i
+					bestRank = rank
+					bestZDiff = zDiff
+				end
+			end
+		end
+	end
+	if bestMatch then
+		return bestMatch, true, idx
+	end
+
+	-- Pass 2: Nearest convex polygon centroid fallback (respecting indoor/Z layer when given)
+	local bestIdx, bestDist2 = nil, 1e12
+	for i = 1, idx.polyCount do
+		local poly = polys[i]
+		local dx = (poly[2] or 50) - x
+		local dy = (poly[3] or 50) - y
+		local d2 = dx * dx + dy * dy
+		if preferIndoor ~= nil and ((poly[1] == 3) ~= preferIndoor) then
+			d2 = d2 + 25.0
+		end
+		if preferZ then
+			local dz = ((poly[4] or 0) - preferZ) * 0.25
+			d2 = d2 + dz * dz
+		end
+		if d2 < bestDist2 then
+			bestDist2 = d2
+			bestIdx = i
+		end
+	end
+	return bestIdx, false, idx
+end
+
+function PluribusHiveTerrainMesh:SampleExtractedSurface(zoneName, xPct, yPct, preferZ, preferIndoor)
+	local polyIdx, inside, idx = self:FindContainingPoly(zoneName, xPct, yPct, preferZ, preferIndoor)
+	if not polyIdx or not idx then return nil end
+	if not inside then return -1 end
+	return idx.polys[polyIdx][1] or 0
+end
+
+-- Convex Portal Ray-Walk:
+-- Inside a single convex polygon, any straight line is mathematically guaranteed unobstructed (O(1)).
+-- Across multiple polygons, walk strictly along intersecting shared portal edges; exiting a non-portal edge means cliff/wall!
+function PluribusHiveTerrainMesh:IsExtractedSegmentBlocked(zoneName, x1, y1, x2, y2, startIndoor, destIndoor)
+	local startIdx, startInside, idx = self:FindContainingPoly(zoneName, x1, y1, nil, startIndoor)
+	if not idx or not startIdx then return false, nil end
+	local endIdx, endInside = self:FindContainingPoly(zoneName, x2, y2, nil, destIndoor)
+	if not endIdx then return false, nil end
+
+	-- Convex Straight-Line Guarantee: both endpoints inside the same convex polygon on the same floor => 100% clear!
+	if startIdx == endIdx and startInside and endInside then
+		return false, nil
+	end
+
+	-- Walk portal-to-portal along the ray (x1,y1) -> (x2,y2)
+	local cur = startIdx
+	local prev = nil
+	local tCur = -1e-4
+	local visited = { [cur] = true }
+
+	for _ = 1, 64 do
+		if cur == endIdx then
+			return false, nil
+		end
+		local bestNext, bestT = nil, nil
+		for _, edge in ipairs(idx.adj[cur] or {}) do
+			if (edge.dir or 0) == 0 and edge.to ~= prev and not visited[edge.to] then
+				local t = SegmentRayIntersectParam(x1, y1, x2, y2, edge.ax, edge.ay, edge.bx, edge.by)
+				if t and t >= (tCur - 1e-4) then
+					if not bestT or t > bestT then
+						bestT = t
+						bestNext = edge.to
+					end
+				end
+			end
+		end
+		if not bestNext then
+			return true, "Steilhang / Gebirge (Poly-NavMesh)"
+		end
+		prev = cur
+		cur = bestNext
+		tCur = bestT
+		visited[cur] = true
+	end
+
+	return (cur ~= endIdx), (cur ~= endIdx and "Steilhang / Gebirge (Poly-NavMesh)" or nil)
+end
+
+-- Live player HP & fall-damage mitigation awareness (keeps player alive on cliff drops!)
+local SAFE_FALL_BUFF_PATTERNS = {
+	"slow fall", "langsamer fall", "levitate", "levitieren",
+	"divine shield", "gottesschild", "blessing of protection", "segen des schutzes",
+	"ice block", "eisblock", "parachute", "fallschirm", "noggenfogger",
+}
+
+function PluribusHiveTerrainMesh:GetPlayerFallSurvivalState()
+	local hpPct = 100
+	if _G.PluribusUtils and _G.PluribusUtils.SafeUnitHealth then
+		local hp, maxHp = _G.PluribusUtils:SafeUnitHealth("player")
+		if hp and maxHp and maxHp > 0 then
+			hpPct = math.max(0, math.min(100, (hp / maxHp) * 100))
+		end
+	elseif UnitHealth and UnitHealthMax then
+		local okH, hp = pcall(UnitHealth, "player")
+		local okM, maxHp = pcall(UnitHealthMax, "player")
+		if okH and okM and hp and maxHp and maxHp > 0 then
+			hpPct = math.max(0, math.min(100, (hp / maxHp) * 100))
+		end
+	end
+
+	local immune = false
+	local dropReduceYds = 0
+	local _, classToken = UnitClass and UnitClass("player")
+	if classToken == "ROGUE" then
+		dropReduceYds = 12 -- Safe Fall passive
+	elseif classToken == "DRUID" and GetShapeshiftFormID then
+		local okF, formId = pcall(GetShapeshiftFormID)
+		if okF and formId == 1 then -- Cat Form Feline Grace
+			dropReduceYds = 12
+		end
+	end
+
+	for i = 1, 32 do
+		local name = nil
+		if C_UnitAuras and C_UnitAuras.GetBuffDataByIndex then
+			local okB, bd = pcall(C_UnitAuras.GetBuffDataByIndex, "player", i)
+			if okB and bd and bd.name then name = bd.name end
+		elseif UnitBuff then
+			local okB, bName = pcall(UnitBuff, "player", i)
+			if okB and bName then name = bName end
+		end
+		if not name then break end
+		local low = tostring(name):lower()
+		for _, pat in ipairs(SAFE_FALL_BUFF_PATTERNS) do
+			if low:find(pat, 1, true) then
+				immune = true
+				break
+			end
+		end
+		if immune then break end
+	end
+
+	return {
+		hpPct = hpPct,
+		immune = immune,
+		dropReduceYds = dropReduceYds,
+		safetyMarginPct = 22, -- Never plan a normal drop that leaves <22% HP!
+	}
+end
+
+function PluribusHiveTerrainMesh:EstimateFallDamagePct(dropYds, targetSurf, fallState)
+	if targetSurf == 1 then return 0 end -- Water landing = 0 fall damage
+	if fallState and fallState.immune then return 0 end
+	local effDrop = (tonumber(dropYds) or 0) - ((fallState and fallState.dropReduceYds) or 0)
+	if effDrop <= 13 then return 0 end
+	return math.max(0, (effDrop - 13) * 2.0)
+end
+
+-- Speed-Aware 3D Convex Polygon A* + Simple Stupid Funnel Algorithm (SSFA)
+-- Supports: Mount vs Swim vs Indoor/Cave (no mount!), Multi-Story Z, One-Way Cliff Drop-Offs with live HP survival,
+-- and optional Deathskips (OFF by default; even when ON only chosen when saving >= 15–20 minutes!).
+function PluribusHiveTerrainMesh:ComputeConvexPolyPath(zoneName, sx, sy, dx, dy, speeds, opts)
+	local pf = _G.PluribusHivePathfinder
+	local cz = (pf and pf.CanonicalZone and pf:CanonicalZone(zoneName)) or tostring(zoneName or "")
+	local startIndoor = (opts and opts.startIndoor ~= nil) and (opts.startIndoor == true)
+		or ((IsIndoors and IsIndoors()) and true or false)
+	local destIndoor = (opts and opts.destIndoor ~= nil) and (opts.destIndoor == true) or nil
+	local startIdx, startInside, idx = self:FindContainingPoly(cz, sx, sy, opts and opts.startZ, startIndoor)
+	if not idx or not startIdx then return nil end
+	local goalIdx, goalInside = self:FindContainingPoly(cz, dx, dy, opts and opts.destZ, destIndoor)
+	if not goalIdx then return nil end
+
+	local landSpeed = math.max(1.0, (speeds and speeds.landSpeed) or 7.0)
+	local waterSpeed = math.max(1.0, (speeds and speeds.waterSpeed) or 4.72)
+	local indoorSpeed = math.max(1.0, (speeds and speeds.indoorSpeed) or math.min(landSpeed, 7.0))
+	local steepSpeed = landSpeed * 0.80
+	local maxSpeed = math.max(landSpeed, waterSpeed, indoorSpeed, 1.0)
+	local dismountPen = (landSpeed > indoorSpeed + 1.5) and 1.2 or 0.0
+	local polys = idx.polys
+
+	local cfg = (_G.PluribusHive and _G.PluribusHive.GetConfig and _G.PluribusHive:GetConfig()) or {}
+	local allowDeathskip = (cfg.navAllowDeathskip == true)
+	local deathskipMinSaveSec = math.max(900, tonumber(cfg.navDeathskipMinSaveSec) or 900) -- At least 15 minutes saved
+	local fallState = self:GetPlayerFallSurvivalState()
+
+	local function SpeedForSurf(surf)
+		if surf == 1 then return waterSpeed end
+		if surf == 3 then return indoorSpeed end
+		if surf == 2 then return steepSpeed end
+		return landSpeed
+	end
+
+	-- O(1) Convex Straight-Line Fast Path
+	if startIdx == goalIdx and startInside and goalInside then
+		local hitStatic = pf and pf:SegmentHitsBarrier(cz, sx, sy, dx, dy)
+		local hitObs = self:SegmentHitsSessionObstacle(cz, sx, sy, dx, dy)
+		if not hitStatic and not hitObs then
+			local surf = polys[startIdx][1] or 0
+			local dYds = self:DistanceYards(cz, sx, sy, dx, dy)
+			local spd = SpeedForSurf(surf)
+			local eta = math.max(1, math.floor(dYds / spd + 0.5))
+			return {
+				{
+					label = (opts and opts.destName) or cz,
+					zone = cz,
+					x = dx,
+					y = dy,
+					mode = (surf == 1) and "water" or ((surf == 3) and "indoor" or ((surf == 2) and "up" or "road")),
+					isRoad = false,
+					isNavMesh = true,
+					indoor = (surf == 3),
+					z = polys[startIdx][4],
+					distYards = math.floor(dYds),
+					etaSec = eta,
+				},
+			}, eta
+		end
+	end
+
+	-- Reusable Binary Min-Heap Polygon A* pass (run once without deathskips, optionally a second pass with deathskips)
+	local function RunPolyAStar(permitDeathskip)
+		local GOAL_NODE = 0
+		local heapN, heapId, heapF = 0, {}, {}
+		local function HeapPush(id, fv)
+			heapN = heapN + 1
+			local i = heapN
+			heapId[i], heapF[i] = id, fv
+			while i > 1 do
+				local p = math.floor(i * 0.5)
+				if heapF[p] <= heapF[i] then break end
+				heapId[p], heapId[i] = heapId[i], heapId[p]
+				heapF[p], heapF[i] = heapF[i], heapF[p]
+				i = p
+			end
+		end
+		local function HeapPop()
+			if heapN == 0 then return nil end
+			local top = heapId[1]
+			heapId[1], heapF[1] = heapId[heapN], heapF[heapN]
+			heapId[heapN], heapF[heapN] = nil, nil
+			heapN = heapN - 1
+			local i = 1
+			while true do
+				local l, r, s = i * 2, i * 2 + 1, i
+				if l <= heapN and heapF[l] < heapF[s] then s = l end
+				if r <= heapN and heapF[r] < heapF[s] then s = r end
+				if s == i then break end
+				heapId[i], heapId[s] = heapId[s], heapId[i]
+				heapF[i], heapF[s] = heapF[s], heapF[i]
+				i = s
+			end
+			return top
+		end
+
+		local gScore = { [startIdx] = 0 }
+		local entryX = { [startIdx] = sx }
+		local entryY = { [startIdx] = sy }
+		local cameFrom = {}
+		local cameEdge = {}
+		local usedDSNode = {}
+		local closed = {}
+
+		HeapPush(startIdx, self:DistanceYards(cz, sx, sy, dx, dy) / maxSpeed)
+
+		local found = false
+		local expansions = 0
+		while heapN > 0 and expansions < 3200 do
+			local cur = HeapPop()
+			if not cur then break end
+			if cur == GOAL_NODE then
+				found = true
+				break
+			end
+			if not closed[cur] then
+				closed[cur] = true
+				expansions = expansions + 1
+				local gCur = gScore[cur] or 1e12
+				local ex, ey = entryX[cur] or sx, entryY[cur] or sy
+				local curSurf = polys[cur][1] or 0
+				local curSpd = SpeedForSurf(curSurf)
+
+				if cur == goalIdx then
+					local dEnd = self:DistanceYards(cz, ex, ey, dx, dy)
+					local pen = self:SegmentHitsSessionObstacle(cz, ex, ey, dx, dy) and 25.0 or 1.0
+					local altGoal = gCur + (dEnd / curSpd) * pen
+					if altGoal < (gScore[GOAL_NODE] or 1e12) then
+						gScore[GOAL_NODE] = altGoal
+						cameFrom[GOAL_NODE] = cur
+						HeapPush(GOAL_NODE, altGoal)
+					end
+				end
+
+				for _, edge in ipairs(idx.adj[cur] or {}) do
+					local nxt = edge.to
+					if not closed[nxt] then
+						local nxtSurf = polys[nxt][1] or 0
+						local eDir = edge.dir or 0
+						local dropExtraPen = 0.0
+						local edgeIsDS = false
+						local canTraverse = true
+
+						if eDir > 0 then
+							local fallDmg = self:EstimateFallDamagePct(edge.dropYds or 0, nxtSurf, fallState)
+							local maxSafeDmg = math.max(0, (fallState.hpPct or 100) - (fallState.safetyMarginPct or 22))
+							local isLethalOrUnsafe = (eDir == 2) or (fallDmg > maxSafeDmg)
+							if isLethalOrUnsafe then
+								if not permitDeathskip then
+									canTraverse = false
+								else
+									edgeIsDS = true
+									dropExtraPen = 120.0 -- Spirit/corpse-run cost
+								end
+							elseif fallDmg > 0 then
+								-- Account for HP recovery / caution proportional to fall damage
+								dropExtraPen = (fallDmg / 100.0) * 6.0
+							end
+						end
+
+						if canTraverse then
+							local dStep = self:DistanceYards(cz, ex, ey, edge.mx, edge.my)
+							local pen = self:SegmentHitsSessionObstacle(cz, ex, ey, edge.mx, edge.my) and 25.0 or 1.0
+							local transPen = ((curSurf == 1) ~= (nxtSurf == 1)) and 0.35 or 0.0
+							if curSurf ~= 3 and nxtSurf == 3 then
+								transPen = transPen + dismountPen
+							elseif curSurf == 3 and nxtSurf ~= 3 and dismountPen > 0 then
+								transPen = transPen + 1.5
+							end
+							local altG = gCur + (dStep / curSpd) * pen + transPen + dropExtraPen
+							if altG < (gScore[nxt] or 1e12) then
+								gScore[nxt] = altG
+								entryX[nxt] = edge.mx
+								entryY[nxt] = edge.my
+								cameFrom[nxt] = cur
+								cameEdge[nxt] = edge
+								usedDSNode[nxt] = edgeIsDS
+								local hRem = self:DistanceYards(cz, edge.mx, edge.my, dx, dy) / maxSpeed
+								HeapPush(nxt, altG + hRem)
+							end
+						end
+					end
+				end
+			end
+		end
+
+		if not found then return nil end
+
+		local corridor = {}
+		local edgesSeq = {}
+		local anyDS = false
+		local c = cameFrom[GOAL_NODE]
+		while c do
+			table.insert(corridor, 1, c)
+			if c == startIdx then break end
+			if usedDSNode[c] then anyDS = true end
+			table.insert(edgesSeq, 1, cameEdge[c])
+			c = cameFrom[c]
+		end
+		if #corridor == 0 then return nil end
+		return { corridor = corridor, edgesSeq = edgesSeq, eta = gScore[GOAL_NODE] or 0, usedDeathskip = anyDS }
+	end
+
+	local normalRes = RunPolyAStar(false)
+	local chosen = normalRes
+	if allowDeathskip then
+		local dsRes = RunPolyAStar(true)
+		if dsRes and dsRes.usedDeathskip then
+			-- Only allow Deathskip if no normal path exists OR it saves >= 15-20 minutes!
+			if (not normalRes) or ((normalRes.eta - dsRes.eta) >= deathskipMinSaveSec) then
+				chosen = dsRes
+			end
+		end
+	end
+	if not chosen then return nil end
+
+	local corridor = chosen.corridor
+	local edgesSeq = chosen.edgesSeq
+
+	-- Build oriented portals using Convex Centroid Orientation Theorem + Human Steering Clearance ("Aufweichen")
+	local cornerMarginYds = (opts and tonumber(opts.cornerMarginYards)) or 5.5
+	local portals = { { sx, sy, sx, sy, nil } }
+	for k = 1, #edgesSeq do
+		local fromPoly = polys[corridor[k]]
+		local edge = edgesSeq[k]
+		local ax, ay, bx, by = edge.ax, edge.ay, edge.bx, edge.by
+		local cx, cy = fromPoly[2] or ax, fromPoly[3] or ay
+		if TriArea2(cx, cy, ax, ay, bx, by) < 0 then
+			ax, ay, bx, by = bx, by, ax, ay
+		end
+		if cornerMarginYds > 0 then
+			local edgeLen = self:DistanceYards(cz, ax, ay, bx, by)
+			if edgeLen > 2.0 then
+				local insetFrac = math.min(0.22, cornerMarginYds / edgeLen)
+				local dax, day = bx - ax, by - ay
+				ax = ax + dax * insetFrac
+				ay = ay + day * insetFrac
+				bx = bx - dax * insetFrac
+				by = by - day * insetFrac
+			end
+		end
+		table.insert(portals, { ax, ay, bx, by, edge })
+	end
+	table.insert(portals, { dx, dy, dx, dy, nil })
+
+	-- Simple Stupid Funnel Algorithm (SSFA) string-pulling through convex polygon portals
+	local waypoints = { { x = sx, y = sy, portalIdx = 1 } }
+	local apexX, apexY = sx, sy
+	local leftX, leftY = sx, sy
+	local rightX, rightY = sx, sy
+	local apexIdx, leftIdx, rightIdx = 1, 1, 1
+
+	local i = 2
+	local nPortals = #portals
+	local guard = 0
+	while i <= nPortals and guard < nPortals * 6 do
+		guard = guard + 1
+		local pt = portals[i]
+		local pLeftX, pLeftY, pRightX, pRightY = pt[1], pt[2], pt[3], pt[4]
+		local restarted = false
+
+		if TriArea2(apexX, apexY, rightX, rightY, pRightX, pRightY) <= 0.0 then
+			if PointsAlmostEqual(apexX, apexY, rightX, rightY) or TriArea2(apexX, apexY, leftX, leftY, pRightX, pRightY) > 0.0 then
+				rightX, rightY = pRightX, pRightY
+				rightIdx = i
+			else
+				local lastWp = waypoints[#waypoints]
+				if not PointsAlmostEqual(lastWp.x, lastWp.y, leftX, leftY) then
+					table.insert(waypoints, { x = leftX, y = leftY, portalIdx = leftIdx })
+				end
+				apexX, apexY = leftX, leftY
+				apexIdx = leftIdx
+				leftX, leftY = apexX, apexY
+				rightX, rightY = apexX, apexY
+				leftIdx, rightIdx = apexIdx, apexIdx
+				i = apexIdx + 1
+				restarted = true
+			end
+		end
+
+		if not restarted then
+			if TriArea2(apexX, apexY, leftX, leftY, pLeftX, pLeftY) >= 0.0 then
+				if PointsAlmostEqual(apexX, apexY, leftX, leftY) or TriArea2(apexX, apexY, rightX, rightY, pLeftX, pLeftY) < 0.0 then
+					leftX, leftY = pLeftX, pLeftY
+					leftIdx = i
+				else
+					local lastWp = waypoints[#waypoints]
+					if not PointsAlmostEqual(lastWp.x, lastWp.y, rightX, rightY) then
+						table.insert(waypoints, { x = rightX, y = rightY, portalIdx = rightIdx })
+					end
+					apexX, apexY = rightX, rightY
+					apexIdx = rightIdx
+					leftX, leftY = apexX, apexY
+					rightX, rightY = apexX, apexY
+					leftIdx, rightIdx = apexIdx, apexIdx
+					i = apexIdx + 1
+					restarted = true
+				end
+			end
+		end
+
+		if not restarted then
+			i = i + 1
+		end
+	end
+
+	local lastWp = waypoints[#waypoints]
+	if not PointsAlmostEqual(lastWp.x, lastWp.y, dx, dy) then
+		table.insert(waypoints, { x = dx, y = dy, portalIdx = nPortals })
+	end
+	if #waypoints < 2 then return nil end
+
+	-- Convert taut Funnel waypoints into speed-accurate navigation legs with rich surface/elevation/drop-off tags
+	local legs = {}
+	local totalEta = 0
+	local prevX, prevY = sx, sy
+	local prevZ = polys[startIdx] and polys[startIdx][4] or nil
+	local prevPortalIdx = 1
+
+	for w = 2, #waypoints do
+		local wp = waypoints[w]
+		local curPortalIdx = wp.portalIdx or nPortals
+		local dYds = self:DistanceYards(cz, prevX, prevY, wp.x, wp.y)
+		if dYds >= 4 or w == #waypoints then
+			local midX, midY = (prevX + wp.x) * 0.5, (prevY + wp.y) * 0.5
+			local midPoly = self:FindContainingPoly(cz, midX, midY, prevZ)
+			local surf = (midPoly and polys[midPoly] and polys[midPoly][1]) or 0
+			local midZ = (midPoly and polys[midPoly] and polys[midPoly][4]) or prevZ
+			local zDelta = (prevZ and midZ) and (midZ - prevZ) or 0
+
+			-- Check if any portal crossed in this leg was a one-way cliff drop-off or deathskip
+			local crossedDropDir, crossedDropYds, crossedTargetSurf = 0, 0, surf
+			for pIdx = prevPortalIdx, math.min(curPortalIdx, nPortals) do
+				local pe = portals[pIdx] and portals[pIdx][5]
+				if pe and (pe.dir or 0) > crossedDropDir then
+					crossedDropDir = pe.dir or 0
+					crossedDropYds = pe.dropYds or 0
+					crossedTargetSurf = (polys[pe.to] and polys[pe.to][1]) or surf
+				end
+			end
+
+			local fallDmgPct = (crossedDropDir > 0) and self:EstimateFallDamagePct(crossedDropYds, crossedTargetSurf, fallState) or 0
+			local isDeathskip = (crossedDropDir == 2) or (crossedDropDir == 1 and fallDmgPct > math.max(0, (fallState.hpPct or 100) - (fallState.safetyMarginPct or 22)))
+			local isDropOff = (crossedDropDir == 1 and not isDeathskip)
+			local isWater = (surf == 1)
+			local isIndoor = (surf == 3)
+
+			local spd = SpeedForSurf(surf)
+			local legEta = math.max(1, math.floor(dYds / spd + 0.5))
+			if isDeathskip then legEta = legEta + 120 end
+
+			local legMode, lbl
+			if isDeathskip then
+				legMode = "deathskip"
+				lbl = string.format("Deathskip-Klippe (-%d yds)", math.floor(crossedDropYds + 0.5))
+			elseif isDropOff then
+				legMode = "down"
+				if fallDmgPct > 0 then
+					lbl = string.format("Klippe runter (~%d yds, -%d%% HP)", math.floor(crossedDropYds + 0.5), math.floor(fallDmgPct + 0.5))
+				else
+					lbl = string.format("Sicher runterspringen (~%d yds)", math.floor(crossedDropYds + 0.5))
+				end
+			elseif isWater then
+				legMode = "water"
+				lbl = (w == #waypoints) and ((opts and opts.destName) or "Schwimmen") or "Schwimmen"
+			elseif isIndoor then
+				legMode = "indoor"
+				if zDelta >= 3 then
+					lbl = "Innen · Treppe hoch"
+				elseif zDelta <= -3 then
+					lbl = "Innen · Treppe runter"
+				else
+					lbl = (w == #waypoints) and ((opts and opts.destName) or "Innenraum") or "Innenraum / Höhle"
+				end
+			elseif zDelta <= -4.5 then
+				legMode = "down"
+				lbl = (w == #waypoints) and ((opts and opts.destName) or "Bergab") or "Bergab"
+			elseif zDelta >= 4.5 or surf == 2 then
+				legMode = "up"
+				lbl = (w == #waypoints) and ((opts and opts.destName) or "Bergauf") or "Bergauf / Steilhang"
+			else
+				legMode = "road"
+				lbl = (w == #waypoints) and ((opts and opts.destName) or cz) or ("Draußen · Weg #" .. (w - 1))
+			end
+
+			table.insert(legs, {
+				label = lbl,
+				zone = cz,
+				x = math.floor(wp.x * 100 + 0.5) / 100,
+				y = math.floor(wp.y * 100 + 0.5) / 100,
+				mode = legMode,
+				isRoad = false,
+				isNavMesh = true,
+				indoor = isIndoor,
+				z = midZ,
+				zDelta = zDelta,
+				dropYds = crossedDropYds,
+				fallDmgPct = fallDmgPct,
+				isDeathskip = isDeathskip,
+				distYards = math.floor(dYds),
+				etaSec = legEta,
+			})
+			totalEta = totalEta + legEta
+			prevX, prevY, prevZ = wp.x, wp.y, midZ
+			prevPortalIdx = curPortalIdx
+		end
+	end
+
+	if #legs == 0 then return nil end
+	return legs, totalEta
+end
+
 function PluribusHiveTerrainMesh:GetBackendStatus()
 	local pf = _G.PluribusHivePathfinder
 	local roadNodes, barrierCount = 0, 0
@@ -1340,6 +2202,21 @@ function PluribusHiveTerrainMesh:GetBackendStatus()
 		learnedEdges = learnedEdges + (zm.edgeCount or 0)
 		indoorCells = indoorCells + (zm.indoorCount or 0)
 	end
+	local extractedZones, extractedPolys, extractedPortals = 0, 0, 0
+	local extractedSource = "none"
+	local navTbl = self:GetExtractedNavMeshTable()
+	if navTbl then
+		if navTbl._meta and navTbl._meta.source then
+			extractedSource = tostring(navTbl._meta.source)
+		end
+		for k, zd in pairs(navTbl) do
+			if k ~= "_meta" and type(zd) == "table" and type(zd.p) == "table" and #zd.p > 0 then
+				extractedZones = extractedZones + 1
+				extractedPolys = extractedPolys + #zd.p
+				extractedPortals = extractedPortals + (zd.a and #zd.a or 0)
+			end
+		end
+	end
 	local spf = self:DetectSPF()
 	return {
 		macroNodes = macroNodes,
@@ -1349,6 +2226,12 @@ function PluribusHiveTerrainMesh:GetBackendStatus()
 		learnedCells = learnedCells,
 		learnedEdges = learnedEdges,
 		indoorCells = indoorCells,
+		extractedNavZones = extractedZones,
+		extractedNavPolys = extractedPolys,
+		extractedNavPortals = extractedPortals,
+		extractedNavNodes = extractedPolys, -- backward-compatible alias
+		extractedNavEdges = extractedPortals,
+		extractedNavSource = extractedSource,
 		cellSizePct = MESH_CELL_SIZE,
 		spfInstalled = spf.installed,
 		spfLoaded = spf.loaded,
@@ -1409,7 +2292,9 @@ function PluribusHiveTerrainMesh:SegmentBlocked(zoneName, x1, y1, x2, y2)
 	if not pf then return false, nil end
 	local hitStatic, reasonStatic = pf:SegmentHitsBarrier(zoneName, x1, y1, x2, y2)
 	if hitStatic then return true, reasonStatic end
-	return self:SegmentHitsSessionObstacle(zoneName, x1, y1, x2, y2)
+	local hitObs, reasonObs = self:SegmentHitsSessionObstacle(zoneName, x1, y1, x2, y2)
+	if hitObs then return true, reasonObs end
+	return self:IsExtractedSegmentBlocked(zoneName, x1, y1, x2, y2)
 end
 
 -- ============================================================================
@@ -1476,12 +2361,26 @@ function PluribusHiveTerrainMesh:ComputeTerrainPath(zone, sx, sy, dx, dy, speeds
 	local roadNet = pf.ZONE_ROADS and pf.ZONE_ROADS[cz]
 	local zoneMesh = self:GetZoneMesh(cz, false)
 	local internalNodes = self:ScanInternalMapWaypoints(opts.mapID, cz)
+	local extractedNav = self:GetExtractedNavMesh(cz)
 
 	local hasMesh = zoneMesh and (zoneMesh.edgeCount or 0) > 0
 	local hasInternal = internalNodes and #internalNodes > 0
+	local hasExtractedNav = (extractedNav and type(extractedNav.p) == "table" and #extractedNav.p > 0) and true or false
+
+	-- Convex Polygon NavMesh + Speed-Aware Polygon A* + SSFA Funnel!
+	-- Automatically accounts for live Mount/Run/Travel speed vs Swim/Aquatic speed vs Steep slopes,
+	-- and emits guaranteed straight lines inside every convex polygon.
+	local polyLegs, polyEta = nil, nil
+	if hasExtractedNav then
+		polyLegs, polyEta = self:ComputeConvexPolyPath(cz, sx, sy, dx, dy, speeds, opts)
+		-- Fast return when no static road network exists, or for short/medium stretches where the taut Funnel path is exact
+		if polyLegs and #polyLegs > 0 and (not roadNet or directDist <= 220 or #polyLegs == 1) then
+			return polyLegs, polyEta, (directBlocked == true), blockedBy
+		end
+	end
 
 	-- Very short completely unobstructed stretch (< 75 yds): direct walk to destination
-	if (not roadNet and not hasMesh and not hasInternal) or (directDist <= 75 and not directBlocked) then
+	if (not roadNet and not hasMesh and not hasInternal and not hasExtractedNav) or (directDist <= 75 and not directBlocked) then
 		local eta = math.max(1, math.floor(directDist / landSpeed))
 		return {
 			{
@@ -1586,7 +2485,7 @@ function PluribusHiveTerrainMesh:ComputeTerrainPath(zone, sx, sy, dx, dy, speeds
 		for _, nid in ipairs(allNodeIds) do
 			local np = pts[nid]
 			if np.layer == "mesh" or np.layer == "internal" then
-				local bestR, bestD = nil, 480 -- max 480 yds stitch to nearest clear road node
+				local bestR, bestD = nil, 480
 				for _, rid in ipairs(roadIds) do
 					local rp = pts[rid]
 					local d = self:DistanceYards(cz, np.x, np.y, rp.x, rp.y)
@@ -1596,7 +2495,7 @@ function PluribusHiveTerrainMesh:ComputeTerrainPath(zone, sx, sy, dx, dy, speeds
 					end
 				end
 				if bestR then
-					local cost = (bestD / landSpeed) * 1.12
+					local cost = (bestD / landSpeed) * 1.08
 					AddLocalEdge(nid, bestR, cost, "road", false, bestD)
 					AddLocalEdge(bestR, nid, cost, "road", false, bestD)
 				end
@@ -1666,6 +2565,16 @@ function PluribusHiveTerrainMesh:ComputeTerrainPath(zone, sx, sy, dx, dy, speeds
 		end
 	end
 
+	-- If the Convex Polygon + SSFA Funnel path avoids a cliff that the road graph couldn't bypass cleanly,
+	-- OR yields a genuinely faster travel time (e.g., Aquatic Form / Swim Speed across water or clean open terrain),
+	-- prefer the exact Convex Polygon Funnel path!
+	if polyLegs and #polyLegs > 0 then
+		local roadBlockedPenalty = (gScore["__END__"] or 1e12) >= ((directDist / landSpeed) * (BARRIER_PENALTY * 0.65))
+		if roadBlockedPenalty then
+			return polyLegs, polyEta, true, blockedBy
+		end
+	end
+
 	-- Reconstruct multi-waypoint terrain sequence
 	local rawSeq = {}
 	local cur = "__END__"
@@ -1682,13 +2591,12 @@ function PluribusHiveTerrainMesh:ComputeTerrainPath(zone, sx, sy, dx, dy, speeds
 			local prevStep = seq[#seq]
 			local nextStep = rawSeq[i + 1]
 			local keep = true
-			if prevStep and nextStep and p.layer == "mesh" then
+			if prevStep and nextStep and (p.layer == "mesh" or p.layer == "navmesh") then
 				local pp = pts[prevStep.id]
 				local np = pts[nextStep.id]
-				if pp and np and pp.layer == "mesh" and np.layer == "mesh" then
+				if pp and np and (pp.layer == "mesh" or pp.layer == "navmesh") and (np.layer == "mesh" or np.layer == "navmesh") then
 					local dSkip = self:DistanceYards(cz, pp.x, pp.y, np.x, np.y)
-					if dSkip <= 160 and not self:SegmentBlocked(cz, pp.x, pp.y, np.x, np.y) then
-						-- Check collinearity (cross product small -> straight trail cell, skip redundant midpoint)
+					if dSkip <= 180 and not self:SegmentBlocked(cz, pp.x, pp.y, np.x, np.y) then
 						local vx1, vy1 = p.x - pp.x, p.y - pp.y
 						local vx2, vy2 = np.x - p.x, np.y - p.y
 						local l1 = math.sqrt(vx1 * vx1 + vy1 * vy1)
@@ -1722,6 +2630,7 @@ function PluribusHiveTerrainMesh:ComputeTerrainPath(zone, sx, sy, dx, dy, speeds
 					mode = isWater and "water" or "road",
 					isRoad = (p.layer == "road" or (step.via and step.via.isRoad)) == true,
 					isMesh = (p.layer == "mesh") == true,
+					isNavMesh = (p.layer == "navmesh") == true,
 					distYards = math.floor(dYds),
 					etaSec = legEta,
 				})
@@ -1745,6 +2654,13 @@ function PluribusHiveTerrainMesh:ComputeTerrainPath(zone, sx, sy, dx, dy, speeds
 			},
 		}
 		totalEta = eta
+	end
+
+	-- If the speed-aware Convex Polygon + SSFA Funnel route genuinely beats the road graph's real travel time
+	-- by >= 10% (e.g., Aquatic Form / Swim Speed crossing water or Epic Mount cutting across open convex plains),
+	-- prefer the taut Convex Polygon Funnel route!
+	if polyLegs and #polyLegs > 0 and polyEta and polyEta < (totalEta * 0.90) then
+		return polyLegs, polyEta, (directBlocked == true), blockedBy
 	end
 
 	return legs, totalEta, (directBlocked == true), blockedBy

@@ -747,9 +747,13 @@ function PluribusUIFramework:CreateFrame(name, parent, width, height, titleText,
 end
 
 -- Attach a clean bottom-right resize handle to any Pluribus window or popout with SavedVariables persistence
-function PluribusUIFramework:MakeResizable(frame, opts)
+function PluribusUIFramework:MakeResizable(frame, opts, pMinH, pMaxW, pMaxH)
 	if not frame then return nil end
-	opts = opts or {}
+	if type(opts) == "number" then
+		opts = { minWidth = opts, minHeight = pMinH, maxWidth = pMaxW, maxHeight = pMaxH }
+	elseif type(opts) ~= "table" then
+		opts = {}
+	end
 
 	local initW = math.max(80, math.floor((frame.GetWidth and frame:GetWidth() or 420) + 0.5))
 	local initH = math.max(32, math.floor((frame.GetHeight and frame:GetHeight() or 320) + 0.5))
@@ -774,6 +778,7 @@ function PluribusUIFramework:MakeResizable(frame, opts)
 		maxW = maxW,
 		maxH = maxH,
 		key = key,
+		blockInCombat = opts.blockInCombat == true,
 	}
 	if opts.defaultWidth or opts.defaultW or not frame._plbDefaultW then
 		frame._plbDefaultW = opts.defaultWidth or opts.defaultW or initW
@@ -885,11 +890,19 @@ function PluribusUIFramework:MakeResizable(frame, opts)
 		end
 	end
 
+	local function IsCombatLockedForFrame(f)
+		if not (InCombatLockdown and InCombatLockdown()) then return false end
+		local cfg = f._plbResizeCfg
+		if cfg and cfg.blockInCombat then return true end
+		if f.IsProtected and f:IsProtected() then return true end
+		return false
+	end
+
 	local sizing = false
 	local throttle = 0
 	grip:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	grip:SetScript("OnMouseDown", function(_, mouseBtn)
-		if InCombatLockdown and InCombatLockdown() and frame.IsProtected and frame:IsProtected() then return end
+		if IsCombatLockedForFrame(frame) then return end
 		if mouseBtn == "RightButton" then
 			frame:SetSize(frame._plbDefaultW or initW, frame._plbDefaultH or initH)
 			SaveAndNotify(true)
@@ -905,11 +918,17 @@ function PluribusUIFramework:MakeResizable(frame, opts)
 	grip:SetScript("OnMouseUp", function(_, mouseBtn)
 		if mouseBtn == "RightButton" or not sizing then return end
 		sizing = false
-		frame:StopMovingOrSizing()
+		if not IsCombatLockedForFrame(frame) then
+			pcall(frame.StopMovingOrSizing, frame)
+		end
 		SaveAndNotify(true)
 	end)
 	grip:SetScript("OnUpdate", function(_, elapsed)
 		if not sizing then return end
+		if IsCombatLockedForFrame(frame) then
+			sizing = false
+			return
+		end
 		throttle = throttle + (elapsed or 0)
 		if throttle >= 0.06 then
 			throttle = 0
@@ -919,14 +938,16 @@ function PluribusUIFramework:MakeResizable(frame, opts)
 
 	if frame.HookScript then
 		pcall(frame.HookScript, frame, "OnShow", function(selfF)
-			if selfF._plbResizeGrip and not (InCombatLockdown and InCombatLockdown() and selfF.IsProtected and selfF:IsProtected()) then
+			if selfF._plbResizeGrip and not IsCombatLockedForFrame(selfF) then
 				pcall(selfF._plbResizeGrip.SetFrameLevel, selfF._plbResizeGrip, (selfF:GetFrameLevel() or 10) + 35)
 			end
 		end)
 		pcall(frame.HookScript, frame, "OnHide", function(selfF)
 			if sizing then
 				sizing = false
-				pcall(selfF.StopMovingOrSizing, selfF)
+				if not IsCombatLockedForFrame(selfF) then
+					pcall(selfF.StopMovingOrSizing, selfF)
+				end
 			end
 		end)
 	end
@@ -1196,18 +1217,17 @@ function PluribusUIFramework:LayoutSideTabs(hostFrame, tabList, opts)
 	return startY
 end
 
--- Authentic Adventure-Guide / SpellBook-style right-edge vertical side bookmark tab
+-- Authentic native WoW SpellBook / SkillLine right-edge bookmark tab
 -- opts = { icon, title, tooltip, onClick, xOffset, yOffset, spacing, size }
 function PluribusUIFramework:CreateSideTab(hostFrame, index, opts)
 	if not hostFrame then return nil end
 	opts = opts or {}
-	local p = self.palette
-	local size = opts.size or 38
-	local spacing = opts.spacing or 44
-	local xOff = opts.xOffset ~= nil and opts.xOffset or 0
+	local size = opts.size or 34
+	local spacing = opts.spacing or 46
+	local xOff = opts.xOffset ~= nil and opts.xOffset or -2
 	local yOff = opts.yOffset ~= nil and opts.yOffset or (-44 - ((index or 1) - 1) * spacing)
 
-	local tab = CreateFrame("Button", nil, hostFrame, BACKDROP_TEMPLATE)
+	local tab = CreateFrame("Button", nil, hostFrame)
 	tab:SetSize(size, size)
 	tab._plbLevelOffset = 14
 	tab:SetFrameLevel((hostFrame:GetFrameLevel() or 5) + 14)
@@ -1218,54 +1238,64 @@ function PluribusUIFramework:CreateSideTab(hostFrame, index, opts)
 	tab._isActive = false
 	tab._plbSideTab = true
 
-	-- Pure flat obsidian bookmark tab (eliminates classic SpellBook parchment patchwork)
-	self:ApplyBackdrop(tab, p.panel[1], p.panel[2], p.panel[3], 0.96, p.border[1], p.border[2], p.border[3], 0.95)
+	-- Native WoW SpellBook right-edge bookmark backing (matches classic WoW UI seamlessly!)
+	local bg = tab:CreateTexture(nil, "BACKGROUND")
+	bg:SetTexture("Interface\\SpellBook\\SpellBook-SkillLineTab")
+	local bgScale = size / 32
+	bg:SetSize(math.floor(64 * bgScale + 0.5), math.floor(64 * bgScale + 0.5))
+	bg:SetPoint("TOPLEFT", tab, "TOPLEFT", -math.floor(3 * bgScale + 0.5), math.floor(11 * bgScale + 0.5))
+	tab.wowTabBg = bg
 
-	-- Active left-edge accent indicator bar
-	local activeStripe = tab:CreateTexture(nil, "OVERLAY")
-	activeStripe:SetWidth(3)
-	activeStripe:SetPoint("TOPLEFT", tab, "TOPLEFT", 1, -1)
-	activeStripe:SetPoint("BOTTOMLEFT", tab, "BOTTOMLEFT", 1, 1)
-	if activeStripe.SetColorTexture then
-		activeStripe:SetColorTexture(0.22, 0.74, 0.97, 1)
+	-- Subtle dark icon frame inset inside the WoW bookmark
+	local iconBorder = tab:CreateTexture(nil, "BORDER")
+	iconBorder:SetPoint("TOPLEFT", tab, "TOPLEFT", 1, -1)
+	iconBorder:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", -1, 1)
+	if iconBorder.SetColorTexture then
+		iconBorder:SetColorTexture(0.08, 0.06, 0.04, 0.85)
 	else
-		activeStripe:SetTexture("Interface\\Buttons\\WHITE8X8")
-		activeStripe:SetVertexColor(0.22, 0.74, 0.97, 1)
+		iconBorder:SetTexture("Interface\\Buttons\\WHITE8X8")
+		iconBorder:SetVertexColor(0.08, 0.06, 0.04, 0.85)
 	end
-	activeStripe:Hide()
-	tab.activeStripe = activeStripe
 
 	-- Crisp WoW icon
 	local icon = tab:CreateTexture(nil, "ARTWORK")
-	icon:SetPoint("TOPLEFT", tab, "TOPLEFT", 5, -5)
-	icon:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", -5, 5)
+	icon:SetPoint("TOPLEFT", tab, "TOPLEFT", 2, -2)
+	icon:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", -2, 2)
 	icon:SetTexture(opts.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
-	icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
 	tab.icon = icon
 
-	-- Hover glow
+	-- Authentic WoW golden active-page checked highlight
+	local checked = tab:CreateTexture(nil, "OVERLAY")
+	checked:SetAllPoints(tab)
+	checked:SetTexture("Interface\\Buttons\\CheckButtonHilight")
+	checked:SetBlendMode("ADD")
+	checked:Hide()
+	tab.checkedTex = checked
+
+	-- Hover glow (standard WoW square button highlight)
 	local hl = tab:CreateTexture(nil, "HIGHLIGHT")
 	hl:SetAllPoints(icon)
 	hl:SetTexture("Interface\\Buttons\\ButtonHilight-Square")
 	hl:SetBlendMode("ADD")
-	hl:SetAlpha(0.55)
+	hl:SetAlpha(0.65)
 
 	-- Optional compact badge count in bottom-right corner
 	local badgeBg = tab:CreateTexture(nil, "OVERLAY")
 	badgeBg:SetSize(16, 13)
-	badgeBg:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", -2, 2)
+	badgeBg:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", 1, -1)
 	if badgeBg.SetColorTexture then
-		badgeBg:SetColorTexture(0.07, 0.52, 0.32, 0.95)
+		badgeBg:SetColorTexture(0.10, 0.42, 0.24, 0.96)
 	else
 		badgeBg:SetTexture("Interface\\Buttons\\WHITE8X8")
-		badgeBg:SetVertexColor(0.07, 0.52, 0.32, 0.95)
+		badgeBg:SetVertexColor(0.10, 0.42, 0.24, 0.96)
 	end
 	badgeBg:Hide()
 	tab.badgeBg = badgeBg
 
 	local badgeText = tab:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	badgeText:SetPoint("CENTER", badgeBg, "CENTER", 0, 0)
-	badgeText:SetTextColor(1, 1, 1, 1)
+	badgeText:SetTextColor(1, 0.96, 0.82, 1)
 	badgeText:Hide()
 	tab.badgeText = badgeText
 
@@ -1277,9 +1307,9 @@ function PluribusUIFramework:CreateSideTab(hostFrame, index, opts)
 			self.badgeBg:SetWidth(n > 9 and 20 or 15)
 			if r and g and b then
 				if self.badgeBg.SetColorTexture then
-					self.badgeBg:SetColorTexture(r, g, b, 0.95)
+					self.badgeBg:SetColorTexture(r, g, b, 0.96)
 				else
-					self.badgeBg:SetVertexColor(r, g, b, 0.95)
+					self.badgeBg:SetVertexColor(r, g, b, 0.96)
 				end
 			end
 			self.badgeBg:Show()
@@ -1292,27 +1322,31 @@ function PluribusUIFramework:CreateSideTab(hostFrame, index, opts)
 
 	function tab:SetActiveState(active)
 		self._isActive = active == true
-		local pal = PluribusUIFramework.palette
-		self:ClearAllPoints()
-		self:SetPoint("TOPLEFT", self._host, "TOPRIGHT", self._baseX + (self._isActive and 3 or 0), self._baseY)
-		if self._isActive then
-			PluribusUIFramework:ApplyBackdrop(self, 0.13, 0.24, 0.42, 0.98, 0.22, 0.74, 0.97, 1)
-			self.activeStripe:Show()
-		else
-			PluribusUIFramework:ApplyBackdrop(self, pal.panel[1], pal.panel[2], pal.panel[3], 0.96, pal.border[1], pal.border[2], pal.border[3], 0.92)
-			self.activeStripe:Hide()
+		if self.checkedTex then
+			self.checkedTex:SetShown(self._isActive)
+		end
+		if self.wowTabBg then
+			if self._isActive then
+				self.wowTabBg:SetVertexColor(1.0, 0.95, 0.78, 1.0)
+			else
+				self.wowTabBg:SetVertexColor(0.92, 0.88, 0.80, 1.0)
+			end
+		end
+		if not (InCombatLockdown and InCombatLockdown() and self._host and self._host.IsProtected and self._host:IsProtected()) then
+			self:ClearAllPoints()
+			self:SetPoint("TOPLEFT", self._host, "TOPRIGHT", (self._baseX or -2) + (self._isActive and 2 or 0), self._baseY or -44)
 		end
 	end
 
 	tab:SetScript("OnEnter", function(selfTab)
-		if not selfTab._isActive then
-			PluribusUIFramework:ApplyBackdrop(selfTab, 0.12, 0.18, 0.28, 0.98, 0.38, 0.78, 1.0, 1)
+		if selfTab.wowTabBg and not selfTab._isActive then
+			selfTab.wowTabBg:SetVertexColor(1.0, 0.96, 0.84, 1.0)
 		end
 		if GameTooltip and (opts.title or opts.tooltip) then
 			GameTooltip:SetOwner(selfTab, "ANCHOR_RIGHT")
-			GameTooltip:AddLine("|cff38bdf8" .. tostring(opts.title or "Pluribus") .. "|r", 1, 1, 1)
+			GameTooltip:AddLine("|cffffd100" .. tostring(opts.title or "Pluribus") .. "|r", 1, 1, 1)
 			if opts.tooltip then
-				GameTooltip:AddLine(tostring(opts.tooltip), 0.84, 0.90, 0.96, true)
+				GameTooltip:AddLine(tostring(opts.tooltip), 0.92, 0.90, 0.82, true)
 			end
 			GameTooltip:Show()
 		end
@@ -1335,6 +1369,239 @@ function PluribusUIFramework:CreateSideTab(hostFrame, index, opts)
 	end
 
 	return tab
+end
+
+-- ============================================================================
+-- UNIFIED IN-MENU HOST PAGINATION (Side tabs switch pages INSIDE the open WoW
+-- window instead of spawning separate floating windows!)
+-- ============================================================================
+local hostPagers = setmetatable({}, { __mode = "k" })
+
+function PluribusUIFramework:GetOrCreateHostPager(hostFrame, hostKey, opts)
+	if not hostFrame then return nil end
+	if hostPagers[hostFrame] then return hostPagers[hostFrame] end
+	opts = opts or {}
+
+	local insetL = opts.insetLeft or 10
+	local insetR = opts.insetRight or 10
+	local insetT = opts.insetTop or 62
+	local insetB = opts.insetBottom or 28
+
+	-- Single embedded page frame overlaying the interior body of hostFrame (same window!)
+	local overlay = CreateFrame("Frame", "PluribusHostPage_" .. tostring(hostKey or "win"), hostFrame, BACKDROP_TEMPLATE)
+	overlay:SetPoint("TOPLEFT", hostFrame, "TOPLEFT", insetL, -insetT)
+	overlay:SetPoint("BOTTOMRIGHT", hostFrame, "BOTTOMRIGHT", -insetR, insetB)
+	overlay:SetFrameStrata(hostFrame:GetFrameStrata() or "HIGH")
+	overlay:SetFrameLevel((hostFrame:GetFrameLevel() or 5) + 22)
+	overlay:EnableMouse(true) -- Prevent clicks passing through to hidden native page underneath
+	overlay._plbDrawer = true
+
+	-- Classic WoW-harmonized dark parchment/stone interior panel with warm gold trim
+	if overlay.SetBackdrop then
+		overlay:SetBackdrop({
+			bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
+			edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+			tile = true, tileSize = 32, edgeSize = 14,
+			insets = { left = 3, right = 3, top = 3, bottom = 3 },
+		})
+		overlay:SetBackdropColor(0.07, 0.08, 0.11, 0.98)
+		overlay:SetBackdropBorderColor(0.76, 0.62, 0.30, 0.95)
+	end
+
+	-- Top pagination header strip inside the open menu
+	local hdr = CreateFrame("Frame", nil, overlay)
+	hdr:SetHeight(28)
+	hdr:SetPoint("TOPLEFT", overlay, "TOPLEFT", 6, -6)
+	hdr:SetPoint("TOPRIGHT", overlay, "TOPRIGHT", -6, -6)
+	local hdrBg = hdr:CreateTexture(nil, "BACKGROUND")
+	hdrBg:SetAllPoints(hdr)
+	if hdrBg.SetColorTexture then
+		hdrBg:SetColorTexture(0.14, 0.11, 0.07, 0.90)
+	end
+	local hdrLine = hdr:CreateTexture(nil, "ARTWORK")
+	hdrLine:SetHeight(1)
+	hdrLine:SetPoint("BOTTOMLEFT", hdr, "BOTTOMLEFT", 0, 0)
+	hdrLine:SetPoint("BOTTOMRIGHT", hdr, "BOTTOMRIGHT", 0, 0)
+	if hdrLine.SetColorTexture then
+		hdrLine:SetColorTexture(0.76, 0.62, 0.30, 0.55)
+	end
+
+	local pageIcon = hdr:CreateTexture(nil, "ARTWORK")
+	pageIcon:SetSize(18, 18)
+	pageIcon:SetPoint("LEFT", hdr, "LEFT", 6, 0)
+	pageIcon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+
+	local pageTitle = hdr:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	pageTitle:SetPoint("LEFT", pageIcon, "RIGHT", 6, 0)
+	pageTitle:SetTextColor(1.0, 0.85, 0.25, 1)
+
+	local pageCounter = hdr:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	pageCounter:SetPoint("RIGHT", hdr, "RIGHT", -84, 0)
+	pageCounter:SetTextColor(0.84, 0.80, 0.68, 1)
+
+	local backBtn = self:CreateButton(hdr, "< Zurück", 74, 20, function()
+		if hostPagers[hostFrame] then
+			hostPagers[hostFrame]:HidePage()
+		end
+	end)
+	backBtn:SetPoint("RIGHT", hdr, "RIGHT", -4, 0)
+
+	-- Dynamic interior scroll frame that adapts to hostFrame's exact width & height
+	local bodyHolder = CreateFrame("Frame", nil, overlay)
+	bodyHolder:SetPoint("TOPLEFT", hdr, "BOTTOMLEFT", 0, -4)
+	bodyHolder:SetPoint("BOTTOMRIGHT", overlay, "BOTTOMRIGHT", -6, 6)
+
+	local scroll = self:CreateScrollFrame(bodyHolder, "PluribusHostPageScroll_" .. tostring(hostKey or "win"), 300, 300)
+	scroll:SetPoint("TOPLEFT", bodyHolder, "TOPLEFT", 0, 0)
+	scroll:SetPoint("BOTTOMRIGHT", bodyHolder, "BOTTOMRIGHT", 0, 0)
+	overlay.scroll = scroll
+	overlay.scrollContent = scroll.content
+	overlay.bodyHolder = bodyHolder
+	overlay:Hide()
+
+	local pager = {
+		host = hostFrame,
+		key = hostKey,
+		overlay = overlay,
+		pages = {},
+		pageById = {},
+		tabs = {},
+		activePageId = nil,
+		preferredY = opts.preferredY or -56,
+		minYOffset = opts.minYOffset or -56,
+		spacing = opts.spacing or 46,
+		tabSize = opts.tabSize or 34,
+	}
+
+	function pager:SyncDimensions()
+		local bw = math.max(240, (bodyHolder:GetWidth() or (hostFrame:GetWidth() or 360) - insetL - insetR - 12))
+		local bh = math.max(200, (bodyHolder:GetHeight() or (hostFrame:GetHeight() or 420) - insetT - insetB - 44))
+		if scroll.content then
+			scroll.content:SetWidth(math.max(216, bw - 22))
+		end
+		return math.max(216, bw - 22), bh
+	end
+
+	function pager:HidePage()
+		self.activePageId = nil
+		overlay:Hide()
+		for _, pDef in ipairs(self.pages) do
+			if pDef.tab then pDef.tab:SetActiveState(false) end
+		end
+	end
+
+	function pager:ShowPage(pageId)
+		local pDef = self.pageById[pageId]
+		if not pDef then return end
+		if self.activePageId == pageId and overlay:IsShown() then
+			self:HidePage()
+			return
+		end
+		self.activePageId = pageId
+		for _, p in ipairs(self.pages) do
+			if p.tab then p.tab:SetActiveState(p.id == pageId) end
+		end
+		pageIcon:SetTexture(pDef.icon or "Interface\\Icons\\INV_Misc_Book_09")
+		pageTitle:SetText(tostring(pDef.title or "Pluribus"))
+		local pageNum = 1
+		for idx, p in ipairs(self.pages) do
+			if p.id == pageId then pageNum = idx + 1 break end
+		end
+		pageCounter:SetText(string.format("Seite %d/%d", pageNum, #self.pages + 1))
+
+		overlay:SetFrameStrata(hostFrame:GetFrameStrata() or "HIGH")
+		overlay:SetFrameLevel((hostFrame:GetFrameLevel() or 5) + 22)
+		overlay:Show()
+
+		local cw, ch = self:SyncDimensions()
+		PluribusUIFramework:ClearContainer(scroll.content)
+		if scroll.SetVerticalScroll then pcall(scroll.SetVerticalScroll, scroll, 0) end
+		if pDef.render then
+			pcall(pDef.render, scroll.content, cw, ch, function()
+				if pager.activePageId == pageId and overlay:IsShown() then
+					pager:RefreshActivePage()
+				end
+			end, overlay)
+		end
+	end
+
+	function pager:RefreshActivePage()
+		if not self.activePageId or not overlay:IsShown() then return end
+		local pDef = self.pageById[self.activePageId]
+		if not pDef or not pDef.render then return end
+		local cw, ch = self:SyncDimensions()
+		PluribusUIFramework:ClearContainer(scroll.content)
+		pcall(pDef.render, scroll.content, cw, ch, function()
+			if pager.activePageId == pDef.id and overlay:IsShown() then
+				pager:RefreshActivePage()
+			end
+		end, overlay)
+	end
+
+	function pager:RelayoutTabs()
+		if InCombatLockdown and InCombatLockdown() and hostFrame.IsProtected and hostFrame:IsProtected() then
+			return
+		end
+		PluribusUIFramework:LayoutSideTabs(hostFrame, self.tabs, {
+			preferredY = self.preferredY,
+			minYOffset = self.minYOffset,
+			spacing = self.spacing,
+			size = self.tabSize,
+			xOffset = -2,
+		})
+	end
+
+	function pager:AddPage(pageDef)
+		if not pageDef or not pageDef.id then return nil end
+		if self.pageById[pageDef.id] then
+			return self.pageById[pageDef.id].tab
+		end
+		local idx = #self.pages + 1
+		local tab = PluribusUIFramework:CreateSideTab(hostFrame, idx, {
+			icon = pageDef.icon,
+			title = pageDef.title,
+			tooltip = pageDef.tooltip,
+			size = self.tabSize,
+			spacing = self.spacing,
+			xOffset = -2,
+			onClick = function()
+				if pageDef.onBeforeOpen then
+					pcall(pageDef.onBeforeOpen)
+				end
+				pager:ShowPage(pageDef.id)
+			end,
+		})
+		pageDef.tab = tab
+		table.insert(self.pages, pageDef)
+		self.pageById[pageDef.id] = pageDef
+		table.insert(self.tabs, tab)
+		self:RelayoutTabs()
+		return tab
+	end
+
+	if hostFrame.HookScript then
+		pcall(hostFrame.HookScript, hostFrame, "OnShow", function()
+			pager:RelayoutTabs()
+			if C_Timer and C_Timer.After then
+				C_Timer.After(0.05, function() pager:RelayoutTabs() end)
+			end
+		end)
+		pcall(hostFrame.HookScript, hostFrame, "OnHide", function()
+			pager:HidePage()
+		end)
+	end
+
+	-- Switching any native Blizzard bottom tab on this host automatically returns to Page 1!
+	if hooksecurefunc and _G.PanelTemplates_SetTab then
+		pcall(hooksecurefunc, "PanelTemplates_SetTab", function(frame)
+			if frame == hostFrame and pager.activePageId then
+				pager:HidePage()
+			end
+		end)
+	end
+
+	hostPagers[hostFrame] = pager
+	return pager
 end
 
 -- Bagnon-style visual item icon slot with quality border, stack count, location badge & full WoW tooltip
@@ -1480,6 +1747,10 @@ end
 
 -- Sleek flat styled button with hover highlight
 function PluribusUIFramework:CreateButton(parent, text, width, height, onclick, isPrimary)
+	if type(onclick) == "string" then
+		isPrimary = (onclick == "primary")
+		onclick = nil
+	end
 	local p = self.palette
 	local btn = CreateFrame("Button", nil, parent, BACKDROP_TEMPLATE)
 	btn:SetSize(width or 110, height or 26)
@@ -1521,7 +1792,7 @@ function PluribusUIFramework:CreateButton(parent, text, width, height, onclick, 
 		PluribusUIFramework:BringOwnerToFront(selfBtn)
 	end)
 
-	if onclick then
+	if type(onclick) == "function" then
 		btn:SetScript("OnClick", function(selfBtn, mouseBtn)
 			PluribusUIFramework:BringOwnerToFront(selfBtn)
 			onclick(selfBtn, mouseBtn)
@@ -1540,7 +1811,361 @@ function PluribusUIFramework:CreateLabel(parent, text, r, g, b, fontObject)
 	return label
 end
 
-function PluribusUIFramework:CreateInputBox(parent, width, height, onchange)
+-- ============================================================================
+-- UNIVERSAL ITEM (DRAG&DROP + LINK + AUTOCOMPLETE) & PLAYER AUTOCOMPLETE ENGINE
+-- ============================================================================
+local _focusedItemInput = nil
+local _itemLinkHooked = false
+local _acPopup = nil
+
+local function EnsureChatLinkHook()
+	if _itemLinkHooked then return end
+	_itemLinkHooked = true
+	if hooksecurefunc and _G.ChatEdit_InsertLink then
+		hooksecurefunc("ChatEdit_InsertLink", function(text)
+			if not text or text == "" then return end
+			local box = _focusedItemInput
+			if box and box.IsShown and box:IsShown() and box.HasFocus and box:HasFocus() then
+				local itemID = tonumber(tostring(text):match("item:(%d+)"))
+				local itemName = tostring(text):match("%[([^%]]+)%]") or (itemID and GetItemInfo and GetItemInfo(itemID)) or text
+				local insertVal = (box._plbItemOpts and box._plbItemOpts.insertLink) and text or itemName
+				box:SetText(insertVal)
+				if box._plbItemOpts and box._plbItemOpts.onItemPicked then
+					pcall(box._plbItemOpts.onItemPicked, itemID, text, itemName)
+				end
+				if _acPopup then _acPopup:Hide() end
+			end
+		end)
+	end
+end
+
+local function GetAutocompletePopup()
+	if _acPopup then return _acPopup end
+	local f = CreateFrame("Frame", "PluribusUIAutocompleteMenu", UIParent, BACKDROP_TEMPLATE)
+	f:SetSize(240, 28)
+	f:SetFrameStrata("TOOLTIP")
+	f:SetClampedToScreen(true)
+	PluribusUIFramework:ApplyBackdrop(f, 0.05, 0.07, 0.12, 0.98, 0.25, 0.62, 0.92, 1)
+	f.rows = {}
+	for i = 1, 8 do
+		local b = CreateFrame("Button", nil, f)
+		b:SetHeight(22)
+		b:SetPoint("TOPLEFT", 4, -4 - (i - 1) * 22)
+		b:SetPoint("TOPRIGHT", -4, -4 - (i - 1) * 22)
+		local hl = b:CreateTexture(nil, "HIGHLIGHT")
+		hl:SetAllPoints(b)
+		hl:SetTexture("Interface\\Buttons\\WHITE8X8")
+		hl:SetVertexColor(0.22, 0.56, 0.88, 0.28)
+		local fs = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		fs:SetPoint("LEFT", 6, 0)
+		fs:SetPoint("RIGHT", -6, 0)
+		fs:SetJustifyH("LEFT")
+		if fs.SetWordWrap then fs:SetWordWrap(false) end
+		b.label = fs
+		b:SetScript("OnClick", function(selfBtn)
+			local owner = f.owner
+			local rec = selfBtn.rec
+			if owner and rec then
+				owner._plbSuppressAC = true
+				owner:SetText(rec.insertText or rec.label or "")
+				owner._plbSuppressAC = false
+				if owner._plbItemOpts and owner._plbItemOpts.onItemPicked and rec.kind == "item" then
+					pcall(owner._plbItemOpts.onItemPicked, rec.itemID, rec.itemLink, rec.itemName)
+				elseif owner._plbPlayerOpts and owner._plbPlayerOpts.onPlayerPicked and rec.kind == "player" then
+					pcall(owner._plbPlayerOpts.onPlayerPicked, rec.insertText)
+				end
+				if owner.ClearFocus then owner:ClearFocus() end
+			end
+			f:Hide()
+		end)
+		b:Hide()
+		f.rows[i] = b
+	end
+	f:Hide()
+	_acPopup = f
+	return f
+end
+
+local QUALITY_HEX = {
+	[0] = "|cff9d9d9d", [1] = "|cffffffff", [2] = "|cff1eff00",
+	[3] = "|cff0070dd", [4] = "|cffa335ee", [5] = "|cffff8000",
+}
+
+local function CollectItemSuggestions(query, maxResults)
+	local q = string.lower(tostring(query or ""):match("^%s*(.-)%s*$") or "")
+	if #q < 2 then return {} end
+	local out, seen = {}, {}
+	local limit = maxResults or 8
+
+	local function addItem(name, iid, link, qual, sourceTag)
+		if not name or name == "" then return end
+		local low = string.lower(name)
+		if not low:find(q, 1, true) then return end
+		if seen[low] then return end
+		seen[low] = true
+		local qHex = QUALITY_HEX[tonumber(qual) or 1] or "|cffffffff"
+		local tag = sourceTag and (" |cff64748b(" .. sourceTag .. ")|r") or ""
+		table.insert(out, {
+			kind = "item",
+			itemID = tonumber(iid),
+			itemLink = link,
+			itemName = name,
+			insertText = name,
+			label = qHex .. name .. "|r" .. tag,
+			starts = (low:sub(1, #q) == q) and 0 or 1,
+		})
+	end
+
+	-- 1) Bags (fastest + most relevant!)
+	local getSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+	local getLink = (C_Container and C_Container.GetContainerItemLink) or GetContainerItemLink
+	if getSlots and getLink then
+		for bag = 0, 4 do
+			for s = 1, (getSlots(bag) or 0) do
+				local link = getLink(bag, s)
+				if link then
+					local iid = tonumber(link:match("item:(%d+)"))
+					local name, _, qual
+					if _G.PluribusUtils and _G.PluribusUtils.GetItemInfo then
+						name, _, qual = _G.PluribusUtils:GetItemInfo(link)
+					elseif C_Item and C_Item.GetItemInfo then
+						name, _, qual = C_Item.GetItemInfo(link)
+					elseif GetItemInfo then
+						name, _, qual = GetItemInfo(link)
+					end
+					name = name or link:match("%[([^%]]+)%]")
+					addItem(name, iid, link, qual, "Tasche")
+				end
+			end
+		end
+	end
+
+	-- 2) PluribusCoreDB.DataDump.items
+	local ddItems = _G.PluribusCoreDB and _G.PluribusCoreDB.DataDump and _G.PluribusCoreDB.DataDump.items
+	if type(ddItems) == "table" then
+		for iid, rec in pairs(ddItems) do
+			if type(rec) == "table" and rec.name then
+				addItem(rec.name, iid, nil, rec.q or rec.quality, "Dump")
+				if #out >= limit * 3 then break end
+			end
+		end
+	end
+
+	-- 3) PluribusDB.Items
+	local whItems = _G.PluribusDB and _G.PluribusDB.Items
+	if type(whItems) == "table" and #out < limit * 2 then
+		for iid, rec in pairs(whItems) do
+			if type(rec) == "table" and rec.name then
+				addItem(rec.name, iid, nil, rec.q or rec.quality, "DB")
+				if #out >= limit * 4 then break end
+			end
+		end
+	end
+
+	-- 4) Auction Price DB
+	local hiveDB = _G.PluribusHive and _G.PluribusHive.GetDB and _G.PluribusHive:GetDB()
+	if hiveDB and type(hiveDB.prices) == "table" and #out < limit * 2 then
+		for iid, pr in pairs(hiveDB.prices) do
+			if type(pr) == "table" and pr.name then
+				addItem(pr.name, iid, nil, pr.quality, "AH")
+				if #out >= limit * 4 then break end
+			end
+		end
+	end
+
+	table.sort(out, function(a, b)
+		if a.starts ~= b.starts then return a.starts < b.starts end
+		return (a.itemName or "") < (b.itemName or "")
+	end)
+	while #out > limit do table.remove(out) end
+	return out
+end
+
+local function CollectPlayerSuggestions(query, maxResults)
+	local q = string.lower(tostring(query or ""):match("^%s*(.-)%s*$") or "")
+	if #q < 1 then return {} end
+	local out, seen = {}, {}
+	local limit = maxResults or 8
+
+	local function addPlayer(rawName, tag)
+		if not rawName or rawName == "" then return end
+		local short = tostring(rawName):gsub("%-.*$", "")
+		local low = string.lower(short)
+		if not low:find(q, 1, true) then return end
+		if seen[low] then return end
+		seen[low] = true
+		table.insert(out, {
+			kind = "player",
+			insertText = short,
+			label = "|cff38bdf8" .. short .. "|r" .. (tag and (" |cff64748b(" .. tag .. ")|r") or ""),
+			starts = (low:sub(1, #q) == q) and 0 or 1,
+		})
+	end
+
+	-- 1) Current Target (if player)
+	if UnitExists and UnitExists("target") and UnitIsPlayer and UnitIsPlayer("target") then
+		addPlayer(UnitName("target"), "Ziel")
+	end
+
+	-- 2) Party / Raid
+	if IsInRaid and IsInRaid() then
+		for i = 1, (GetNumGroupMembers and GetNumGroupMembers() or 0) do
+			local n = GetRaidRosterInfo and GetRaidRosterInfo(i)
+			if n then addPlayer(n, "Raid") end
+		end
+	elseif IsInGroup and IsInGroup() then
+		for i = 1, 4 do
+			if UnitExists and UnitExists("party" .. i) then
+				addPlayer(UnitName("party" .. i), "Gruppe")
+			end
+		end
+	end
+
+	-- 3) Guild Roster
+	if IsInGuild and IsInGuild() and GetNumGuildMembers and GetGuildRosterInfo then
+		local total = GetNumGuildMembers() or 0
+		for i = 1, math.min(total, 500) do
+			local n, _, _, lvl, _, _, _, _, online = GetGuildRosterInfo(i)
+			if n then addPlayer(n, online and "Gilde · Online" or "Gilde") end
+		end
+	end
+
+	-- 4) Friends List
+	if C_FriendList and C_FriendList.GetNumFriends and C_FriendList.GetFriendInfoByIndex then
+		for i = 1, (C_FriendList.GetNumFriends() or 0) do
+			local info = C_FriendList.GetFriendInfoByIndex(i)
+			if info and info.name then addPlayer(info.name, "Freund") end
+		end
+	elseif GetNumFriends and GetFriendInfo then
+		for i = 1, (GetNumFriends() or 0) do
+			local n = GetFriendInfo(i)
+			if n then addPlayer(n, "Freund") end
+		end
+	end
+
+	-- 5) Known Hive Members / Alts
+	local hiveDB = _G.PluribusHive and _G.PluribusHive.GetDB and _G.PluribusHive:GetDB()
+	if hiveDB and type(hiveDB.members) == "table" then
+		for nameKey in pairs(hiveDB.members) do addPlayer(nameKey, "Gilde") end
+	end
+	if hiveDB and type(hiveDB.alts) == "table" then
+		for altKey in pairs(hiveDB.alts) do addPlayer(altKey, "Twink") end
+	end
+
+	table.sort(out, function(a, b)
+		if a.starts ~= b.starts then return a.starts < b.starts end
+		return (a.insertText or "") < (b.insertText or "")
+	end)
+	while #out > limit do table.remove(out) end
+	return out
+end
+
+local function ShowAutocompleteFor(input, items)
+	local pop = GetAutocompletePopup()
+	if not items or #items == 0 or not input:HasFocus() then
+		if pop.owner == input then pop:Hide() end
+		return
+	end
+	pop.owner = input
+	pop:ClearAllPoints()
+	pop:SetPoint("TOPLEFT", input, "BOTTOMLEFT", 0, -2)
+	pop:SetWidth(math.max(220, input:GetWidth() or 220))
+	local n = math.min(#items, #pop.rows)
+	pop:SetHeight(n * 22 + 8)
+	for i = 1, #pop.rows do
+		local b = pop.rows[i]
+		if i <= n then
+			b.rec = items[i]
+			b.label:SetText(items[i].label or items[i].insertText or "")
+			b:Show()
+		else
+			b.rec = nil
+			b:Hide()
+		end
+	end
+	pop:Show()
+end
+
+function PluribusUIFramework:AttachItemInput(input, opts)
+	if not input or input._plbItemAttached then return input end
+	input._plbItemAttached = true
+	input._plbItemOpts = type(opts) == "table" and opts or {}
+	EnsureChatLinkHook()
+
+	local function AcceptCursorItem(selfBox)
+		if not GetCursorInfo then return false end
+		local cType, itemID, itemLink = GetCursorInfo()
+		if cType == "item" then
+			local itemName = (itemLink and itemLink:match("%[([^%]]+)%]")) or (itemID and GetItemInfo and GetItemInfo(itemID)) or tostring(itemID or "")
+			local val = selfBox._plbItemOpts.insertLink and (itemLink or itemName) or itemName
+			selfBox._plbSuppressAC = true
+			selfBox:SetText(val)
+			selfBox._plbSuppressAC = false
+			if ClearCursor then ClearCursor() end
+			if selfBox._plbItemOpts.onItemPicked then
+				pcall(selfBox._plbItemOpts.onItemPicked, itemID, itemLink, itemName)
+			end
+			if _acPopup then _acPopup:Hide() end
+			return true
+		end
+		return false
+	end
+
+	input:HookScript("OnReceiveDrag", function(selfBox) AcceptCursorItem(selfBox) end)
+	input:HookScript("OnMouseUp", function(selfBox) AcceptCursorItem(selfBox) end)
+	input:HookScript("OnEditFocusGained", function(selfBox) _focusedItemInput = selfBox end)
+	input:HookScript("OnEditFocusLost", function(selfBox)
+		if _focusedItemInput == selfBox then _focusedItemInput = nil end
+		if C_Timer and C_Timer.After then
+			C_Timer.After(0.18, function()
+				if _acPopup and _acPopup.owner == selfBox and not selfBox:HasFocus() then _acPopup:Hide() end
+			end)
+		end
+	end)
+	input:HookScript("OnTextChanged", function(selfBox, isUser)
+		if selfBox._plbSuppressAC then return end
+		if isUser == false then return end
+		local txt = selfBox:GetText() or ""
+		if txt:find("|Hitem:", 1, true) then
+			if _acPopup and _acPopup.owner == selfBox then _acPopup:Hide() end
+			return
+		end
+		ShowAutocompleteFor(selfBox, CollectItemSuggestions(txt, 8))
+	end)
+	input:HookScript("OnTabPressed", function(selfBox)
+		if _acPopup and _acPopup:IsShown() and _acPopup.owner == selfBox and _acPopup.rows[1] and _acPopup.rows[1]:IsShown() then
+			_acPopup.rows[1]:Click()
+		end
+	end)
+	return input
+end
+
+function PluribusUIFramework:AttachPlayerInput(input, opts)
+	if not input or input._plbPlayerAttached then return input end
+	input._plbPlayerAttached = true
+	input._plbPlayerOpts = type(opts) == "table" and opts or {}
+
+	input:HookScript("OnEditFocusLost", function(selfBox)
+		if C_Timer and C_Timer.After then
+			C_Timer.After(0.18, function()
+				if _acPopup and _acPopup.owner == selfBox and not selfBox:HasFocus() then _acPopup:Hide() end
+			end)
+		end
+	end)
+	input:HookScript("OnTextChanged", function(selfBox, isUser)
+		if selfBox._plbSuppressAC then return end
+		if isUser == false then return end
+		ShowAutocompleteFor(selfBox, CollectPlayerSuggestions(selfBox:GetText() or "", 8))
+	end)
+	input:HookScript("OnTabPressed", function(selfBox)
+		if _acPopup and _acPopup:IsShown() and _acPopup.owner == selfBox and _acPopup.rows[1] and _acPopup.rows[1]:IsShown() then
+			_acPopup.rows[1]:Click()
+		end
+	end)
+	return input
+end
+
+function PluribusUIFramework:CreateInputBox(parent, width, height, onchange, opts)
 	local p = self.palette
 	local input = CreateFrame("EditBox", nil, parent, BACKDROP_TEMPLATE)
 	input:SetSize(width or 160, height or 24)
@@ -1552,18 +2177,63 @@ function PluribusUIFramework:CreateInputBox(parent, width, height, onchange)
 	input:SetScript("OnMouseDown", function(selfBox)
 		PluribusUIFramework:BringOwnerToFront(selfBox)
 	end)
-	input:SetScript("OnEscapePressed", function(selfBox) selfBox:ClearFocus() end)
-	input:SetScript("OnEnterPressed", function(selfBox) selfBox:ClearFocus() end)
+	input:SetScript("OnEscapePressed", function(selfBox)
+		if _acPopup and _acPopup.owner == selfBox then _acPopup:Hide() end
+		selfBox:ClearFocus()
+	end)
+	input:SetScript("OnEnterPressed", function(selfBox)
+		if _acPopup and _acPopup:IsShown() and _acPopup.owner == selfBox and _acPopup.rows[1] and _acPopup.rows[1]:IsShown() then
+			_acPopup.rows[1]:Click()
+			return
+		end
+		selfBox:ClearFocus()
+	end)
 
 	if onchange then
 		input:SetScript("OnTextChanged", onchange)
 	end
 
+	-- Expose convenient methods directly on every created input box
+	function input:AttachItemInput(o) return PluribusUIFramework:AttachItemInput(self, o) end
+	function input:AttachPlayerInput(o) return PluribusUIFramework:AttachPlayerInput(self, o) end
+
+	local mode = (type(opts) == "string" and opts) or (type(opts) == "table" and opts.mode) or nil
+	if mode == "item" then
+		self:AttachItemInput(input, opts)
+	elseif mode == "player" then
+		self:AttachPlayerInput(input, opts)
+	elseif (width or 160) >= 110 and opts ~= false then
+		-- Every non-numeric wide input automatically supports Drag & Drop + Shift-Click Item Linking!
+		EnsureChatLinkHook()
+		input:HookScript("OnReceiveDrag", function(selfBox)
+			if not GetCursorInfo then return end
+			local cType, itemID, itemLink = GetCursorInfo()
+			if cType == "item" then
+				local itemName = (itemLink and itemLink:match("%[([^%]]+)%]")) or (itemID and GetItemInfo and GetItemInfo(itemID)) or tostring(itemID or "")
+				selfBox:SetText(itemName)
+				if ClearCursor then ClearCursor() end
+			end
+		end)
+		input:HookScript("OnMouseUp", function(selfBox)
+			if not GetCursorInfo then return end
+			local cType, itemID, itemLink = GetCursorInfo()
+			if cType == "item" then
+				local itemName = (itemLink and itemLink:match("%[([^%]]+)%]")) or (itemID and GetItemInfo and GetItemInfo(itemID)) or tostring(itemID or "")
+				selfBox:SetText(itemName)
+				if ClearCursor then ClearCursor() end
+			end
+		end)
+		input:HookScript("OnEditFocusGained", function(selfBox) _focusedItemInput = selfBox end)
+		input:HookScript("OnEditFocusLost", function(selfBox)
+			if _focusedItemInput == selfBox then _focusedItemInput = nil end
+		end)
+	end
+
 	return input
 end
 
-function PluribusUIFramework:CreateEditBox(parent, width, height)
-	return self:CreateInputBox(parent, width, height)
+function PluribusUIFramework:CreateEditBox(parent, width, height, onchange, opts)
+	return self:CreateInputBox(parent, width, height, onchange, opts)
 end
 
 function PluribusUIFramework:CreateDropdown(parent, options, selected, onchange)
@@ -2181,11 +2851,10 @@ function PluribusUIFramework:CreateMinimapButton()
 				GameTooltip:AddDoubleLine("Data Sync:", string.format("%d peers · %s · DB v%d", h.onlinePeers or 0, h.syncFreshness or "Never", h.dbRevision or 1), 0.72, 0.80, 0.90, 0.90, 0.95, 1)
 				GameTooltip:AddLine(" ")
 			end
-			GameTooltip:AddLine("Left-Click: Open Guild Hive Hub (/pluribus)", 0.8, 0.9, 1)
-			GameTooltip:AddLine("Right-Click: Pluribus Settings Menu", 0.8, 0.9, 1)
-			GameTooltip:AddLine("Shift + Right-Click: Officer Dashboard (/officer)", 0.7, 0.8, 0.9)
-			GameTooltip:AddLine("HealBot + Decursive: /healbot oder Hub-Tab", 0.45, 0.92, 0.68)
-			GameTooltip:AddLine("Drag: Reposition button", 0.6, 0.7, 0.8)
+			GameTooltip:AddLine("Linksklick: Pluribus Hub öffnen", 0.8, 0.9, 1)
+			GameTooltip:AddLine("Rechtsklick: Einstellungen", 0.8, 0.9, 1)
+			GameTooltip:AddLine("Shift + Rechtsklick: Officer Console", 0.7, 0.8, 0.9)
+			GameTooltip:AddLine("Ziehen: Position auf Minimap ändern", 0.6, 0.7, 0.8)
 			GameTooltip:Show()
 		end
 	end)
@@ -2198,7 +2867,332 @@ function PluribusUIFramework:CreateMinimapButton()
 		btn:Hide()
 	end
 
+	-- Create compact circular satellite Minimap buttons for standalone HUD tools
+	self:CreateMinimapQuickButtons()
+
 	return btn
+end
+
+-- Reusable circular draggable Minimap Quick-Button factory
+function PluribusUIFramework:CreateSatelliteMinimapButton(opts)
+	if not Minimap or not opts or not opts.globalName then return nil end
+	if _G[opts.globalName] then return _G[opts.globalName] end
+
+	local btn = CreateFrame("Button", opts.globalName, Minimap)
+	btn:SetSize(26, 26)
+	btn:SetFrameStrata("MEDIUM")
+	btn:SetFrameLevel(8)
+
+	local function GetSavedAngle()
+		local cfg = (_G.PluribusHive and _G.PluribusHive.GetConfig) and _G.PluribusHive:GetConfig() or nil
+		local angles = cfg and cfg.minimapAngles
+		if type(angles) == "table" and tonumber(angles[opts.angleKey]) then
+			return tonumber(angles[opts.angleKey])
+		end
+		return math.rad(opts.defaultDeg or 180)
+	end
+
+	local savedAngle = GetSavedAngle()
+	local function PositionOnRim(angleRad)
+		local r = (Minimap:GetWidth() or 140) * 0.5 + 8
+		btn:ClearAllPoints()
+		btn:SetPoint("CENTER", Minimap, "CENTER", math.cos(angleRad) * r, math.sin(angleRad) * r)
+	end
+	PositionOnRim(savedAngle)
+
+	-- Dark circular backing + icon + round border ring
+	local bg = btn:CreateTexture(nil, "BACKGROUND")
+	bg:SetSize(20, 20)
+	bg:SetPoint("CENTER")
+	bg:SetColorTexture(0.06, 0.09, 0.14, 0.92)
+
+	local icon = btn:CreateTexture(nil, "ARTWORK")
+	icon:SetSize(16, 16)
+	icon:SetPoint("CENTER")
+	icon:SetTexture(opts.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+	icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	btn.icon = icon
+
+	local border = btn:CreateTexture(nil, "OVERLAY")
+	border:SetSize(44, 44)
+	border:SetPoint("TOPLEFT", btn, "TOPLEFT", -1, 1)
+	border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+
+	local hl = btn:CreateTexture(nil, "HIGHLIGHT")
+	hl:SetPoint("TOPLEFT", btn, "TOPLEFT", -2, 2)
+	hl:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", 2, -2)
+	hl:SetTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+	hl:SetBlendMode("ADD")
+
+	btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	btn:RegisterForDrag("LeftButton")
+	btn:SetScript("OnDragStart", function(selfBtn)
+		selfBtn:SetScript("OnUpdate", function()
+			local mx, my = Minimap:GetCenter()
+			local cx, cy = GetCursorPosition()
+			local sc = Minimap:GetEffectiveScale() or 1
+			if mx and my and cx and cy then
+				savedAngle = math.atan2((cy / sc) - my, (cx / sc) - mx)
+				PositionOnRim(savedAngle)
+			end
+		end)
+	end)
+	btn:SetScript("OnDragStop", function(selfBtn)
+		selfBtn:SetScript("OnUpdate", nil)
+		if _G.PluribusHive and _G.PluribusHive.GetConfig and _G.PluribusHive.SetConfig then
+			local cfg = _G.PluribusHive:GetConfig()
+			local angles = type(cfg.minimapAngles) == "table" and cfg.minimapAngles or {}
+			angles[opts.angleKey] = savedAngle
+			_G.PluribusHive:SetConfig("minimapAngles", angles)
+		end
+	end)
+
+	btn:SetScript("OnClick", function(_, mouseButton)
+		if opts.onClick then
+			pcall(opts.onClick, mouseButton)
+		end
+	end)
+
+	btn:SetScript("OnEnter", function(selfBtn)
+		if GameTooltip then
+			GameTooltip:SetOwner(selfBtn, "ANCHOR_LEFT")
+			GameTooltip:AddLine("|cff38bdf8" .. tostring(opts.title or "Pluribus") .. "|r", 1, 1, 1)
+			for _, line in ipairs(opts.tooltipLines or {}) do
+				GameTooltip:AddLine(line, 0.82, 0.90, 0.98)
+			end
+			GameTooltip:AddLine("Ziehen: Position auf Minimap ändern", 0.58, 0.66, 0.76)
+			GameTooltip:Show()
+		end
+	end)
+	btn:SetScript("OnLeave", function()
+		if GameTooltip then GameTooltip:Hide() end
+	end)
+
+	local cfg = (_G.PluribusHive and _G.PluribusHive.GetConfig) and _G.PluribusHive:GetConfig() or {}
+	if opts.configKey and cfg[opts.configKey] == false then
+		btn:Hide()
+	end
+
+	return btn
+end
+
+function PluribusUIFramework:CreateMinimapQuickButtons()
+	self.minimapQuickButtons = self.minimapQuickButtons or {}
+	local defs = {
+		{
+			globalName = "PluribusMinimapBtn_LootTracker",
+			angleKey = "lootTracker",
+			configKey = "showMinimapLootTracker",
+			defaultDeg = 188,
+			icon = "Interface\\Icons\\INV_Misc_Bag_08",
+			title = "Pluribus Loot-Tracker & AtlasLoot",
+			tooltipLines = {
+				"Linksklick: Schwebenden Loot-Tracker umschalten",
+				"Rechtsklick: AtlasLoot / Loot Vault öffnen",
+			},
+			onClick = function(mouseButton)
+				if mouseButton == "RightButton" then
+					if _G.PluribusHiveAtlasLoot and _G.PluribusHiveAtlasLoot.Toggle then
+						_G.PluribusHiveAtlasLoot:Toggle()
+					end
+				else
+					local gj = _G.PluribusGearAdvisor or _G.PluribusHiveGearJudge
+					if gj and gj.ToggleLootTracker then gj:ToggleLootTracker() end
+				end
+			end,
+		},
+		{
+			globalName = "PluribusMinimapBtn_CombatMeter",
+			angleKey = "combatMeter",
+			configKey = "showMinimapCombatMeter",
+			defaultDeg = 164,
+			icon = "Interface\\Icons\\Ability_Warrior_Rampage",
+			title = "Pluribus Combat Meter (DPS / HPS)",
+			tooltipLines = {
+				"Linksklick: Combat Meter ein-/ausblenden",
+				"Rechtsklick: Kampf-Daten zurücksetzen",
+			},
+			onClick = function(mouseButton)
+				if not _G.PluribusCombatMeter then return end
+				if mouseButton == "RightButton" then
+					if _G.PluribusCombatMeter.Reset then _G.PluribusCombatMeter:Reset() end
+				elseif _G.PluribusCombatMeter.Toggle then
+					_G.PluribusCombatMeter:Toggle()
+				end
+			end,
+		},
+		{
+			globalName = "PluribusMinimapBtn_RaidTools",
+			angleKey = "raidTools",
+			configKey = "showMinimapRaidTools",
+			defaultDeg = 140,
+			icon = "Interface\\Icons\\INV_Helmet_06",
+			title = "Pluribus Raid & DBM Tools",
+			tooltipLines = {
+				"Linksklick: Deadly Boss Mods (DBM) öffnen",
+				"Rechtsklick: Raid-Notiz & Buff-Check (MRT)",
+				"Shift + Linksklick: Raid-Marker-Leiste umschalten",
+			},
+			onClick = function(mouseButton)
+				if IsShiftKeyDown and IsShiftKeyDown() and mouseButton == "LeftButton" then
+					if _G.PluribusHiveRaidTools and _G.PluribusHiveRaidTools.ToggleMarkerBar then
+						_G.PluribusHiveRaidTools:ToggleMarkerBar()
+					end
+				elseif mouseButton == "RightButton" then
+					if _G.PluribusRaidCommand and _G.PluribusRaidCommand.Open then
+						_G.PluribusRaidCommand:Open("note")
+					end
+				elseif _G.PluribusHiveDBM and _G.PluribusHiveDBM.Toggle then
+					_G.PluribusHiveDBM:Toggle()
+				end
+			end,
+		},
+		{
+			globalName = "PluribusMinimapBtn_Wayfinder",
+			angleKey = "wayfinder",
+			configKey = "showMinimapWayfinder",
+			defaultDeg = 240,
+			icon = "Interface\\Icons\\INV_Misc_Map_01",
+			title = "Pluribus Kompass & Wayfinder",
+			tooltipLines = {
+				"Linksklick: Navigations-Kompass HUD umschalten",
+				"Rechtsklick: Forever Wayfinder & Sammelrouten öffnen",
+			},
+			onClick = function(mouseButton)
+				if mouseButton == "RightButton" then
+					if _G.PluribusHiveForever and _G.PluribusHiveForever.Toggle then
+						_G.PluribusHiveForever:Toggle()
+					end
+				elseif _G.PluribusNavigationUI and _G.PluribusNavigationUI.ToggleCompassHUD then
+					_G.PluribusNavigationUI:ToggleCompassHUD()
+				end
+			end,
+		},
+	}
+
+	for _, d in ipairs(defs) do
+		local b = self:CreateSatelliteMinimapButton(d)
+		if b then
+			self.minimapQuickButtons[d.configKey] = b
+		end
+	end
+end
+
+function PluribusUIFramework:RefreshMinimapQuickButtons()
+	local cfg = (_G.PluribusHive and _G.PluribusHive.GetConfig) and _G.PluribusHive:GetConfig() or {}
+	for key, btn in pairs(self.minimapQuickButtons or {}) do
+		if btn and btn.SetShown then
+			btn:SetShown(cfg[key] ~= false)
+		end
+	end
+end
+
+-- Dedicated Shortcuts & Slash-Commands Cheat Sheet Window (replaces inline shortcut hints across all frames)
+function PluribusUIFramework:OpenCheatSheet()
+	local f = _G.PluribusCheatSheetFrame
+	if not f then
+		f = self:CreateFrame("PluribusCheatSheetFrame", UIParent, 680, 500, "Pluribus Shortcuts & Befehle", "Kompaktes Cheat Sheet für alle Befehle, Hotkeys & Minimap-Buttons")
+		f:SetPoint("CENTER")
+		f:SetFrameStrata("DIALOG")
+		f:Hide()
+
+		if self.MakeResizable then
+			self:MakeResizable(f, { key = "cheatsheet", minW = 540, minH = 360, maxW = 960, maxH = 740 })
+		end
+
+		local scroll = self:CreateScrollFrame(f, "PluribusCheatSheetScroll", 652, 434)
+		scroll:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -48)
+		scroll:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -28, 14)
+
+		local sections = {
+			{
+				title = "Minimap-Buttons & Hotkeys",
+				items = {
+					{ "Pluribus Orb (PLB)", "Linksklick: Hauptmenü · Rechtsklick: Einstellungen · Shift+Rechtsklick: Officer Console" },
+					{ "Minimap: Loot-Tracker", "Linksklick: Schwebender Loot-Tracker · Rechtsklick: AtlasLoot / Loot Vault" },
+					{ "Minimap: Combat Meter", "Linksklick: DPS/HPS Meter umschalten · Rechtsklick: Daten zurücksetzen" },
+					{ "Minimap: Raid & DBM", "Linksklick: DBM · Rechtsklick: Raid-Notiz (MRT) · Shift+Linksklick: Marker-Leiste" },
+					{ "Minimap: Kompass", "Linksklick: Kompass-HUD · Rechtsklick: Forever Wayfinder & Sammelrouten" },
+					{ "Weltkarte Alt+Klick", "Route dorthin berechnen · Alt+Shift+Klick: Privaten Karten-Pin speichern" },
+					{ "Gildenchat @Erwähnung", "@Name, @Mage, @Healer, @Alchemy oder @guild im /g Chat" },
+				},
+			},
+			{
+				title = "Navigation, Pins & Guides",
+				items = {
+					{ "/way <x> <y> [Name]", "Navigations-Ziel setzen (auch mit Komma, z.B. /way 42,5 61,0)" },
+					{ "/pin [Name]", "Aktuelle Position als Pin speichern (/pin <x> <y> [Name] setzt Pin & Route)" },
+					{ "/way clear · /way compass", "Aktive Route löschen oder Kompass-HUD ein-/ausblenden" },
+					{ "/wowpro export | import | reset", "1-60 WoW-Pro Guide exportieren, importieren oder zurücksetzen" },
+					{ "/datadump stats | export | sync | reset | toggle", "Welt-DataDump Statistik, JSON-Export, Peer-Sync oder Reset" },
+				},
+			},
+			{
+				title = "Raid, DBM, Combat & HealBot",
+				items = {
+					{ "/dbm pull <sek> · /dbm break <min>", "Synchronisierten Pull- oder Pausen-Timer starten" },
+					{ "/dbm timer <sek> <Text>", "Lokalen eigenen Timer (Pizza-Timer) starten" },
+					{ "/dbm raidtimer <sek> <Text>", "Eigenen Timer an den gesamten Raid senden" },
+					{ "/dbm test · /dbm clear · /range <m>", "DBM-Testmodus, alle Timer leeren oder Abstands-Radar öffnen" },
+					{ "/hb test <5|10|20|40|off> · /hb reset · /hb stats", "HealBot Test-Balken, Klassen-Standard oder Sitzungs-Statistik" },
+					{ "/hb tank [Name] · /hb skin <name> · /decursive", "Private Tank umschalten, Skin wechseln oder Kompakt-MUF öffnen" },
+					{ "/dps [hps|deaths|report|reset] · /rc · /cdconfig", "Combat Meter, Ready-Check Inspector oder Cooldown-Auswahl in Einstellungen" },
+				},
+			},
+			{
+				title = "Wirtschaft, Restocker, Gilde & Diagnose",
+				items = {
+					{ "/restock buy | bank | todo", "Beim Händler/Bank nachkaufen oder fehlende Items zur Einkaufsliste senden" },
+					{ "/restock export · /restock import <Code>", "Restocker-Profil exportieren oder direkt per itemID=Menge importieren" },
+					{ "/tax · /finanzamt [reset] · /mail", "Gildensteuer, Finanzamt-Cashflow oder Gilden-Postfach öffnen" },
+					{ "/bags · /gearadvisor · /codex · /grm", "Taschen-UI, GearAdvisor, Codex/Attunements oder Guild Roster Manager" },
+					{ "/sos · /idtip · /plberrors [clear|test]", "Open-World SOS senden, Tooltip-IDs umschalten oder Fehler-Log öffnen" },
+					{ "/plbcmds · /shortcuts · /pluribus help", "Dieses Shortcuts Cheat Sheet jederzeit öffnen" },
+				},
+			},
+		}
+
+		local c = scroll.content
+		local y = -4
+		local rowW = 620
+		for _, sec in ipairs(sections) do
+			local hdr = self:CreateLabel(c, "|cfffbbf24" .. sec.title .. "|r", 1, 1, 1, "GameFontNormal")
+			hdr:SetPoint("TOPLEFT", c, "TOPLEFT", 6, y)
+			y = y - 22
+
+			for idx, item in ipairs(sec.items) do
+				local row = self:CreateListRow(c, rowW, 24, idx)
+				row:SetPoint("TOPLEFT", c, "TOPLEFT", 2, y)
+
+				local cmdLbl = self:CreateLabel(row, "|cff38bdf8" .. item[1] .. "|r", 1, 1, 1, "GameFontHighlightSmall")
+				cmdLbl:SetPoint("LEFT", row, "LEFT", 8, 0)
+				cmdLbl:SetWidth(238)
+				if cmdLbl.SetWordWrap then cmdLbl:SetWordWrap(false) end
+
+				local descLbl = self:CreateLabel(row, item[2], 0.82, 0.88, 0.96, "GameFontHighlightSmall")
+				descLbl:SetPoint("LEFT", cmdLbl, "RIGHT", 8, 0)
+				descLbl:SetPoint("RIGHT", row, "RIGHT", -8, 0)
+				if descLbl.SetWordWrap then descLbl:SetWordWrap(false) end
+
+				y = y - 26
+			end
+			y = y - 8
+		end
+		c:SetHeight(math.max(410, math.abs(y) + 12))
+	end
+
+	f:Show()
+	self:BringToFront(f)
+	return f
+end
+
+function PluribusUIFramework:ToggleCheatSheet()
+	local f = _G.PluribusCheatSheetFrame
+	if f and f:IsShown() then
+		f:Hide()
+	else
+		self:OpenCheatSheet()
+	end
 end
 
 function PluribusUIFramework:ShowNotification(message, duration)

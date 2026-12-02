@@ -17,7 +17,7 @@ PLURIBUS_FEATURES = {
 	CODEX = "PluribusCodex",
 	OFFICER = "PluribusOfficerDashboard",
 	COMBAT_METER = "PluribusCombatMeter",
-	DATA = "PluribusWowheadDB",
+	DATA = "PluribusDB",
 }
 
 -- Event namespaces to prevent conflicts

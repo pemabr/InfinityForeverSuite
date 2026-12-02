@@ -210,7 +210,7 @@ function PluribusHiveMail:OpenComposer(recipient, subject, body, opts)
 
 		local toLbl = UI:CreateLabel(f, "Recipient:", 0.78, 0.86, 0.94)
 		toLbl:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -104)
-		local toBox = UI:CreateInputBox(f, 180, 24)
+		local toBox = UI:CreateInputBox(f, 180, 24, nil, "player")
 		toBox:SetPoint("LEFT", toLbl, "RIGHT", 8, 0)
 		toBox:SetPoint("RIGHT", f, "RIGHT", -14, 0)
 		f.toBox = toBox
@@ -423,20 +423,54 @@ function PluribusHiveMail:AttachToMailFrame()
 	mailHostState[host] = st
 
 	local UI = _G.PluribusUIFramework
-	local tab = UI:CreateSideTab(host, 1, {
+	local pager = UI:GetOrCreateHostPager(host, "mail", {
+		preferredY = -56,
+		minYOffset = -56,
+		insetLeft = 14,
+		insetRight = 32,
+		insetTop = 64,
+		insetBottom = 60,
+	})
+	local tab = pager and pager:AddPage({
+		id = "guild_mail",
 		icon = "Interface\\Icons\\INV_Letter_15",
-		title = "Pluribus Guild Mail & Drafts",
-		tooltip = "Open Guild Mail inbox or auto-fill your saved Pluribus WoW Letter / Tax Payment.",
-		yOffset = -56,
-		onClick = function()
+		title = "Pluribus Gildenpost & Entwürfe",
+		tooltip = "Gilden-Postfach & gespeicherte WoW-Briefentwürfe direkt als Seite im Briefkasten.",
+		onBeforeOpen = function()
 			local m = EnsureMailDB()
 			if m.pendingWoWLetter then
 				local d = m.pendingWoWLetter
 				PluribusHiveMail:PrefillWoWLetter(d.to, d.subject, d.body, d.copper)
 				m.pendingWoWLetter = nil
-			elseif _G.PluribusMainFrame then
-				_G.PluribusMainFrame:OpenToTab("Guild Mail")
 			end
+		end,
+		render = function(c, w, _, onRefresh)
+			local rw = math.max(220, (w or 280) - 6)
+			local y = -4
+			local msgs = PluribusHiveMail:GetInboxMessages() or {}
+			local hdr = UI:CreateLabel(c, string.format("|cffffd100Gilden-Postfach (%d Nachrichten):|r", #msgs))
+			hdr:SetPoint("TOPLEFT", c, "TOPLEFT", 4, y)
+			y = y - 20
+			for idx, msg in ipairs(msgs) do
+				if idx > 25 then break end
+				local row = UI:CreateListRow(c, rw, 34, idx, function()
+					if PluribusHiveMail.MarkRead then PluribusHiveMail:MarkRead(msg.id) end
+					if onRefresh then onRefresh() end
+				end)
+				row:SetPoint("TOPLEFT", c, "TOPLEFT", 2, y)
+				local tag = msg.read and "|cff94a3b8" or "|cff4ade80[NEU] |cffffffff"
+				local l1 = UI:CreateLabel(row, tag .. tostring(msg.sender or "?") .. ": " .. tostring(msg.subject or "(Kein Betreff)"):sub(1, 22) .. "|r")
+				l1:SetPoint("TOPLEFT", row, "TOPLEFT", 6, -3)
+				local l2 = UI:CreateLabel(row, tostring(msg.body or ""):sub(1, 42), 0.72, 0.80, 0.90, "GameFontHighlightSmall")
+				l2:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 6, 3)
+				y = y - 36
+			end
+			if #msgs == 0 then
+				local empty = UI:CreateLabel(c, "Keine Gilden-Nachrichten vorhanden.", 0.70, 0.78, 0.86)
+				empty:SetPoint("TOPLEFT", c, "TOPLEFT", 6, y)
+				y = y - 28
+			end
+			c:SetHeight(math.max(220, math.abs(y) + 12))
 		end,
 	})
 	st.mailTab = tab

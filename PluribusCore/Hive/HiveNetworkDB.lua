@@ -47,8 +47,8 @@ function PluribusHiveNetworkDB:SyncCachedStats()
 	stats.npcs = c.npcs or 0
 	stats.missing = c.missing or 0
 	stats.hasQuestieDB = _G.QuestieDB ~= nil
-	stats.hasPluribusWowheadDB = _G.PluribusWowheadDB ~= nil
-	stats.hasWowheadDB = (_G.PluribusWowheadDB ~= nil or _G.WoWHeadDB ~= nil or _G.WowHeadDB ~= nil)
+	stats.hasPluribusDB = _G.PluribusDB ~= nil
+	stats.hasWowheadDB = (_G.PluribusDB ~= nil or _G.WoWHeadDB ~= nil or _G.WowHeadDB ~= nil)
 	stats.hasGathererDB = (_G.GathererDB ~= nil or _G.GatherMate2 ~= nil)
 	return stats
 end
@@ -155,31 +155,31 @@ function PluribusHiveNetworkDB:SeedFromWowheadCache()
 	return added
 end
 
--- Query PluribusWowheadDB and optional external databases (QuestieDB / WoWHeadDB) if installed, never required
+-- Query PluribusDB and optional external databases (QuestieDB / WoWHeadDB) if installed, never required
 function PluribusHiveNetworkDB:LookupOptionalExternal(kind, id)
 	id = tonumber(id)
 	if not id then return nil end
 
-	-- First-class PluribusWowheadDB addon (generated via tools/fetch_wowhead_db.py)
-	local pwh = _G.PluribusWowheadDB
-	if type(pwh) == "table" then
-		if kind == "item" and pwh.Items and pwh.Items[id] then
-			local e = pwh.Items[id]
-			return { id = id, name = e.name or ("Item #" .. id), quality = e.q or e.quality or 1, ilvl = e.ilvl or 0, source = e.src or e.source or "PluribusWowheadDB", via = "PluribusWowheadDB" }
-		elseif kind == "quest" and pwh.Quests and pwh.Quests[id] then
-			local e = pwh.Quests[id]
+	-- First-class PluribusDB addon (generated via tools/fetch_wowhead_db.py)
+	local pdb = _G.PluribusDB
+	if type(pdb) == "table" then
+		if kind == "item" and pdb.Items and pdb.Items[id] then
+			local e = pdb.Items[id]
+			return { id = id, name = e.name or ("Item #" .. id), quality = e.q or e.quality or 1, ilvl = e.ilvl or 0, source = e.src or e.source or "PluribusDB", via = "PluribusDB" }
+		elseif kind == "quest" and pdb.Quests and pdb.Quests[id] then
+			local e = pdb.Quests[id]
 			local summary = (e.giver and e.giver ~= "" and ("Giver: " .. e.giver) or "")
-			return { id = id, name = e.name or ("Quest #" .. id), level = e.lvl or e.level or 0, zone = e.zone or "", summary = summary ~= "" and summary or "PluribusWowheadDB", via = "PluribusWowheadDB" }
-		elseif kind == "npc" and pwh.NPCs and pwh.NPCs[id] then
-			local e = pwh.NPCs[id]
+			return { id = id, name = e.name or ("Quest #" .. id), level = e.lvl or e.level or 0, zone = e.zone or "", summary = summary ~= "" and summary or "PluribusDB", via = "PluribusDB" }
+		elseif kind == "npc" and pdb.NPCs and pdb.NPCs[id] then
+			local e = pdb.NPCs[id]
 			local note = (e.boss and "Boss" or (e.type or "NPC")) .. (e.lvl and (" Lv" .. tostring(e.lvl)) or "")
-			return { id = id, name = e.name or ("NPC #" .. id), zone = e.zone or "", note = note, via = "PluribusWowheadDB" }
-		elseif kind == "object" and pwh.Objects and pwh.Objects[id] then
-			local e = pwh.Objects[id]
-			return { id = id, name = e.name or ("Object #" .. id), prof = e.prof or "", skill = e.skill or 0, zones = e.zones or {}, via = "PluribusWowheadDB" }
-		elseif kind == "spell" and pwh.Spells and pwh.Spells[id] then
-			local e = pwh.Spells[id]
-			return { id = id, name = e.name or ("Spell #" .. id), school = e.school or "Spell", desc = e.desc or "", via = "PluribusWowheadDB" }
+			return { id = id, name = e.name or ("NPC #" .. id), zone = e.zone or "", note = note, via = "PluribusDB" }
+		elseif kind == "object" and pdb.Objects and pdb.Objects[id] then
+			local e = pdb.Objects[id]
+			return { id = id, name = e.name or ("Object #" .. id), prof = e.prof or "", skill = e.skill or 0, zones = e.zones or {}, via = "PluribusDB" }
+		elseif kind == "spell" and pdb.Spells and pdb.Spells[id] then
+			local e = pdb.Spells[id]
+			return { id = id, name = e.name or ("Spell #" .. id), school = e.school or "Spell", desc = e.desc or "", via = "PluribusDB" }
 		end
 	end
 
@@ -318,7 +318,7 @@ function PluribusHiveNetworkDB:Initialize()
 
 	-- Respond to on-demand guild item/quest/NPC lookups
 	PluribusHive:RegisterHandler("DBREQ", function(sender, body)
-		if not PluribusHive:GetConfig().shareGameDB then return end
+		if not PluribusHive:GetConfig().shareGameDB or type(body) ~= "string" then return end
 		local kind, idStr = body:match("^([^|]+)|(%d+)$")
 		local id = tonumber(idStr)
 		if not kind or not id then return end
@@ -328,15 +328,19 @@ function PluribusHiveNetworkDB:Initialize()
 			local store = PluribusHiveNetworkDB:GetStore()
 			if kind == "item" then
 				local payload = string.format("item|%d|%s|%d|%d|%s|%d",
-					id, SafeClean(entry.name), entry.quality or 1, entry.ilvl or 0, SafeClean(entry.source), entry.rev or store.revision or 1)
+					id, SafeClean(entry.name), tonumber(entry.quality) or 1, tonumber(entry.ilvl) or 0, SafeClean(entry.source), tonumber(entry.rev or store.revision) or 1)
 				PluribusHive:Send("DBRES", payload, "GUILD")
 			elseif kind == "quest" then
+				local z = tostring(entry.zone or "")
+				local sum = tostring(entry.summary or "")
 				local payload = string.format("quest|%d|%s|%d|0|%s|%d",
-					id, SafeClean(entry.name), entry.level or 0, SafeClean(entry.zone .. (entry.summary ~= "" and (" - " .. entry.summary) or "")), entry.rev or store.revision or 1)
+					id, SafeClean(entry.name), tonumber(entry.level) or 0, SafeClean(z .. (sum ~= "" and (" - " .. sum) or "")), tonumber(entry.rev or store.revision) or 1)
 				PluribusHive:Send("DBRES", payload, "GUILD")
 			elseif kind == "npc" then
+				local z = tostring(entry.zone or "")
+				local note = tostring(entry.note or "")
 				local payload = string.format("npc|%d|%s|0|0|%s|%d",
-					id, SafeClean(entry.name), SafeClean(entry.zone .. (entry.note ~= "" and (" - " .. entry.note) or "")), entry.rev or store.revision or 1)
+					id, SafeClean(entry.name), SafeClean(z .. (note ~= "" and (" - " .. note) or "")), tonumber(entry.rev or store.revision) or 1)
 				PluribusHive:Send("DBRES", payload, "GUILD")
 			end
 		end
@@ -344,32 +348,34 @@ function PluribusHiveNetworkDB:Initialize()
 
 	-- Receive P2P game database records from guildmates
 	PluribusHive:RegisterHandler("DBRES", function(sender, body)
+		if type(body) ~= "string" then return end
 		local kind, idStr, name, n1, n2, desc, revStr = body:match("^([^|]+)|(%d+)|([^|]*)|([^|]*)|([^|]*)|([^|]*)|?(.*)$")
 		local id = tonumber(idStr)
 		if not kind or not id or not name or name == "" then return end
 
+		local safeSender = tostring(sender or "Peer")
 		local store = PluribusHiveNetworkDB:GetStore()
 		local rev = tonumber(revStr) or store.revision or 1
 		if rev > (store.revision or 1) then
 			store.revision = rev
-			store.updatedAt = time()
+			store.updatedAt = time and time() or 0
 		end
 
 		if kind == "item" then
 			local isNew = store.items[id] == nil
-			store.items[id] = { id = id, name = name, quality = tonumber(n1) or 1, ilvl = tonumber(n2) or 0, source = desc or "", rev = rev, via = "Hive:" .. sender }
+			store.items[id] = { id = id, name = name, quality = tonumber(n1) or 1, ilvl = tonumber(n2) or 0, source = desc or "", rev = rev, via = "Hive:" .. safeSender }
 			if isNew and PluribusHiveNetworkDB._countsInitialized then
 				PluribusHiveNetworkDB._counts.items = (PluribusHiveNetworkDB._counts.items or 0) + 1
 			end
 		elseif kind == "quest" then
 			local isNew = store.quests[id] == nil
-			store.quests[id] = { id = id, name = name, level = tonumber(n1) or 0, zone = desc or "", summary = "", rev = rev, via = "Hive:" .. sender }
+			store.quests[id] = { id = id, name = name, level = tonumber(n1) or 0, zone = desc or "", summary = "", rev = rev, via = "Hive:" .. safeSender }
 			if isNew and PluribusHiveNetworkDB._countsInitialized then
 				PluribusHiveNetworkDB._counts.quests = (PluribusHiveNetworkDB._counts.quests or 0) + 1
 			end
 		elseif kind == "npc" then
 			local isNew = store.npcs[id] == nil
-			store.npcs[id] = { id = id, name = name, zone = desc or "", note = "", rev = rev, via = "Hive:" .. sender }
+			store.npcs[id] = { id = id, name = name, zone = desc or "", note = "", rev = rev, via = "Hive:" .. safeSender }
 			if isNew and PluribusHiveNetworkDB._countsInitialized then
 				PluribusHiveNetworkDB._counts.npcs = (PluribusHiveNetworkDB._counts.npcs or 0) + 1
 			end
@@ -386,28 +392,28 @@ function PluribusHiveNetworkDB:Initialize()
 		end
 	end)
 
-	-- Periodic revision beacon: if we have a newer Wowhead revision than a guildmate, push delta updates!
+	-- Periodic revision beacon: if we have a newer DB revision than a guildmate, push delta updates!
 	PluribusHive:RegisterHandler("DBVER", function(sender, body)
-		if not PluribusHive:GetConfig().shareGameDB then return end
+		if not PluribusHive:GetConfig().shareGameDB or type(body) ~= "string" then return end
 		local peerRevStr = body:match("^(%d+)")
 		local peerRev = tonumber(peerRevStr) or 1
 		local store = PluribusHiveNetworkDB:GetStore()
 		if (store.revision or 1) > peerRev then
-			local now = GetTime()
+			local now = GetTime and GetTime() or 0
 			if (now - PluribusHiveNetworkDB.lastPeerBroadcast) >= 30 then
 				PluribusHiveNetworkDB.lastPeerBroadcast = now
 				PluribusHiveNetworkDB:SendRecentDelta(sender, peerRev)
-				PluribusHive:AddFeedEvent("DB", string.format("Shared Wowhead DB rev %d updates with %s", store.revision, sender))
+				PluribusHive:AddFeedEvent("DB", string.format("Shared DB rev %d updates with %s", tonumber(store.revision) or 1, tostring(sender or "Peer")))
 			end
 		end
 	end)
 
-	-- Late-load support if PluribusWowheadDB loads after PluribusCore
+	-- Late-load support if PluribusDB loads after PluribusCore
 	local f = CreateFrame("Frame")
 	pcall(f.RegisterEvent, f, "ADDON_LOADED")
 	pcall(f.RegisterEvent, f, "PLAYER_ENTERING_WORLD")
 	f:SetScript("OnEvent", function(_, event, addonName)
-		if event == "ADDON_LOADED" and (addonName == "PluribusWowheadDB" or addonName == "WoWHeadDB" or addonName == "QuestieDB") then
+		if event == "ADDON_LOADED" and (addonName == "PluribusDB" or addonName == "WoWHeadDB" or addonName == "QuestieDB") then
 			PluribusHiveNetworkDB:SeedFromWowheadCache()
 		elseif event == "PLAYER_ENTERING_WORLD" then
 			PluribusHiveNetworkDB:SeedFromWowheadCache()

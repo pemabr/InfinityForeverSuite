@@ -14,98 +14,83 @@ _G.PluribusDataSanitizer = DataSanitizer
 
 -- Initialize sanitizer
 function DataSanitizer:Initialize()
-	PluribusUtils:Info("Data sanitizer initialized", "Core")
-	
+	if self.initialized then return end
+	self.initialized = true
+	if PluribusUtils and PluribusUtils.Info then
+		PluribusUtils:Info("Data sanitizer initialized", "Core")
+	end
+
 	-- Subscribe to data sharing events
-	PluribusMessaging:Subscribe("share_data", function(batch)
-		DataSanitizer:OnDataShared(batch)
-	end)
-	
-	-- Subscribe to received data
-	PluribusMessaging:Subscribe("receive_shared_data", function(batch, source)
-		DataSanitizer:OnDataReceived(batch, source)
-	end)
+	if PluribusMessaging and PluribusMessaging.Subscribe then
+		PluribusMessaging:Subscribe("share_data", function(batch)
+			DataSanitizer:OnDataShared(batch)
+		end)
+
+		-- Subscribe to received data
+		PluribusMessaging:Subscribe("receive_shared_data", function(batch, source)
+			DataSanitizer:OnDataReceived(batch, source)
+		end)
+	end
 end
 
 -- Called when about to share data
 function DataSanitizer:OnDataShared(batch)
-	-- Check if source is in same guild
-	local playerGuild = GetGuildInfo("player")
+	if type(batch) ~= "table" then return batch end
+	local playerGuild = GetGuildInfo and GetGuildInfo("player") or nil
 	local sourceGuild = batch.guildName
-	
-	-- If not in same guild, sanitize sensitive data
+
 	if playerGuild ~= sourceGuild then
 		self:SanitizeForNonGuild(batch)
 	else
-		-- If in same guild, still sanitize personal player data
 		self:SanitizeForGuild(batch)
 	end
-	
+
 	return batch
 end
 
 -- Called when receiving shared data
 function DataSanitizer:OnDataReceived(batch, source)
-	-- Apply same sanitization rules
-	local playerGuild = GetGuildInfo("player")
+	if type(batch) ~= "table" then return batch end
+	local playerGuild = GetGuildInfo and GetGuildInfo("player") or nil
 	local sourceGuild = batch.guildName
-	
+
 	if playerGuild ~= sourceGuild then
 		self:SanitizeForNonGuild(batch)
 	else
 		self:SanitizeForGuild(batch)
 	end
-	
+
 	return batch
 end
 
 -- Sanitize for non-guild members
 function DataSanitizer:SanitizeForNonGuild(batch)
-	-- Remove all player name references
+	if type(batch) ~= "table" then return batch end
 	batch.source = "Anonymous Player"
 	batch.guildName = "Unknown"
-	
-	-- Keep quest/mob/drop data but remove collector info
-	-- Quest data is public, so keep it
-	-- Mob data is public, so keep it
-	-- Drop data is public, so keep it
-	-- But add privacy note
 	batch.isPrivacySanitized = true
-	
 	return batch
 end
 
 -- Sanitize for guild members
 function DataSanitizer:SanitizeForGuild(batch)
-	-- Keep full data for guild members
-	-- Only remove truly private data
-	
-	-- Keep player name (guild members know each other)
-	-- Keep guild name
-	-- Remove any personal preferences or settings
-	
+	if type(batch) ~= "table" then return batch end
 	batch.isPrivacySanitized = false
-	
 	return batch
 end
 
 -- Check if data contains personal information
 function DataSanitizer:HasPersonalInfo(dataItem)
-	-- Check for player names
+	if type(dataItem) ~= "table" then return false end
 	if dataItem.source and dataItem.source ~= "Anonymous Player" then
 		return true
 	end
-	
-	-- Check for guild info
 	if dataItem.guildName and dataItem.guildName ~= "Unknown" then
 		return true
 	end
-	
-	-- Check for specific player references in comments or descriptions
-	if dataItem.notes and string.find(dataItem.notes, "%a+%s+%w+") then
+	if type(dataItem.notes) == "string" and string.find(dataItem.notes, "%a+%s+%w+") then
 		return true
 	end
-	
 	return false
 end
 

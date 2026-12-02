@@ -4,7 +4,7 @@
 ## Author: Pluribus Suite Team
 ## Version: 2.2.0
 ## SavedVariables: PluribusCoreDB
-## OptionalDeps: PluribusWowheadDB
+## OptionalDeps: PluribusDB
 ## X-Category: Utility
 ## X-License: MIT
 
@@ -38,6 +38,7 @@ Data\WowheadCache.lua
 
 Hive\HiveComms.lua
 Hive\HiveNetworkDB.lua
+Hive\HiveDataDump.lua
 Hive\HiveCompute.lua
 Hive\HiveMentions.lua
 Hive\HiveUI.lua

@@ -2195,7 +2195,7 @@ function PluribusHiveProfessions:RenderUnlearnedRecipes(container, width, startY
 end
 
 -- Populate docked Profession Hive drawer
-function PluribusHiveProfessions:RenderDrawerContent(drawer, mode)
+function PluribusHiveProfessions:RenderDrawerContent(drawer, mode, customWidth)
 	if not drawer or not drawer.scrollContent or not _G.PluribusUIFramework then return end
 	local UI = _G.PluribusUIFramework
 	local container = drawer.scrollContent
@@ -2214,7 +2214,7 @@ function PluribusHiveProfessions:RenderDrawerContent(drawer, mode)
 	end
 
 	local y = -4
-	local rowW = 304
+	local rowW = math.max(220, (tonumber(customWidth) or 304) - 6)
 
 	if mode == "profit" then
 		y = self:RenderCraftProfits(container, rowW, y)
@@ -2282,123 +2282,68 @@ function PluribusHiveProfessions:AttachToSkillWindow(hostFrame, key)
 	profHostState[hostFrame] = st
 
 	local UI = _G.PluribusUIFramework
-	local drawer = CreateFrame("Frame", "PluribusProfDrawer_" .. tostring(key or "main"), hostFrame, BackdropTemplateMixin and "BackdropTemplate" or nil)
-	drawer:SetSize(340, 420)
-	drawer:SetPoint("TOPLEFT", hostFrame, "TOPRIGHT", 46, -14)
-	drawer:SetFrameStrata(hostFrame:GetFrameStrata() or "HIGH")
-	drawer:SetFrameLevel((hostFrame:GetFrameLevel() or 5) + 10)
-	drawer._plbDrawer = true
-	UI:ApplyBackdrop(drawer, 0.06, 0.08, 0.13, 0.97, 0.22, 0.30, 0.42, 0.95)
-
-	local titleLbl = UI:CreateLabel(drawer, L("TAB_PROFESSIONS"), 0.22, 0.74, 0.97, "GameFontNormal")
-	titleLbl:SetPoint("TOPLEFT", drawer, "TOPLEFT", 12, -10)
-	drawer.titleLbl = titleLbl
-
-	local closeBtn = UI:CreateButton(drawer, "X", 22, 20, function()
-		drawer:Hide()
-		for _, t in pairs(st.profTabs or {}) do t:SetActiveState(false) end
-	end)
-	closeBtn:SetPoint("TOPRIGHT", drawer, "TOPRIGHT", -8, -8)
-
-	local scroll = UI:CreateScrollFrame(drawer, "PluribusProfDrawerScroll_" .. tostring(key or "main"), 324, 374)
-	scroll:SetPoint("TOPLEFT", drawer, "TOPLEFT", 8, -36)
-	drawer.scrollContent = scroll.content
-	drawer:Hide()
-	st.profDrawer = drawer
+	local pager = UI:GetOrCreateHostPager(hostFrame, "prof_" .. tostring(key or "main"), {
+		preferredY = -66,
+		minYOffset = -56,
+		spacing = 44,
+		tabSize = 34,
+		insetLeft = 14,
+		insetRight = 32,
+		insetTop = 64,
+		insetBottom = 38,
+	})
+	if not pager then return end
 
 	local tabs = {}
 	st.profTabs = tabs
 
-	local function ToggleDrawerMode(mode)
-		if drawer:IsVisible() and drawer.activeMode == mode then
-			drawer:Hide()
-			for _, t in pairs(tabs) do t:SetActiveState(false) end
-			return
+	local function MakeProfRenderer(mode)
+		return function(c, w)
+			local fakeDrawer = { scrollContent = c, activeMode = mode }
+			PluribusHiveProfessions:RenderDrawerContent(fakeDrawer, mode, w)
 		end
-		for k, t in pairs(tabs) do t:SetActiveState(k == mode) end
-		drawer:Show()
-		PluribusHiveProfessions:RenderDrawerContent(drawer, mode)
 	end
 
 	local surplusCount = #(self:GetMySurplusMatches() or {})
-	local tabSize = 34
-	local tabSpacing = 38
-
-	tabs.profit = UI:CreateSideTab(hostFrame, 1, {
+	tabs.profit = pager:AddPage({
+		id = "prof_profit",
 		icon = "Interface\\Icons\\INV_Misc_Coin_02",
 		title = L("PROF_CRAFT_PROFITS"),
 		tooltip = L("PROF_PROFIT_COL"),
-		size = tabSize,
-		spacing = tabSpacing,
-		yOffset = -236,
-		onClick = function() ToggleDrawerMode("profit") end,
+		render = MakeProfRenderer("profit"),
 	})
-
-	tabs.unlearned = UI:CreateSideTab(hostFrame, 2, {
+	tabs.unlearned = pager:AddPage({
+		id = "prof_unlearned",
 		icon = "Interface\\Icons\\INV_Misc_Note_01",
 		title = L("PROF_UNLEARNED"),
 		tooltip = L("PROF_UNLEARNED_HINT"),
-		size = tabSize,
-		spacing = tabSpacing,
-		yOffset = -274,
-		onClick = function() ToggleDrawerMode("unlearned") end,
+		render = MakeProfRenderer("unlearned"),
 	})
-
-	tabs.crafters = UI:CreateSideTab(hostFrame, 3, {
+	tabs.crafters = pager:AddPage({
+		id = "prof_crafters",
 		icon = "Interface\\Icons\\Trade_BlackSmithing",
 		title = L("PROF_GUILD_RECIPES"),
 		tooltip = L("PROF_GUILD_RECIPES"),
-		size = tabSize,
-		spacing = tabSpacing,
-		yOffset = -312,
-		onClick = function() ToggleDrawerMode("crafters") end,
+		render = MakeProfRenderer("crafters"),
 	})
-
-	tabs.wishlist = UI:CreateSideTab(hostFrame, 4, {
+	tabs.wishlist = pager:AddPage({
+		id = "prof_wishlist",
 		icon = "Interface\\Icons\\INV_Scroll_03",
 		title = L("PROF_TODO_LIST"),
 		tooltip = L("TODO_SUBTITLE"),
-		size = tabSize,
-		spacing = tabSpacing,
-		yOffset = -350,
-		onClick = function() ToggleDrawerMode("wishlist") end,
+		render = MakeProfRenderer("wishlist"),
 	})
-
-	tabs.surplus = UI:CreateSideTab(hostFrame, 5, {
+	tabs.surplus = pager:AddPage({
+		id = "prof_surplus",
 		icon = "Interface\\Icons\\INV_Misc_Bag_10_Green",
 		title = L("PROF_SURPLUS"),
 		tooltip = L("PROF_SURPLUS"),
-		size = tabSize,
-		spacing = tabSpacing,
-		yOffset = -388,
-		onClick = function() ToggleDrawerMode("surplus") end,
+		render = MakeProfRenderer("surplus"),
 	})
 	if tabs.surplus then tabs.surplus:SetBadge(surplusCount, 0.12, 0.62, 0.36) end
 
-	local orderedTabs = { tabs.profit, tabs.unlearned, tabs.crafters, tabs.wishlist, tabs.surplus }
-	local function RepositionTabs()
-		UI:LayoutSideTabs(hostFrame, orderedTabs, {
-			preferredY = -198,
-			minYOffset = -198,
-			spacing = tabSpacing,
-			size = tabSize,
-			drawer = drawer,
-			drawerGap = tabSize + 12,
-			drawerYOffset = -14,
-		})
-	end
-	st.repositionProfTabs = RepositionTabs
-	RepositionTabs()
-
 	if hostFrame.HookScript then
 		pcall(hostFrame.HookScript, hostFrame, "OnShow", function()
-			if InCombatLockdown and InCombatLockdown() then return end
-			RepositionTabs()
-			if C_Timer and C_Timer.After then
-				C_Timer.After(0.05, function()
-					if not (InCombatLockdown and InCombatLockdown()) then RepositionTabs() end
-				end)
-			end
 			if tabs.surplus then
 				tabs.surplus:SetBadge(#(PluribusHiveProfessions:GetMySurplusMatches() or {}), 0.12, 0.62, 0.36)
 			end

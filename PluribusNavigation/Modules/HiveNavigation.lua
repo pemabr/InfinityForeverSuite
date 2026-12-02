@@ -21,7 +21,13 @@ local PluribusNavigationUI = {
 	worldMapDynStopPins = {},
 	minimapRouteLayer = nil,
 	minimapRouteDots = {},
+	minimapRouteDotRings = {},
 	minimapEdgePip = nil,
+	worldPathLayer = nil,
+	worldPathChevrons = {},
+	worldPathShadows = {},
+	compassContextMenu = nil,
+	worldMapClickHandlerAdded = false,
 	_lastMapClickAt = 0,
 }
 _G.PluribusNavigationUI = PluribusNavigationUI
@@ -288,20 +294,33 @@ function PluribusNavigationUI:RefreshWorldMapPins()
 	self:RefreshWorldMapRoutePath()
 end
 
--- Mode colors shared by World Map path, Minimap path, and Compass HUD
+-- Mode colors shared by World Map path, Minimap path, 3D Ground Path, and Compass HUD
 local ROUTE_MODE_COLORS = {
-	road     = { 0.29, 0.87, 0.50 },
-	water    = { 0.13, 0.83, 0.93 },
-	flight   = { 0.22, 0.74, 0.97 },
-	boat     = { 0.98, 0.78, 0.24 },
-	zeppelin = { 0.98, 0.78, 0.24 },
-	portal   = { 0.38, 0.72, 1.00 },
-	summon   = { 0.75, 0.45, 0.98 },
+	road      = { 0.29, 0.87, 0.50 }, -- Draußen / Laufen (Grün)
+	water     = { 0.13, 0.83, 0.93 }, -- Schwimmen / Wasser (Cyan)
+	indoor    = { 0.98, 0.58, 0.18 }, -- Drinnen / Höhle / Gebäude (Orange)
+	up        = { 0.98, 0.86, 0.22 }, -- Hoch / Steil bergauf (Gelb)
+	down      = { 0.96, 0.40, 0.84 }, -- Runter / Klippe / Sprung (Magenta)
+	deathskip = { 0.96, 0.24, 0.28 }, -- Deathskip-Klippe (Rot)
+	flight    = { 0.22, 0.74, 0.97 }, -- Flugroute (Himmelblau)
+	boat      = { 0.98, 0.78, 0.24 }, -- Schiff (Gold)
+	zeppelin  = { 0.98, 0.78, 0.24 }, -- Zeppelin (Gold)
+	portal    = { 0.38, 0.72, 1.00 }, -- Magier-Portal (Azurblau)
+	summon    = { 0.75, 0.45, 0.98 }, -- Hexer-Beschwörung (Violett)
 }
 
 local function GetRouteModeColor(mode)
 	local m = tostring(mode or "road"):lower()
 	return ROUTE_MODE_COLORS[m] or ROUTE_MODE_COLORS.road
+end
+
+local function GetSegmentVisualMode(seg)
+	if not seg then return "road" end
+	local m = tostring(seg.mode or "road"):lower()
+	if m == "road" and seg.indoor == true then
+		return "indoor"
+	end
+	return m
 end
 
 -- ============================================================================
@@ -617,6 +636,9 @@ function PluribusNavigationUI:HideMinimapRoutePath()
 	for _, dt in ipairs(self.minimapRouteDots) do
 		if dt and dt.Hide then dt:Hide() end
 	end
+	for _, rg in ipairs(self.minimapRouteDotRings) do
+		if rg and rg.Hide then rg:Hide() end
+	end
 	if self.minimapEdgePip then
 		self.minimapEdgePip:Hide()
 	end
@@ -633,7 +655,7 @@ function PluribusNavigationUI:EnsureMinimapRouteLayer()
 	layer:EnableMouse(false)
 
 	local pip = layer:CreateTexture(nil, "OVERLAY")
-	pip:SetSize(12, 12)
+	pip:SetSize(13, 13)
 	pip:SetTexture("Interface\\AddOns\\PluribusCore\\Media\\CompassArrow")
 	pip:SetVertexColor(1.0, 0.85, 0.20, 1.0)
 	pip:Hide()
@@ -642,7 +664,7 @@ function PluribusNavigationUI:EnsureMinimapRouteLayer()
 	local accum = 0
 	layer:SetScript("OnUpdate", function(_, elapsed)
 		accum = accum + (elapsed or 0)
-		if accum < 0.12 then return end
+		if accum < 0.10 then return end
 		accum = 0
 		PluribusNavigationUI:UpdateMinimapRoutePath()
 	end)
@@ -681,9 +703,10 @@ function PluribusNavigationUI:UpdateMinimapRoutePath()
 		local cz = pf and pf.CanonicalZone and pf:CanonicalZone(curZone) or curZone
 		local wz = pf and pf.CanonicalZone and pf:CanonicalZone(wp.zone) or wp.zone
 		if cz and wz and cz:lower() == wz:lower() then
+			local fallbackMode = (IsIndoors and IsIndoors()) and "indoor" or ((IsSwimming and IsSwimming()) and "water" or "road")
 			pathData = {
-				segments = { { x1 = px, y1 = py, x2 = wp.x, y2 = wp.y, mode = "road" } },
-				pins = { { x = wp.x, y = wp.y, mode = "road", isFinal = true } },
+				segments = { { x1 = px, y1 = py, x2 = wp.x, y2 = wp.y, mode = fallbackMode } },
+				pins = { { x = wp.x, y = wp.y, mode = fallbackMode, isFinal = true } },
 			}
 		end
 	end
@@ -718,14 +741,16 @@ function PluribusNavigationUI:UpdateMinimapRoutePath()
 	end
 
 	local dotIdx = 0
-	local maxDots = 44
-	local firstSegColor = GetRouteModeColor(pathData.segments[1].mode)
+	local maxDots = 68
+	local firstSegMode = GetSegmentVisualMode(pathData.segments[1])
+	local firstSegColor = GetRouteModeColor(firstSegMode)
 	local rimX, rimY, rimAngle = nil, nil, 0
 
 	for sIdx, seg in ipairs(pathData.segments) do
 		local x1, y1 = ProjectToMinimap(seg.x1, seg.y1)
 		local x2, y2 = ProjectToMinimap(seg.x2, seg.y2)
-		local col = GetRouteModeColor(seg.mode)
+		local segMode = GetSegmentVisualMode(seg)
+		local col = GetRouteModeColor(segMode)
 		local segLen = math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2)
 
 		if sIdx == 1 and segLen > 2 then
@@ -742,23 +767,38 @@ function PluribusNavigationUI:UpdateMinimapRoutePath()
 			end
 		end
 
-		local steps = math.min(28, math.max(1, math.floor(segLen / 7)))
+		local steps = math.min(32, math.max(1, math.floor(segLen / 5.5)))
+		local coreSz = (segMode == "down" or segMode == "up" or segMode == "deathskip") and 5 or 4
+		local ringSz = coreSz + 2
 		for k = 1, steps do
 			if dotIdx >= maxDots then break end
 			local t = k / steps
 			local cx = x1 + (x2 - x1) * t
 			local cy = y1 + (y2 - y1) * t
 			local r = math.sqrt(cx * cx + cy * cy)
-			if r >= 6 and r <= maxR then
+			if r >= 5 and r <= maxR then
 				dotIdx = dotIdx + 1
+				local ring = self.minimapRouteDotRings[dotIdx]
+				if not ring then
+					ring = layer:CreateTexture(nil, "ARTWORK")
+					self.minimapRouteDotRings[dotIdx] = ring
+				end
+				ring:SetSize(ringSz, ringSz)
+				if ring.SetColorTexture then
+					ring:SetColorTexture(0.03, 0.04, 0.06, 0.85)
+				end
+				ring:ClearAllPoints()
+				ring:SetPoint("CENTER", layer, "CENTER", cx, cy)
+				ring:Show()
+
 				local dot = self.minimapRouteDots[dotIdx]
 				if not dot then
 					dot = layer:CreateTexture(nil, "OVERLAY")
 					self.minimapRouteDots[dotIdx] = dot
 				end
-				dot:SetSize(4, 4)
+				dot:SetSize(coreSz, coreSz)
 				if dot.SetColorTexture then
-					dot:SetColorTexture(col[1], col[2], col[3], 0.94)
+					dot:SetColorTexture(col[1], col[2], col[3], 0.98)
 				end
 				dot:ClearAllPoints()
 				dot:SetPoint("CENTER", layer, "CENTER", cx, cy)
@@ -780,126 +820,472 @@ function PluribusNavigationUI:UpdateMinimapRoutePath()
 end
 
 -- ============================================================================
--- COMPASS ARROW HUD (Powered by Smart Multi-Modal Pathfinder!)
+-- IN-WORLD 3D GROUND / WATER PATH PROJECTION (AUTO-HIDDEN IN COMBAT!)
 -- ============================================================================
+function PluribusNavigationUI:HideWorldPathOverlay()
+	for _, chev in ipairs(self.worldPathChevrons) do
+		if chev and chev.Hide then chev:Hide() end
+	end
+	for _, sh in ipairs(self.worldPathShadows) do
+		if sh and sh.Hide then sh:Hide() end
+	end
+end
+
+function PluribusNavigationUI:EnsureWorldPathOverlay()
+	if self.worldPathLayer then return self.worldPathLayer end
+	if not _G.UIParent then return nil end
+
+	local layer = CreateFrame("Frame", "PluribusWorldPathOverlay", UIParent)
+	layer:SetAllPoints(UIParent)
+	layer:SetFrameStrata("BACKGROUND")
+	layer:SetFrameLevel(0)
+	layer:EnableMouse(false)
+
+	pcall(layer.RegisterEvent, layer, "PLAYER_REGEN_DISABLED")
+	pcall(layer.RegisterEvent, layer, "PLAYER_REGEN_ENABLED")
+	layer:SetScript("OnEvent", function(_, ev)
+		if ev == "PLAYER_REGEN_DISABLED" then
+			PluribusNavigationUI:HideWorldPathOverlay()
+		elseif ev == "PLAYER_REGEN_ENABLED" then
+			PluribusNavigationUI:UpdateWorldPathOverlay()
+		end
+	end)
+
+	local accum = 0
+	layer:SetScript("OnUpdate", function(_, elapsed)
+		accum = accum + (elapsed or 0)
+		if accum < 0.045 then return end
+		accum = 0
+		PluribusNavigationUI:UpdateWorldPathOverlay()
+	end)
+
+	self.worldPathLayer = layer
+	return layer
+end
+
+function PluribusNavigationUI:UpdateWorldPathOverlay()
+	self:HideWorldPathOverlay()
+	if not self.activeWaypoint then return end
+
+	local cfg = (_G.PluribusHive and _G.PluribusHive.GetConfig and _G.PluribusHive:GetConfig()) or nil
+	if cfg and cfg.navShowWorldPath == false then return end
+
+	-- Automatically hide during combat, death, flight taxi, or inside instances
+	if (UnitAffectingCombat and UnitAffectingCombat("player"))
+		or (InCombatLockdown and InCombatLockdown())
+		or (UnitIsDeadOrGhost and UnitIsDeadOrGhost("player"))
+		or (UnitOnTaxi and UnitOnTaxi("player")) then
+		return
+	end
+	if IsInInstance then
+		local inInst = IsInInstance()
+		if inInst then return end
+	end
+
+	local layer = self:EnsureWorldPathOverlay()
+	if not layer then return end
+
+	local px, py = 0, 0
+	if _G.PluribusUtils and _G.PluribusUtils.GetUnitMapPosition then
+		local ux, uy = _G.PluribusUtils:GetUnitMapPosition("player")
+		if ux and uy and (ux > 0 or uy > 0) then
+			px, py = ux * 100, uy * 100
+		end
+	end
+	if px == 0 and py == 0 then return end
+
+	local curZone = (GetRealZoneText and GetRealZoneText()) or ""
+	local pf = _G.PluribusHivePathfinder
+	local pathData = (pf and pf.GetRoutePathForMap) and pf:GetRoutePathForMap(curZone, curZone, px, py) or nil
+	if (not pathData or #pathData.segments == 0) and self.activeWaypoint then
+		local wp = self.activeWaypoint
+		local cz = pf and pf.CanonicalZone and pf:CanonicalZone(curZone) or curZone
+		local wz = pf and pf.CanonicalZone and pf:CanonicalZone(wp.zone) or wp.zone
+		if cz and wz and cz:lower() == wz:lower() then
+			local fallbackMode = (IsIndoors and IsIndoors()) and "indoor" or ((IsSwimming and IsSwimming()) and "water" or "road")
+			pathData = {
+				segments = { { x1 = px, y1 = py, x2 = wp.x, y2 = wp.y, mode = fallbackMode } },
+			}
+		end
+	end
+	if not pathData or #pathData.segments == 0 then return end
+
+	local zoneW, zoneH = 2800, 2800
+	if _G.PluribusHiveTerrainMesh and _G.PluribusHiveTerrainMesh.GetZoneDims then
+		zoneW, zoneH = _G.PluribusHiveTerrainMesh:GetZoneDims(curZone)
+	end
+
+	local facing = (GetPlayerFacing and GetPlayerFacing()) or 0
+	local fwdNorth = math.cos(facing)
+	local fwdEast = -math.sin(facing)
+	local rightNorth = math.sin(facing)
+	local rightEast = math.cos(facing)
+
+	local scrW = (UIParent and UIParent:GetWidth()) or 1280
+	local scrH = (UIParent and UIParent:GetHeight()) or 720
+	local maxHalfW = scrW * 0.45
+
+	-- Sample evenly spaced 3D ground/water points along the path ahead of the player
+	local samples = {}
+	local accumDist = 0
+	local nextSampleAt = 3.5
+	local sampleStepYds = 4.2
+	local maxAheadYds = 56.0
+
+	for _, seg in ipairs(pathData.segments) do
+		local dxYds = ((seg.x2 - seg.x1) / 100) * zoneW
+		local dyYds = -((seg.y2 - seg.y1) / 100) * zoneH
+		local segYds = math.sqrt(dxYds * dxYds + dyYds * dyYds)
+		local segMode = GetSegmentVisualMode(seg)
+		if segYds > 0.25 then
+			local startDist = accumDist
+			local endDist = accumDist + segYds
+			while nextSampleAt <= endDist and nextSampleAt <= maxAheadYds and #samples < 18 do
+				local frac = (nextSampleAt - startDist) / segYds
+				local sxMap = seg.x1 + (seg.x2 - seg.x1) * frac
+				local syMap = seg.y1 + (seg.y2 - seg.y1) * frac
+				local eastYds = ((sxMap - px) / 100) * zoneW
+				local northYds = -((syMap - py) / 100) * zoneH
+				local forward = northYds * fwdNorth + eastYds * fwdEast
+				local lateral = northYds * rightNorth + eastYds * rightEast
+
+				if forward > 2.6 and forward < 58.0 then
+					local projX = (lateral / (forward * 0.72)) * (scrW * 0.5)
+					if math.abs(projX) <= maxHalfW then
+						local projY = -scrH * (0.07 + 0.34 * (3.2 / (forward + 2.4)))
+						table.insert(samples, {
+							sx = projX,
+							sy = projY,
+							forward = forward,
+							mode = segMode,
+						})
+					end
+				end
+				nextSampleAt = nextSampleAt + sampleStepYds
+			end
+			accumDist = endDist
+			if accumDist > maxAheadYds or #samples >= 18 then break end
+		end
+	end
+
+	local count = #samples
+	for i = 1, count do
+		local pt = samples[i]
+		local nxt = samples[i + 1]
+		local prev = samples[i - 1]
+		local angle = 0
+		if nxt then
+			angle = math.atan2(nxt.sy - pt.sy, nxt.sx - pt.sx) - (math.pi / 2)
+		elseif prev then
+			angle = math.atan2(pt.sy - prev.sy, pt.sx - prev.sx) - (math.pi / 2)
+		end
+
+		local col = GetRouteModeColor(pt.mode)
+		local sz = math.max(10, math.min(28, 30 * (5.6 / (pt.forward + 3.4))))
+		local fadeIn = math.min(1.0, math.max(0.2, (pt.forward - 2.6) / 3.5))
+		local fadeOut = math.min(1.0, math.max(0.15, (58.0 - pt.forward) / 18.0))
+		local alpha = 0.84 * fadeIn * fadeOut
+
+		local sh = self.worldPathShadows[i]
+		if not sh then
+			sh = layer:CreateTexture(nil, "BACKGROUND")
+			sh:SetTexture("Interface\\AddOns\\PluribusCore\\Media\\CompassArrow")
+			self.worldPathShadows[i] = sh
+		end
+		sh:SetSize(sz + 4, sz + 4)
+		sh:SetVertexColor(0.0, 0.0, 0.0, alpha * 0.55)
+		sh:ClearAllPoints()
+		sh:SetPoint("CENTER", layer, "CENTER", pt.sx, pt.sy - 2)
+		if sh.SetRotation then
+			pcall(sh.SetRotation, sh, angle)
+		end
+		sh:Show()
+
+		local chev = self.worldPathChevrons[i]
+		if not chev then
+			chev = layer:CreateTexture(nil, "ARTWORK")
+			chev:SetTexture("Interface\\AddOns\\PluribusCore\\Media\\CompassArrow")
+			self.worldPathChevrons[i] = chev
+		end
+		chev:SetSize(sz, sz)
+		chev:SetVertexColor(col[1], col[2], col[3], alpha)
+		chev:ClearAllPoints()
+		chev:SetPoint("CENTER", layer, "CENTER", pt.sx, pt.sy)
+		if chev.SetRotation then
+			pcall(chev.SetRotation, chev, angle)
+		end
+		chev:Show()
+	end
+end
+
+-- ============================================================================
+-- FRAMELESS TRANSPARENT BACKGROUND COMPASS ARROW (Left-Drag Move, Right-Click Menu)
+-- ============================================================================
+function PluribusNavigationUI:RecomputeActiveRoute()
+	local wp = self.activeWaypoint
+	if not wp then return end
+	self:SetWaypoint(wp.name, wp.zone, wp.x, wp.y, wp.mapID, {
+		fromDynamicRoute = wp._fromDynamicRoute,
+		fromForeverTracker = wp._fromForeverTracker,
+		stopId = wp._stopId,
+		stopIndex = wp._stopIndex,
+		stopTotal = wp._stopTotal,
+		silent = true,
+		keepHidden = true,
+	})
+end
+
+function PluribusNavigationUI:ShowCompassContextMenu(anchor)
+	local UI = _G.PluribusUIFramework
+	if not UI then return end
+	local cfg = (_G.PluribusHive and _G.PluribusHive.GetConfig and _G.PluribusHive:GetConfig()) or {}
+
+	if not self.compassContextMenu then
+		local menu = CreateFrame("Frame", "PluribusCompassContextMenu", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+		menu:SetFrameStrata("FULLSCREEN_DIALOG")
+		menu:SetFrameLevel(120)
+		menu:SetClampedToScreen(true)
+		menu:EnableMouse(true)
+		local p = UI.palette
+		UI:ApplyBackdrop(menu, p.bg[1], p.bg[2], p.bg[3], 0.96, p.border[1], p.border[2], p.border[3], 0.95)
+		menu:Hide()
+		if _G.UISpecialFrames then
+			table.insert(_G.UISpecialFrames, "PluribusCompassContextMenu")
+		end
+		self.compassContextMenu = menu
+	end
+
+	local menu = self.compassContextMenu
+	UI:ClearContainer(menu)
+
+	local items = {}
+	table.insert(items, {
+		label = "Pfeil ausblenden",
+		r = 0.98, g = 0.78, b = 0.24,
+		fn = function()
+			cfg.navArrowHidden = true
+			if PluribusNavigationUI.hudFrame then PluribusNavigationUI.hudFrame:Hide() end
+		end,
+	})
+	if self.activeWaypoint and self.activeWaypoint._fromDynamicRoute then
+		table.insert(items, {
+			label = L("NAV_ROUTE_SKIP"),
+			r = 0.98, g = 0.86, b = 0.40,
+			fn = function()
+				if _G.PluribusHiveDynamicRoute and _G.PluribusHiveDynamicRoute.SkipActiveStop then
+					_G.PluribusHiveDynamicRoute:SkipActiveStop()
+				end
+			end,
+		})
+	end
+	if self.hudFrame and self.hudFrame._transitWhisper and self.hudFrame._transitWhisper.providerName then
+		local ctx = self.hudFrame._transitWhisper
+		table.insert(items, {
+			label = L("NAV_ASK_WHISPER") .. ": " .. tostring(ctx.providerName),
+			r = 0.60, g = 0.82, b = 1.0,
+			fn = function()
+				if _G.PluribusHiveGuildTransit and _G.PluribusHiveGuildTransit.OpenWhisperPrompt then
+					_G.PluribusHiveGuildTransit:OpenWhisperPrompt(ctx.providerName, ctx.mode, ctx.destLabel)
+				end
+			end,
+		})
+	end
+	if self.activeWaypoint then
+		table.insert(items, {
+			label = L("NAV_CLEAR_ROUTE"),
+			r = 0.97, g = 0.44, b = 0.44,
+			fn = function() PluribusNavigationUI:ClearWaypoint() end,
+		})
+	end
+
+	local wpOn = (cfg.navShowWorldPath ~= false)
+	table.insert(items, {
+		label = "Bodenpfad (3D): " .. (wpOn and "|cff4ade80Ein|r" or "|cff94a3b8Aus|r"),
+		fn = function()
+			cfg.navShowWorldPath = not wpOn
+			PluribusNavigationUI:UpdateWorldPathOverlay()
+		end,
+	})
+
+	local dsOn = (cfg.navAllowDeathskip == true)
+	table.insert(items, {
+		label = "Deathskips (15m+): " .. (dsOn and "|cfff87171Ein|r" or "|cff94a3b8Aus|r"),
+		fn = function()
+			cfg.navAllowDeathskip = not dsOn
+			PluribusNavigationUI:RecomputeActiveRoute()
+		end,
+	})
+
+	table.insert(items, {
+		label = "Position zurücksetzen",
+		fn = function()
+			cfg.navArrowPos = nil
+			if PluribusNavigationUI.hudFrame then
+				PluribusNavigationUI.hudFrame:ClearAllPoints()
+				PluribusNavigationUI.hudFrame:SetPoint("TOP", UIParent, "TOP", 0, -110)
+			end
+		end,
+	})
+	table.insert(items, {
+		label = "Navigation öffnen",
+		r = 0.22, g = 0.74, b = 0.97,
+		fn = function() PluribusNavigationUI:Toggle() end,
+	})
+
+	local mw = 198
+	local rowH = 22
+	local pad = 6
+	menu:SetSize(mw, pad * 2 + 16 + #items * rowH)
+
+	local hdr = UI:CreateLabel(menu, "|cff38bdf8Pluribus Nav-Pfeil|r", 0.22, 0.74, 0.97, "GameFontNormalSmall")
+	hdr:SetPoint("TOPLEFT", menu, "TOPLEFT", 10, -pad)
+
+	local y = -(pad + 16)
+	for _, it in ipairs(items) do
+		local rowBtn = CreateFrame("Button", nil, menu)
+		rowBtn:SetSize(mw - 10, rowH)
+		rowBtn:SetPoint("TOPLEFT", menu, "TOPLEFT", 5, y)
+		local hl = rowBtn:CreateTexture(nil, "HIGHLIGHT")
+		hl:SetAllPoints()
+		if hl.SetColorTexture then hl:SetColorTexture(0.22, 0.74, 0.97, 0.22) end
+		local txt = rowBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		txt:SetPoint("LEFT", rowBtn, "LEFT", 6, 0)
+		txt:SetJustifyH("LEFT")
+		txt:SetText(it.label)
+		if it.r then txt:SetTextColor(it.r, it.g, it.b, 1) end
+		local fn = it.fn
+		rowBtn:SetScript("OnClick", function()
+			menu:Hide()
+			if fn then fn() end
+		end)
+		y = y - rowH
+	end
+
+	-- Position cleanly near cursor
+	local cx, cy = GetCursorPosition and GetCursorPosition()
+	local scale = (UIParent and UIParent:GetEffectiveScale()) or 1
+	menu:ClearAllPoints()
+	if cx and cy then
+		menu:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", (cx / scale) + 4, (cy / scale) - 4)
+	elseif anchor then
+		menu:SetPoint("TOPLEFT", anchor, "BOTTOMRIGHT", 2, 0)
+	else
+		menu:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+	end
+	menu:Show()
+end
+
 function PluribusNavigationUI:EnsureCompassHUD()
 	if self.hudFrame then return self.hudFrame end
 	local UI = _G.PluribusUIFramework
 	if not UI then return nil end
 
-	local hud = CreateFrame("Frame", "PluribusCompassHUD", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-	hud:SetSize(276, 78)
-	hud:SetPoint("TOP", UIParent, "TOP", 0, -110)
-	hud:SetFrameStrata("HIGH")
+	-- Transparent, frameless arrow pinned to BACKGROUND strata (ALWAYS behind all windows!)
+	local hud = CreateFrame("Frame", "PluribusCompassHUD", UIParent)
+	hud:SetSize(212, 108)
+	hud:SetFrameStrata("BACKGROUND")
+	hud:SetFrameLevel(1)
+	if hud.SetToplevel then hud:SetToplevel(false) end
+
+	local cfg = (_G.PluribusHive and _G.PluribusHive.GetConfig and _G.PluribusHive:GetConfig()) or nil
+	if cfg and type(cfg.navArrowPos) == "table" and cfg.navArrowPos.point then
+		hud:SetPoint(cfg.navArrowPos.point, UIParent, cfg.navArrowPos.relPoint or cfg.navArrowPos.point, tonumber(cfg.navArrowPos.x) or 0, tonumber(cfg.navArrowPos.y) or -110)
+	else
+		hud:SetPoint("TOP", UIParent, "TOP", 0, -110)
+	end
+
 	hud:SetMovable(true)
 	hud:EnableMouse(true)
 	hud:SetClampedToScreen(true)
 	hud:RegisterForDrag("LeftButton")
 	hud:SetScript("OnDragStart", function(f)
-		if InCombatLockdown and InCombatLockdown() then return end
-		f:StartMoving()
+		if PluribusNavigationUI.compassContextMenu then
+			PluribusNavigationUI.compassContextMenu:Hide()
+		end
+		pcall(f.StartMoving, f)
 	end)
 	hud:SetScript("OnDragStop", function(f)
-		if InCombatLockdown and InCombatLockdown() then return end
-		f:StopMovingOrSizing()
+		pcall(f.StopMovingOrSizing, f)
+		local pt, _, relPt, ox, oy = f:GetPoint(1)
+		local c = (_G.PluribusHive and _G.PluribusHive.GetConfig and _G.PluribusHive:GetConfig()) or nil
+		if c and pt then
+			c.navArrowPos = { point = pt, relPoint = relPt or pt, x = math.floor((ox or 0) + 0.5), y = math.floor((oy or 0) + 0.5) }
+		end
 	end)
-	local p = UI.palette
-	UI:ApplyBackdrop(hud, p.bg[1], p.bg[2], p.bg[3], p.bg[4], p.border[1], p.border[2], p.border[3], p.border[4])
+	hud:SetScript("OnMouseUp", function(selfHud, mouseBtn)
+		if mouseBtn == "RightButton" then
+			PluribusNavigationUI:ShowCompassContextMenu(selfHud)
+		end
+	end)
+	hud:SetScript("OnEnter", function(selfHud)
+		GameTooltip:SetOwner(selfHud, "ANCHOR_BOTTOM")
+		GameTooltip:SetText("|cff38bdf8Pluribus Navigationspfeil|r")
+		GameTooltip:AddLine("Linksklick + Ziehen: Verschieben", 0.82, 0.90, 0.98)
+		GameTooltip:AddLine("Rechtsklick: Menü / Ausblenden", 0.98, 0.78, 0.24)
+		GameTooltip:Show()
+	end)
+	hud:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-	local dial = CreateFrame("Frame", nil, hud, BackdropTemplateMixin and "BackdropTemplate" or nil)
-	dial:SetSize(48, 48)
-	dial:SetPoint("LEFT", hud, "LEFT", 8, 0)
-	UI:ApplyBackdrop(dial, p.header[1], p.header[2], p.header[3], 0.98, p.accent[1], p.accent[2], p.accent[3], 0.85)
+	-- Soft silhouette shadow behind arrow so it stays legible on bright ground with 0% background box
+	local arrowShadow = hud:CreateTexture(nil, "BACKGROUND")
+	arrowShadow:SetSize(48, 48)
+	arrowShadow:SetPoint("TOP", hud, "TOP", 1, -4)
+	arrowShadow:SetTexture("Interface\\AddOns\\PluribusCore\\Media\\CompassArrow")
+	arrowShadow:SetVertexColor(0, 0, 0, 0.55)
+	hud.arrowShadow = arrowShadow
 
-	local arrow = dial:CreateTexture(nil, "ARTWORK")
-	arrow:SetSize(36, 36)
-	arrow:SetPoint("CENTER", dial, "CENTER", 0, 0)
+	local arrow = hud:CreateTexture(nil, "ARTWORK")
+	arrow:SetSize(44, 44)
+	arrow:SetPoint("TOP", hud, "TOP", 0, -2)
 	arrow:SetTexture("Interface\\AddOns\\PluribusCore\\Media\\CompassArrow")
 	hud.arrow = arrow
 
+	local function StyleShadowedText(fs)
+		if fs.SetShadowOffset then fs:SetShadowOffset(1.2, -1.2) end
+		if fs.SetShadowColor then fs:SetShadowColor(0, 0, 0, 1) end
+	end
+
 	local title = hud:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-	title:SetPoint("TOPLEFT", dial, "TOPRIGHT", 8, 4)
-	title:SetWidth(182)
-	title:SetJustifyH("LEFT")
+	title:SetPoint("TOP", arrow, "BOTTOM", 0, -2)
+	title:SetWidth(208)
+	title:SetJustifyH("CENTER")
 	title:SetText("|cff38bdf8Compass Ready|r")
+	StyleShadowedText(title)
 	hud.title = title
 
-	local meta = hud:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	meta:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -2)
-	meta:SetWidth(196)
-	meta:SetJustifyH("LEFT")
-	meta:SetTextColor(0.80, 0.88, 0.96, 1)
-	meta:SetText("")
-	hud.meta = meta
-
 	local dist = hud:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	dist:SetPoint("TOPLEFT", meta, "BOTTOMLEFT", 0, -2)
-	dist:SetWidth(196)
-	dist:SetJustifyH("LEFT")
+	dist:SetPoint("TOP", title, "BOTTOM", 0, -1)
+	dist:SetWidth(208)
+	dist:SetJustifyH("CENTER")
 	dist:SetTextColor(0.29, 0.87, 0.50, 1)
 	dist:SetText("")
+	StyleShadowedText(dist)
 	hud.dist = dist
 
 	local routeInfo = hud:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	routeInfo:SetPoint("BOTTOMLEFT", dial, "BOTTOMRIGHT", 8, -3)
-	routeInfo:SetWidth(148)
-	routeInfo:SetJustifyH("LEFT")
+	routeInfo:SetPoint("TOP", dist, "BOTTOM", 0, -1)
+	routeInfo:SetWidth(208)
+	routeInfo:SetJustifyH("CENTER")
 	routeInfo:SetTextColor(0.95, 0.78, 0.30, 1)
 	routeInfo:SetText("")
+	StyleShadowedText(routeInfo)
 	hud.routeInfo = routeInfo
 
-	local closeBtn = UI:CreateButton(hud, "X", 20, 18, function()
-		PluribusNavigationUI:ClearWaypoint()
-		hud:Hide()
-	end)
-	closeBtn:SetPoint("TOPRIGHT", hud, "TOPRIGHT", -5, -5)
-
-	local skipBtn = UI:CreateButton(hud, L("NAV_ROUTE_SKIP"), 50, 18, function()
-		if _G.PluribusHiveDynamicRoute and _G.PluribusHiveDynamicRoute.SkipActiveStop then
-			_G.PluribusHiveDynamicRoute:SkipActiveStop()
-		end
-	end)
-	skipBtn:SetPoint("BOTTOMRIGHT", hud, "BOTTOMRIGHT", -22, 5)
-	skipBtn:Hide()
-	hud.skipBtn = skipBtn
-
-	local whisperBtn = UI:CreateButton(hud, L("NAV_ASK_WHISPER"), 54, 18, function()
-		local ctx = hud._transitWhisper
-		if ctx and ctx.providerName and _G.PluribusHiveGuildTransit and _G.PluribusHiveGuildTransit.OpenWhisperPrompt then
-			_G.PluribusHiveGuildTransit:OpenWhisperPrompt(ctx.providerName, ctx.mode, ctx.destLabel)
-		end
-	end, true)
-	whisperBtn:SetPoint("BOTTOMRIGHT", hud, "BOTTOMRIGHT", -22, 5)
-	whisperBtn:Hide()
-	hud.whisperBtn = whisperBtn
-
-	if UI.MakeResizable then
-		UI:MakeResizable(hud, {
-			storageKey = "PluribusCompassHUD",
-			minWidth = 240,
-			minHeight = 72,
-			maxWidth = 660,
-			maxHeight = 220,
-			defaultWidth = 276,
-			defaultHeight = 78,
-			onResize = function(nw, nh)
-				local dSize = math.max(42, math.min(72, nh - 26))
-				dial:SetSize(dSize, dSize)
-				arrow:SetSize(math.floor(dSize * 0.75), math.floor(dSize * 0.75))
-				local txtW = math.max(120, nw - dSize - 46)
-				title:SetWidth(txtW)
-				meta:SetWidth(txtW + 10)
-				dist:SetWidth(txtW + 10)
-				routeInfo:SetWidth(math.max(96, txtW - 36))
-			end,
-		})
-	end
+	-- Keep meta alias pointing to routeInfo-compatible hidden string for legacy callers
+	local meta = hud:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	meta:SetPoint("TOP", routeInfo, "BOTTOM", 0, -1)
+	meta:SetWidth(208)
+	meta:SetJustifyH("CENTER")
+	meta:SetTextColor(0.80, 0.88, 0.96, 1)
+	meta:SetText("")
+	StyleShadowedText(meta)
+	hud.meta = meta
 
 	-- Live smart turn-by-turn compass bearing loop (uses HivePathfinder active leg, NOT straight-line!)
 	local accum = 0
 	hud:SetScript("OnUpdate", function(selfHud, elapsed)
 		accum = accum + (elapsed or 0)
-		if accum < 0.08 then return end
+		if accum < 0.06 then return end
 		accum = 0
 		local wp = PluribusNavigationUI.activeWaypoint
 		if not wp then return end
@@ -915,7 +1301,7 @@ function PluribusNavigationUI:EnsureCompassHUD()
 		local legLine = ""
 		local modeColor = { 0.22, 0.88, 0.97 }
 
-		-- Ask Smart Pathfinder for the next road/pass/water/flight/ship/portal/summon leg!
+		-- Ask Smart Pathfinder for the next road/indoor/up/down/water/flight/ship/portal/summon/deathskip leg!
 		selfHud._transitWhisper = nil
 		if _G.PluribusHivePathfinder and _G.PluribusHivePathfinder.GetActiveLeg then
 			local leg = _G.PluribusHivePathfinder:GetActiveLeg(curZone, px, py)
@@ -923,18 +1309,17 @@ function PluribusNavigationUI:EnsureCompassHUD()
 				if leg.x and leg.y then
 					targetX, targetY = leg.x, leg.y
 				end
-				local legMode = tostring(leg.mode or "road"):lower()
+				local legMode = GetSegmentVisualMode(leg)
+				modeColor = GetRouteModeColor(legMode)
 				if legMode == "portal" then
 					local who = leg.providerName and (" · " .. tostring(leg.providerName)) or ""
 					legLine = "|cff60a5fa[" .. L("NAV_LEG_PORTAL") .. "]|r " .. tostring(leg.label or leg.zone) .. who
-					modeColor = { 0.38, 0.72, 1.00 }
 					if leg.providerName then
 						selfHud._transitWhisper = { providerName = leg.providerName, mode = "portal", destLabel = leg.label or leg.zone }
 					end
 				elseif legMode == "summon" then
 					local who = leg.providerName and (" · " .. tostring(leg.providerName)) or ""
 					legLine = "|cffc084fc[" .. L("NAV_LEG_SUMMON") .. "]|r " .. tostring(leg.label or leg.zone) .. who
-					modeColor = { 0.75, 0.45, 0.98 }
 					if leg.providerName then
 						selfHud._transitWhisper = { providerName = leg.providerName, mode = "summon", destLabel = leg.label or leg.zone }
 					end
@@ -942,7 +1327,6 @@ function PluribusNavigationUI:EnsureCompassHUD()
 					local syncTag = (leg.isSynced or leg.synced) and "Hive" or L("NAV_ESTIMATED")
 					local durTxt = leg.etaSec and string.format(" (%ds · %s)", math.floor(leg.etaSec), syncTag) or ""
 					legLine = "|cff38bdf8[" .. L("NAV_LEG_FLIGHT") .. "]|r -> " .. tostring(leg.label or leg.zone) .. durTxt
-					modeColor = { 0.22, 0.74, 0.97 }
 				elseif legMode == "boat" or legMode == "zeppelin" then
 					local waitTxt = ""
 					if leg.waitSec then
@@ -950,36 +1334,20 @@ function PluribusNavigationUI:EnsureCompassHUD()
 						waitTxt = string.format(" (%ds · %s)", math.floor(leg.waitSec), syncTag)
 					end
 					legLine = "|cfffbbf24[" .. L(legMode == "boat" and "NAV_LEG_BOAT" or "NAV_LEG_ZEPPELIN") .. "]|r " .. tostring(leg.label or "") .. waitTxt
-					modeColor = { 0.98, 0.78, 0.24 }
 				elseif legMode == "water" then
-					legLine = "|cff22d3ee[" .. L("NAV_LEG_WATER") .. "]|r -> " .. tostring(leg.label or leg.zone)
-					modeColor = { 0.13, 0.83, 0.93 }
+					legLine = "|cff22d3ee[Schwimmen]|r -> " .. tostring(leg.label or leg.zone)
+				elseif legMode == "indoor" then
+					legLine = "|cfff97316[Drinnen]|r -> " .. tostring(leg.label or leg.zone)
+				elseif legMode == "up" then
+					legLine = "|cfffacc15[Hoch]|r -> " .. tostring(leg.label or leg.zone)
+				elseif legMode == "down" then
+					local fallStr = (leg.fallDmgPct and leg.fallDmgPct > 0) and string.format(" (-%d%% HP)", math.floor(leg.fallDmgPct + 0.5)) or ""
+					legLine = "|cfff472b6[Runter" .. fallStr .. "]|r -> " .. tostring(leg.label or leg.zone)
+				elseif legMode == "deathskip" then
+					legLine = "|cfff87171[Deathskip]|r -> " .. tostring(leg.label or leg.zone)
 				else
-					legLine = "|cff4ade80[" .. L("NAV_LEG_ROAD") .. "]|r -> " .. tostring(leg.label or leg.zone)
-					modeColor = { 0.29, 0.87, 0.50 }
+					legLine = "|cff4ade80[Laufen]|r -> " .. tostring(leg.label or leg.zone)
 				end
-			end
-		end
-		local showWhisper = (selfHud._transitWhisper ~= nil)
-		local showSkip = (wp._fromDynamicRoute == true)
-		if selfHud.whisperBtn then
-			if showWhisper then
-				selfHud.whisperBtn:Show()
-			else
-				selfHud.whisperBtn:Hide()
-			end
-		end
-		if selfHud.skipBtn then
-			if showSkip then
-				selfHud.skipBtn:ClearAllPoints()
-				if showWhisper and selfHud.whisperBtn then
-					selfHud.skipBtn:SetPoint("RIGHT", selfHud.whisperBtn, "LEFT", -4, 0)
-				else
-					selfHud.skipBtn:SetPoint("BOTTOMRIGHT", selfHud, "BOTTOMRIGHT", -5, 5)
-				end
-				selfHud.skipBtn:Show()
-			else
-				selfHud.skipBtn:Hide()
 			end
 		end
 
@@ -996,6 +1364,9 @@ function PluribusNavigationUI:EnsureCompassHUD()
 		if selfHud.arrow.SetRotation then
 			pcall(selfHud.arrow.SetRotation, selfHud.arrow, relAngle)
 		end
+		if selfHud.arrowShadow and selfHud.arrowShadow.SetRotation then
+			pcall(selfHud.arrowShadow.SetRotation, selfHud.arrowShadow, relAngle)
+		end
 		if selfHud.arrow.SetVertexColor then
 			selfHud.arrow:SetVertexColor(modeColor[1], modeColor[2], modeColor[3], 1)
 		end
@@ -1011,9 +1382,9 @@ function PluribusNavigationUI:EnsureCompassHUD()
 			local totalSec = activeR and (activeR.totalEtaSec or activeR.totalSec)
 			if totalSec and totalSec > 0 then
 				local sec = math.floor(totalSec)
-				etaTxt = sec >= 60 and string.format(" · ETA %dm%ds", math.floor(sec / 60), sec % 60) or string.format(" · ETA %ds", sec)
+				etaTxt = sec >= 60 and string.format(" · %dm%ds", math.floor(sec / 60), sec % 60) or string.format(" · %ds", sec)
 			end
-			selfHud.dist:SetText(string.format("|cff4ade80~%d yds|r |cff94a3b8(%.1f, %.1f)%s|r", yards, targetX, targetY, etaTxt))
+			selfHud.dist:SetText(string.format("|cff4ade80~%d yds|r |cffcbd5e1(%.1f, %.1f)%s|r", yards, targetX, targetY, etaTxt))
 		end
 
 		selfHud.routeInfo:SetText(legLine)
@@ -1027,18 +1398,21 @@ end
 function PluribusNavigationUI:ToggleCompassHUD()
 	local hud = self:EnsureCompassHUD()
 	if not hud then return end
+	local cfg = (_G.PluribusHive and _G.PluribusHive.GetConfig and _G.PluribusHive:GetConfig()) or nil
 	if hud:IsShown() then
+		if cfg then cfg.navArrowHidden = true end
 		hud:Hide()
 	else
+		if cfg then cfg.navArrowHidden = false end
 		hud:Show()
 		if self.activeWaypoint then
-			hud.title:SetText("|cff38bdf8" .. tostring(self.activeWaypoint.name):sub(1, 24) .. "|r")
-			hud.meta:SetText(tostring(self.activeWaypoint.zone or "Azeroth"))
+			hud.title:SetText("|cff38bdf8" .. tostring(self.activeWaypoint.name):sub(1, 28) .. "|r")
+			hud.meta:SetText("")
 		else
 			hud.title:SetText("|cff38bdf8Pluribus Pathfinder|r")
-			hud.meta:SetText("Alt+Klick Karte · /nav · /way X Y")
-			hud.dist:SetText("")
+			hud.dist:SetText("Alt+Klick Karte · Rechtsklick: Menü")
 			hud.routeInfo:SetText("")
+			hud.meta:SetText("")
 		end
 	end
 end
@@ -1053,12 +1427,13 @@ function PluribusNavigationUI:ClearWaypoint()
 	if cfg and cfg.syncNativeBlizzardWaypoint == true and not (InCombatLockdown and InCombatLockdown()) and C_Map and C_Map.ClearUserWaypoint then
 		pcall(C_Map.ClearUserWaypoint)
 	end
+	if self.compassContextMenu then self.compassContextMenu:Hide() end
 	if self.hudFrame then
-		if self.hudFrame.skipBtn then self.hudFrame.skipBtn:Hide() end
 		self.hudFrame:Hide()
 	end
 	self:HideWorldMapRoutePath()
 	self:HideMinimapRoutePath()
+	self:HideWorldPathOverlay()
 	if self.mainWindow and self.mainWindow:IsShown() then self:Refresh() end
 end
 
@@ -1080,7 +1455,7 @@ function PluribusNavigationUI:SetWaypoint(name, zone, x, y, mapID, opts)
 		_stopTotal = opts.stopTotal,
 	}
 
-	-- Compute multi-modal optimal route (roads, barriers, water/Robbe, discovered FPs, guild-synced ships, level safety!)
+	-- Compute multi-modal optimal route (roads, barriers, water/Robbe, cliff drop-offs, discovered FPs, guild-synced ships, level safety!)
 	local routeSummary = destZone
 	if _G.PluribusHivePathfinder and _G.PluribusHivePathfinder.SetRouteTo then
 		local curZone = (GetRealZoneText and GetRealZoneText()) or destZone
@@ -1117,20 +1492,25 @@ function PluribusNavigationUI:SetWaypoint(name, zone, x, y, mapID, opts)
 		end
 	end
 
+	if cfg and not opts.keepHidden then
+		cfg.navArrowHidden = false
+	end
+
 	local hud = self:EnsureCompassHUD()
 	if hud then
 		local idxBadge = (opts.fromDynamicRoute and opts.stopIndex and opts.stopTotal)
 			and string.format("|cff94a3b8(%d/%d)|r ", opts.stopIndex, opts.stopTotal) or ""
-		hud.title:SetText(idxBadge .. "|cff38bdf8" .. self.activeWaypoint.name:sub(1, 24) .. "|r")
-		hud.meta:SetText(routeSummary:sub(1, 36))
-		if hud.skipBtn then
-			hud.skipBtn:SetShown(opts.fromDynamicRoute == true)
+		hud.title:SetText(idxBadge .. "|cff38bdf8" .. self.activeWaypoint.name:sub(1, 28) .. "|r")
+		hud.meta:SetText("")
+		if not (cfg and cfg.navArrowHidden == true) then
+			hud:Show()
 		end
-		hud:Show()
 	end
 
 	self:EnsureMinimapRouteLayer()
 	self:UpdateMinimapRoutePath()
+	self:EnsureWorldPathOverlay()
+	self:UpdateWorldPathOverlay()
 	self:RefreshWorldMapRoutePath()
 
 	if not opts.silent and _G.PluribusUIFramework then
@@ -1205,37 +1585,42 @@ end
 
 local hookedMapTargets = setmetatable({}, { __mode = "k" })
 
--- Attach World Map side tab + Alt+Left-Click Instant Nav + Ctrl+Left-Click Pin Placement + Route Overlay!
+-- Attach World Map side tab (in-menu pagination!) + non-blocking Alt+Left-Click Instant Nav + Route Overlay!
+-- CRITICAL: NEVER hook OnMouseDown/OnMouseUp on ScrollContainer.Child, GetWorldMapCanvas(), or WorldMapDetailFrame
+-- because adding mouse scripts to child canvases swallows clicks and breaks Blizzard's zone click-to-open!
 function PluribusNavigationUI:AttachToWorldMap()
 	local host = _G.WorldMapFrame
 	if not host or not _G.PluribusUIFramework then return end
 	if InCombatLockdown and InCombatLockdown() then return end
 
-	local function HookMapClickTarget(target)
-		if not target or hookedMapTargets[target] or not target.HookScript then return end
-		hookedMapTargets[target] = true
-		pcall(target.HookScript, target, "OnMouseDown", function(selfCanvas, mouseBtn)
-			PluribusNavigationUI:HandleWorldMapModifierClick(selfCanvas, mouseBtn)
-		end)
-		pcall(target.HookScript, target, "OnMouseUp", function(selfCanvas, mouseBtn)
-			PluribusNavigationUI:HandleWorldMapModifierClick(selfCanvas, mouseBtn)
-		end)
-	end
-
 	local function HookAllMapClickTargets()
-		HookMapClickTarget(self:GetWorldMapCanvas())
-		if host.ScrollContainer then
-			HookMapClickTarget(host.ScrollContainer)
-			if host.ScrollContainer.Child then
-				HookMapClickTarget(host.ScrollContainer.Child)
-			end
+		-- 1. Preferred modern Classic / Warcraft Forever API: AddCanvasClickHandler returns false for normal clicks
+		--    so Blizzard's native zone click-to-open & right-click zoom-out remain 100% untouched!
+		if host.AddCanvasClickHandler and not self.worldMapClickHandlerAdded then
+			self.worldMapClickHandlerAdded = true
+			pcall(host.AddCanvasClickHandler, host, function(_, mouseBtn)
+				if mouseBtn == "LeftButton" and IsAltKeyDown and IsAltKeyDown() then
+					return PluribusNavigationUI:HandleWorldMapModifierClick(nil, mouseBtn)
+				end
+				return false
+			end, 10)
+		elseif host.ScrollContainer and host.ScrollContainer.HookScript and not hookedMapTargets[host.ScrollContainer] then
+			-- Fallback only if AddCanvasClickHandler is absent: hook ScrollContainer (NOT Child!) on OnMouseUp
+			hookedMapTargets[host.ScrollContainer] = true
+			pcall(host.ScrollContainer.HookScript, host.ScrollContainer, "OnMouseUp", function(sc, mouseBtn)
+				if mouseBtn == "LeftButton" and IsAltKeyDown and IsAltKeyDown() then
+					PluribusNavigationUI:HandleWorldMapModifierClick(sc, mouseBtn)
+				end
+			end)
 		end
-		if _G.WorldMapButton then HookMapClickTarget(_G.WorldMapButton) end
-		if _G.WorldMapDetailFrame then HookMapClickTarget(_G.WorldMapDetailFrame) end
+
+		-- 2. Legacy 1.12 / Classic WorldMapButton_OnClick (secure post-hook, never blocks zone clicks!)
 		if hooksecurefunc and _G.WorldMapButton_OnClick and not self._worldMapButtonFnHooked then
 			self._worldMapButtonFnHooked = true
 			pcall(hooksecurefunc, "WorldMapButton_OnClick", function(btnFrame, mouseBtn)
-				PluribusNavigationUI:HandleWorldMapModifierClick(btnFrame, mouseBtn)
+				if mouseBtn == "LeftButton" and IsAltKeyDown and IsAltKeyDown() then
+					PluribusNavigationUI:HandleWorldMapModifierClick(btnFrame, mouseBtn)
+				end
 			end)
 		end
 	end
@@ -1246,20 +1631,31 @@ function PluribusNavigationUI:AttachToWorldMap()
 
 	local UI = _G.PluribusUIFramework
 	if not _G.PluribusHive or _G.PluribusHive:GetConfig().attachSideTabs ~= false then
-		local tab = UI:CreateSideTab(host, 1, {
-			icon = "Interface\\Icons\\INV_Misc_Map_01",
-			title = L("NAV_TITLE"),
-			tooltip = L("NAV_PINS_HINT"),
-			yOffset = -64,
-			onClick = function()
-				if _G.PluribusMainFrame and _G.PluribusMainFrame.OpenToTab then
-					_G.PluribusMainFrame:OpenToTab("Navigation")
-				else
-					PluribusNavigationUI:Toggle()
-				end
-			end,
-		})
-		self.navSideTab = tab
+		if UI.GetOrCreateHostPager then
+			local pager = UI:GetOrCreateHostPager(host, "worldmap", { yOffset = -64 })
+			if pager then
+				self.navSideTab = pager:AddPage({
+					key = "navigation",
+					icon = "Interface\\Icons\\INV_Misc_Map_01",
+					title = L("NAV_TITLE"),
+					tooltip = L("NAV_PINS_HINT"),
+					render = function(body, bw, bh)
+						PluribusNavigationUI:RenderEmbedded(body, math.max(540, bw - 24), math.max(360, bh - 16), function()
+							pager:RefreshActivePage()
+						end)
+					end,
+				})
+			end
+		else
+			local tab = UI:CreateSideTab(host, 1, {
+				icon = "Interface\\Icons\\INV_Misc_Map_01",
+				title = L("NAV_TITLE"),
+				tooltip = L("NAV_PINS_HINT"),
+				yOffset = -64,
+				onClick = function() PluribusNavigationUI:Toggle() end,
+			})
+			self.navSideTab = tab
+		end
 	end
 
 	if host.HookScript then
@@ -1323,51 +1719,6 @@ function PluribusNavigationUI:RenderEmbedded(parent, width, height, onRefresh)
 		clrBtn:SetPoint("RIGHT", hudBtn, "LEFT", -6, 0)
 	end
 
-	-- Quick Pin & Coordinate Bar + "Pin Here"
-	local formCard = UI:CreateCard(parent, width, 40)
-	formCard:SetPoint("TOPLEFT", banner, "BOTTOMLEFT", 0, -8)
-
-	local nLbl = UI:CreateLabel(formCard, "Pin:", 0.78, 0.86, 0.94)
-	nLbl:SetPoint("LEFT", formCard, "LEFT", 8, 0)
-	local nBox = UI:CreateInputBox(formCard, 150, 22)
-	nBox:SetPoint("LEFT", nLbl, "RIGHT", 6, 0)
-	nBox:SetText("Mein Pin")
-
-	local xLbl = UI:CreateLabel(formCard, "X:", 0.78, 0.86, 0.94)
-	xLbl:SetPoint("LEFT", nBox, "RIGHT", 8, 0)
-	local xBox = UI:CreateInputBox(formCard, 46, 22)
-	xBox:SetPoint("LEFT", xLbl, "RIGHT", 4, 0)
-	xBox:SetText("50.0")
-
-	local yLbl = UI:CreateLabel(formCard, "Y:", 0.78, 0.86, 0.94)
-	yLbl:SetPoint("LEFT", xBox, "RIGHT", 8, 0)
-	local yBox = UI:CreateInputBox(formCard, 46, 22)
-	yBox:SetPoint("LEFT", yLbl, "RIGHT", 4, 0)
-	yBox:SetText("50.0")
-
-	local pinBtn = UI:CreateButton(formCard, "+ Pin & Navi", 96, 24, function()
-		local zone = (GetRealZoneText and GetRealZoneText()) or "Azeroth"
-		local pin = PluribusNavigationUI:AddPin(nBox:GetText(), zone, xBox:GetText(), yBox:GetText())
-		if pin then
-			PluribusNavigationUI:SetWaypoint(pin.name, pin.zone, pin.x, pin.y)
-		end
-		if onRefresh then onRefresh() end
-	end, true)
-	pinBtn:SetPoint("LEFT", yBox, "RIGHT", 8, 0)
-
-	local hereBtn = UI:CreateButton(formCard, L("NAV_PIN_CURRENT"), 92, 24, function()
-		local zone = (GetRealZoneText and GetRealZoneText()) or "Azeroth"
-		local px, py, mid = 50, 50, 0
-		if _G.PluribusUtils and _G.PluribusUtils.GetUnitMapPosition then
-			local ux, uy, m = _G.PluribusUtils:GetUnitMapPosition("player")
-			px, py, mid = (ux or 0.5) * 100, (uy or 0.5) * 100, m or 0
-		end
-		PluribusNavigationUI:AddPin(nBox:GetText() ~= "Mein Pin" and nBox:GetText() or nil, zone, px, py, mid)
-		PluribusNavigationUI.selectedCat = "Pins"
-		if onRefresh then onRefresh() end
-	end)
-	hereBtn:SetPoint("LEFT", pinBtn, "RIGHT", 6, 0)
-
 	-- Category Tabs (Dynamic Route | Map Pins | Port & Summon | Raids | Dungeons | Cities | Bosses | Guild GPS)
 	local pins = self:GetPinsDB()
 	local dynRoute = _G.PluribusHiveDynamicRoute
@@ -1395,30 +1746,52 @@ function PluribusNavigationUI:RenderEmbedded(parent, width, height, onRefresh)
 			PluribusNavigationUI.selectedCat = cat.key
 			if onRefresh then onRefresh() end
 		end)
-		b:SetPoint("TOPLEFT", parent, "TOPLEFT", catX, -120)
+		b:SetPoint("TOPLEFT", parent, "TOPLEFT", catX, -74)
 		b:SetActiveState(self.selectedCat == cat.key)
 		catX = catX + cat.w + 4
 	end
 
-	-- Pathfinder Speed & Mode Summary Strip
+	-- Pathfinder Speed, Mode, 3D Path / Deathskip Toggles & Color Legend Strip
+	local cfg = (_G.PluribusHive and _G.PluribusHive.GetConfig and _G.PluribusHive:GetConfig()) or {}
 	local speedStrip = ""
 	if pf and pf.GetTravelProfile then
 		local prof = pf:GetTravelProfile()
 		local fpCount = pf.GetDiscoveredFlightCount and pf:GetDiscoveredFlightCount() or 0
-		local avoidStr = prof.avoidHighLevel and "|cff4ade80Safe Roads|r" or "|cfffbbf24Direct|r"
+		local avoidStr = prof.avoidHighLevel and "|cff4ade80Safe|r" or "|cfffbbf24Direkt|r"
 		local gtStr = prof.useGuildTransit
 			and string.format("|cff60a5fa%dM|r/|cffc084fc%dW|r", #(gtProviders.mages or {}), #(gtProviders.warlocks or {}))
-			or "|cff94a3b8OFF|r"
+			or "|cff94a3b8Aus|r"
 		speedStrip = string.format("Land: |cff38bdf8%d%%|r · Wasser: |cff22d3ee%d%%|r · FPs: |cfffbbf24%d|r · %s · Transit: %s",
 			math.floor((prof.landMult or 1) * 100 + 0.5),
 			math.floor((prof.waterMult or 0.67) * 100 + 0.5),
 			fpCount, avoidStr, gtStr)
 	end
 	local sLbl = UI:CreateLabel(parent, speedStrip, 0.78, 0.88, 0.96, "GameFontHighlightSmall")
-	sLbl:SetPoint("TOPLEFT", parent, "TOPLEFT", 14, -148)
+	sLbl:SetPoint("TOPLEFT", parent, "TOPLEFT", 14, -104)
 
-	local scroll = UI:CreateScrollFrame(parent, "PluribusNavListScroll", width, math.max(180, height - 172))
-	scroll:SetPoint("TOPLEFT", parent, "TOPLEFT", 12, -166)
+	local dsOn = (cfg.navAllowDeathskip == true)
+	local dsBtn = UI:CreateButton(parent, "Deathskip 15m+: " .. (dsOn and "Ein" or "Aus"), 118, 20, function()
+		cfg.navAllowDeathskip = not (cfg.navAllowDeathskip == true)
+		PluribusNavigationUI:RecomputeActiveRoute()
+		if onRefresh then onRefresh() end
+	end, dsOn)
+	dsBtn:SetPoint("TOPRIGHT", parent, "TOPLEFT", 12 + width, -100)
+
+	local wpOn = (cfg.navShowWorldPath ~= false)
+	local wpBtn = UI:CreateButton(parent, "3D-Bodenpfad: " .. (wpOn and "Ein" or "Aus"), 112, 20, function()
+		cfg.navShowWorldPath = not (cfg.navShowWorldPath ~= false)
+		PluribusNavigationUI:UpdateWorldPathOverlay()
+		if onRefresh then onRefresh() end
+	end, wpOn)
+	wpBtn:SetPoint("RIGHT", dsBtn, "LEFT", -4, 0)
+
+	local legendLbl = UI:CreateLabel(parent,
+		"Pfad-Farben: |cff4ade80■ Draußen|r  |cff22d3ee■ Schwimmen|r  |cfff97316■ Drinnen|r  |cfffacc15■ Hoch|r  |cfff472b6■ Runter/Klippe|r  |cfff87171■ Deathskip|r",
+		0.76, 0.84, 0.92, "GameFontHighlightSmall")
+	legendLbl:SetPoint("TOPLEFT", parent, "TOPLEFT", 14, -120)
+
+	local scroll = UI:CreateScrollFrame(parent, "PluribusNavListScroll", width, math.max(200, height - 144))
+	scroll:SetPoint("TOPLEFT", parent, "TOPLEFT", 12, -138)
 
 	local y = -2
 	local rowW = width - 26
@@ -1781,10 +2154,12 @@ end
 function PluribusNavigationUI:Initialize()
 	self:AttachToWorldMap()
 	self:EnsureMinimapRouteLayer()
+	self:EnsureWorldPathOverlay()
 	if _G.PluribusMessaging and _G.PluribusMessaging.Subscribe then
 		_G.PluribusMessaging:Subscribe("HIVE_ROUTE_CHANGED", function()
 			PluribusNavigationUI:RefreshWorldMapRoutePath()
 			PluribusNavigationUI:UpdateMinimapRoutePath()
+			PluribusNavigationUI:UpdateWorldPathOverlay()
 		end)
 		_G.PluribusMessaging:Subscribe("HIVE_DYNAMIC_ROUTE_CHANGED", function()
 			PluribusNavigationUI:RefreshWorldMapRoutePath()
@@ -1801,13 +2176,15 @@ function PluribusNavigationUI:Initialize()
 		if ev == "PLAYER_ENTERING_WORLD" then
 			PluribusNavigationUI:AttachToWorldMap()
 			PluribusNavigationUI:EnsureMinimapRouteLayer()
+			PluribusNavigationUI:EnsureWorldPathOverlay()
 		elseif ev == "WORLD_MAP_UPDATE" or ev == "ZONE_CHANGED_NEW_AREA" then
 			PluribusNavigationUI:RefreshWorldMapPins()
 			PluribusNavigationUI:UpdateMinimapRoutePath()
+			PluribusNavigationUI:UpdateWorldPathOverlay()
 		end
 	end)
 	if PluribusUtils and PluribusUtils.Info then
-		PluribusUtils:Info("Smart Pathfinder, Compass HUD, Map/Minimap Route Overlay & Pins initialized (/nav, /way)", "Navigation")
+		PluribusUtils:Info("Smart Pathfinder, Frameless Compass, 3D Ground Path & Minimap Overlay initialized (/nav, /way)", "Navigation")
 	end
 end
 

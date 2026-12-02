@@ -154,12 +154,12 @@ local function InitializePluribusCore()
 			enabled = true,
 		})
 	end
-	if _G.PluribusWowheadDB then
-		_G.PluribusCore:RegisterAddon("PluribusWowheadDB", {
+	if _G.PluribusDB then
+		_G.PluribusCore:RegisterAddon("PluribusDB", {
 			version = suiteVer,
 			author = "Pluribus",
 			category = "Database",
-			description = "Standalone Warcraft Forever (1.60.1) offline item, quest, NPC, object & spell catalog",
+			description = "Standalone Warcraft Forever (1.60.1) multi-source offline item, quest, NPC, object, spell, guide, GearSim & DBM catalog",
 			enabled = true,
 		})
 	end
@@ -337,6 +337,9 @@ local function InitializePluribusCore()
 				if _G.PluribusSettingsPanel and _G.PluribusSettingsPanel.Open then
 					_G.PluribusSettingsPanel:Open(sub == "privacy" and "HiveMind Sharing" or nil)
 				end
+			elseif sub == "cmds" or sub == "commands" or sub == "help" then
+				local fn = PluribusCommandRegistry:GetCommand("plbcmds")
+				if type(fn) == "function" then fn() end
 			else
 				if _G.PluribusMainFrame then _G.PluribusMainFrame:Toggle() end
 			end
@@ -354,6 +357,23 @@ local function InitializePluribusCore()
 				_G.PluribusHiveRestocker:SendMissingToTodo()
 			elseif low == "presets" then
 				_G.PluribusHiveRestocker:Open("presets")
+			elseif low == "export" then
+				local code = _G.PluribusHiveRestocker:ExportProfile()
+				if _G.PluribusUtils then _G.PluribusUtils:Info("Restocker Export: " .. tostring(code), "Restocker") end
+				if _G.PluribusHiveRestocker.OpenIOModal then _G.PluribusHiveRestocker:OpenIOModal(false) end
+			elseif low == "import" then
+				local raw = (type(args) == "table" and #args >= 2) and table.concat(args, " ", 2) or ""
+				if raw ~= "" then
+					local cnt = _G.PluribusHiveRestocker:ImportProfile(raw)
+					if _G.PluribusUIFramework then
+						_G.PluribusUIFramework:ShowNotification("|cff4ade80" .. tostring(cnt) .. " Restock-Regel(n) importiert!|r", 2.6)
+					end
+					_G.PluribusHiveRestocker:RefreshUI()
+				elseif _G.PluribusHiveRestocker.OpenIOModal then
+					_G.PluribusHiveRestocker:OpenIOModal(true)
+				end
+			elseif low == "io" then
+				if _G.PluribusHiveRestocker.OpenIOModal then _G.PluribusHiveRestocker:OpenIOModal(false) end
 			elseif low == "options" or low == "config" or low == "settings" then
 				if _G.PluribusSettingsPanel and _G.PluribusSettingsPanel.Open then
 					_G.PluribusSettingsPanel:Open("Connoisseur & Restocker")
@@ -398,17 +418,20 @@ local function InitializePluribusCore()
 				local sec = tonumber(type(args) == "table" and args[2]) or 60
 				local lbl = (type(args) == "table" and #args >= 3) and table.concat(args, " ", 3) or "Pizza-Timer"
 				dbm:StartCustomTimer(sec, lbl, false)
-			elseif sub == "broadcast" then
+			elseif sub == "broadcast" or sub == "raidtimer" or sub == "rt" then
 				local bType = tostring(type(args) == "table" and args[2] or ""):lower()
 				if bType == "timer" or bType == "pizza" then
 					local sec = tonumber(args[3]) or 60
 					local lbl = (#args >= 4) and table.concat(args, " ", 4) or "Raid-Timer"
 					dbm:StartCustomTimer(sec, lbl, true)
 				else
-					local sec = tonumber(args[2]) or 60
-					local lbl = (#args >= 3) and table.concat(args, " ", 3) or "Raid-Timer"
+					local sec = tonumber(type(args) == "table" and args[2]) or 60
+					local lbl = (type(args) == "table" and #args >= 3) and table.concat(args, " ", 3) or "Raid-Timer"
 					dbm:StartCustomTimer(sec, lbl, true)
 				end
+			elseif sub == "clear" or sub == "stop" then
+				dbm.timers = {}
+				if _G.PluribusUIFramework then _G.PluribusUIFramework:ShowNotification("|cff94a3b8Alle DBM-Timer geleert.|r", 2.0) end
 			elseif sub == "range" or sub == "radar" then
 				dbm:ToggleRangeCheck(tonumber(type(args) == "table" and args[2]) or 10)
 			elseif sub == "info" or sub == "infoframe" then
@@ -510,9 +533,10 @@ local function InitializePluribusCore()
 
 		PluribusCommandRegistry:RegisterCommand("tax", function()
 			if _G.PluribusMainFrame and _G.PluribusMainFrame.OpenToTab then
+				_G.PluribusMainFrame.taxSubTab = "bescheid"
 				_G.PluribusMainFrame:OpenToTab("Guild Tax")
 			end
-		end, { "guildtax" })
+		end, { "guildtax", "bescheid" })
 
 		PluribusCommandRegistry:RegisterCommand("mail", function()
 			if _G.PluribusMainFrame and _G.PluribusMainFrame.OpenToTab then
@@ -607,8 +631,8 @@ local function InitializePluribusCore()
 		end, { "rc", "bcheck" })
 
 		PluribusCommandRegistry:RegisterCommand("cdconfig", function()
-			if _G.PluribusMainFrame and _G.PluribusMainFrame.OpenToTab then
-				_G.PluribusMainFrame:OpenToTab("CooldownConfig")
+			if _G.PluribusSettingsPanel and _G.PluribusSettingsPanel.Open then
+				_G.PluribusSettingsPanel:Open("Raid, DBM & Cooldowns")
 			end
 		end, { "cdmenu", "raidcds" })
 
@@ -658,7 +682,25 @@ local function InitializePluribusCore()
 					if _G.PluribusUtils then _G.PluribusUtils:Info("HealBot-Grid " .. (eng.config.locked and "gesperrt." or "entsperrt."), "HealBot") end
 				end
 			elseif sub == "reset" then
-				if eng then eng:ResetClassDefaults() end
+				if eng then
+					eng:ResetClassDefaults()
+					if _G.PluribusUIFramework then _G.PluribusUIFramework:ShowNotification("HealBot Klassen-Standardzauber wiederhergestellt.", 2.0) end
+				end
+			elseif sub == "stats" then
+				if eng then
+					local arg2 = args and args[2] and string.lower(args[2]) or ""
+					if arg2 == "reset" or arg2 == "clear" then
+						eng.sessionStats = { casts = 0, cleanses = 0, startedAt = time() }
+						if _G.PluribusUIFramework then _G.PluribusUIFramework:ShowNotification("HealBot Sitzungs-Statistik zurückgesetzt.", 2.0) end
+					else
+						local mins = math.max(1, math.floor((time() - ((eng.sessionStats and eng.sessionStats.startedAt) or time())) / 60))
+						local casts = (eng.sessionStats and eng.sessionStats.casts) or 0
+						local cleanses = (eng.sessionStats and eng.sessionStats.cleanses) or 0
+						if _G.PluribusUtils then
+							_G.PluribusUtils:Info(string.format("Heilzauber: %d (%.1f/Min) · Cleanse: %d · Sitzung: %d Min (/hb stats reset)", casts, casts / mins, cleanses, mins), "HealBot")
+						end
+					end
+				end
 			elseif _G.PluribusMainFrame and _G.PluribusMainFrame.OpenToTab then
 				_G.PluribusMainFrame:OpenToTab("HealBot")
 			end
@@ -772,7 +814,7 @@ local function InitializePluribusCore()
 			if gj and gj.ToggleLootTracker then gj:ToggleLootTracker() end
 		end, { "lt", "lootfeed" })
 
-		-- Finanzamt Personal & Guild Cashflow Ledger
+		-- Finanzamt Steuerbescheid, Gilden-Kasse, Einnahmen & Buchungsjournal
 		PluribusCommandRegistry:RegisterCommand("finanzamt", function(args)
 			local sub = args and args[1] and string.lower(args[1]) or ""
 			if sub == "reset" and _G.PluribusHiveTax and _G.PluribusHiveTax.ResetCashflowSession then
@@ -781,10 +823,18 @@ local function InitializePluribusCore()
 				return
 			end
 			if _G.PluribusMainFrame and _G.PluribusMainFrame.OpenToTab then
-				_G.PluribusMainFrame.taxSubTab = "cashflow"
+				if sub == "bilanz" or sub == "cashflow" then
+					_G.PluribusMainFrame.taxSubTab = "cashflow"
+				elseif sub == "kasse" or sub == "ledger" or sub == "gilde" then
+					_G.PluribusMainFrame.taxSubTab = "ledger"
+				elseif sub == "journal" or sub == "history" or sub == "verlauf" then
+					_G.PluribusMainFrame.taxSubTab = "history"
+				else
+					_G.PluribusMainFrame.taxSubTab = "bescheid"
+				end
 				_G.PluribusMainFrame:OpenToTab("Guild Tax")
 			end
-		end, { "ledger", "cashflow", "treasury" })
+		end, { "ledger", "cashflow", "treasury", "steuer" })
 
 		-- idTip Entity Inspector quick toggle
 		PluribusCommandRegistry:RegisterCommand("idtip", function()
@@ -798,42 +848,164 @@ local function InitializePluribusCore()
 		end)
 
 		-- Built-in Navigation Compass & /way command (migrated into PluribusCore/Hive/HiveNavigation.lua)
+		local function ParseCoord(v)
+			if not v then return nil end
+			local s = tostring(v):gsub(",", "."):gsub("[^%d%.]", "")
+			return tonumber(s)
+		end
+
 		PluribusCommandRegistry:RegisterCommand("nav", function(args)
 			local nav = _G.PluribusNavigationUI
 			if not nav then NotifyModuleDisabled("PluribusNavigation") return end
+			local sub = args and args[1] and tostring(args[1]):lower() or ""
 			if not args or #args == 0 then
 				nav:Toggle()
-			elseif args[1] == "compass" or args[1] == "hud" then
+			elseif sub == "compass" or sub == "hud" then
 				nav:ToggleCompassHUD()
-			elseif args[1] == "clear" then
+			elseif sub == "clear" then
 				nav:ClearWaypoint()
-			elseif args[1] == "skip" then
+			elseif sub == "skip" then
 				if _G.PluribusHiveDynamicRoute and _G.PluribusHiveDynamicRoute.SkipActiveStop then
 					_G.PluribusHiveDynamicRoute:SkipActiveStop()
 				end
-			elseif args[1] == "route" then
-				local sub = args[2] and tostring(args[2]):lower() or ""
+			elseif sub == "here" then
+				local zone = (GetRealZoneText and GetRealZoneText()) or "Azeroth"
+				local px, py, mid = 50, 50, 0
+				if _G.PluribusUtils and _G.PluribusUtils.GetUnitMapPosition then
+					local ux, uy, m = _G.PluribusUtils:GetUnitMapPosition("player")
+					px, py, mid = (ux or 0.5) * 100, (uy or 0.5) * 100, m or 0
+				end
+				local label = (#args >= 2) and table.concat(args, " ", 2) or nil
+				nav:AddPin(label, zone, px, py, mid)
+			elseif sub == "pin" then
+				local x = ParseCoord(args[2])
+				local y = ParseCoord(args[3])
+				local zone = (GetRealZoneText and GetRealZoneText()) or "Azeroth"
+				if x and y then
+					local label = (#args >= 4) and table.concat(args, " ", 4) or "Custom Pin"
+					local pin = nav:AddPin(label, zone, x, y)
+					if pin then nav:SetWaypoint(pin.name, pin.zone, pin.x, pin.y) end
+				else
+					local px, py, mid = 50, 50, 0
+					if _G.PluribusUtils and _G.PluribusUtils.GetUnitMapPosition then
+						local ux, uy, m = _G.PluribusUtils:GetUnitMapPosition("player")
+						px, py, mid = (ux or 0.5) * 100, (uy or 0.5) * 100, m or 0
+					end
+					local label = (#args >= 2) and table.concat(args, " ", 2) or nil
+					nav:AddPin(label, zone, px, py, mid)
+				end
+			elseif sub == "route" then
+				local rsub = args[2] and tostring(args[2]):lower() or ""
 				if _G.PluribusHiveDynamicRoute then
-					if sub == "quests" or sub == "quest" then
+					if rsub == "quests" or rsub == "quest" then
 						_G.PluribusHiveDynamicRoute:EnableSources(true, nil, true)
-					elseif sub == "todos" or sub == "todo" then
+					elseif rsub == "todos" or rsub == "todo" then
 						_G.PluribusHiveDynamicRoute:EnableSources(nil, true, true)
-					elseif sub == "all" or sub == "both" then
+					elseif rsub == "all" or rsub == "both" then
 						_G.PluribusHiveDynamicRoute:EnableSources(true, true, true)
-					elseif sub == "restore" then
+					elseif rsub == "restore" then
 						_G.PluribusHiveDynamicRoute:RestoreAllSkipped()
 					end
 				end
 				nav.selectedCat = "Route"
 				nav:Toggle()
-			elseif tonumber(args[1]) and tonumber(args[2]) then
+			elseif ParseCoord(args[1]) and ParseCoord(args[2]) then
+				local x, y = ParseCoord(args[1]), ParseCoord(args[2])
 				local label = table.concat(args, " ", 3)
 				local zone = (GetRealZoneText and GetRealZoneText()) or "Azeroth"
-				nav:SetWaypoint(label ~= "" and label or "Custom Pin", zone, tonumber(args[1]), tonumber(args[2]))
+				nav:SetWaypoint(label ~= "" and label or "Custom Pin", zone, x, y)
 			else
 				nav:Toggle()
 			end
 		end, { "navigate", "navigation", "way", "compass" })
+
+		-- Quick /pin command (current location or explicit coordinates)
+		PluribusCommandRegistry:RegisterCommand("pin", function(args)
+			local nav = _G.PluribusNavigationUI
+			if not nav then NotifyModuleDisabled("PluribusNavigation") return end
+			local zone = (GetRealZoneText and GetRealZoneText()) or "Azeroth"
+			local x = args and ParseCoord(args[1]) or nil
+			local y = args and ParseCoord(args[2]) or nil
+			if x and y then
+				local label = (#args >= 3) and table.concat(args, " ", 3) or "Custom Pin"
+				local pin = nav:AddPin(label, zone, x, y)
+				if pin then nav:SetWaypoint(pin.name, pin.zone, pin.x, pin.y) end
+			else
+				local px, py, mid = 50, 50, 0
+				if _G.PluribusUtils and _G.PluribusUtils.GetUnitMapPosition then
+					local ux, uy, m = _G.PluribusUtils:GetUnitMapPosition("player")
+					px, py, mid = (ux or 0.5) * 100, (uy or 0.5) * 100, m or 0
+				end
+				local label = (args and #args >= 1) and table.concat(args, " ", 1) or nil
+				nav:AddPin(label, zone, px, py, mid)
+			end
+		end, { "addpin", "pinhere" })
+
+		-- WoW-Pro Guide Import / Export / Reset command
+		PluribusCommandRegistry:RegisterCommand("wowpro", function(args)
+			local hc = _G.PluribusHiveCompute
+			if not hc then return end
+			local sub = args and args[1] and tostring(args[1]):lower() or "export"
+			if sub == "import" then
+				hc:OpenWoWProModal(false)
+			elseif sub == "reset" or sub == "default" then
+				hc.customWoWProSteps = nil
+				hc:RefreshUI()
+				if _G.PluribusUIFramework then _G.PluribusUIFramework:ShowNotification("Standard 1-60 WoW-Pro Guide wiederhergestellt.", 2.2) end
+			else
+				hc:OpenWoWProModal(true)
+			end
+		end, { "wpguide" })
+
+		-- DataDump Export / Sync / Stats / Reset command
+		PluribusCommandRegistry:RegisterCommand("datadump", function(args)
+			local dd = _G.PluribusHiveDataDump
+			if not dd then return end
+			local sub = args and args[1] and tostring(args[1]):lower() or "stats"
+			if sub == "export" or sub == "json" then
+				dd:OpenExportModal()
+			elseif sub == "sync" then
+				dd:RequestPeerSync()
+				if _G.PluribusHiveCompute and _G.PluribusHiveCompute.RefreshUI then _G.PluribusHiveCompute:RefreshUI() end
+			elseif sub == "reset" or sub == "clear" then
+				if _G.PluribusCoreDB then _G.PluribusCoreDB.DataDump = nil end
+				dd:GetDumpDB()
+				if _G.PluribusHiveCompute and _G.PluribusHiveCompute.RefreshUI then _G.PluribusHiveCompute:RefreshUI() end
+				if _G.PluribusUIFramework then _G.PluribusUIFramework:ShowNotification("DataDump zurückgesetzt.", 2.2) end
+			elseif sub == "toggle" then
+				local db = dd:GetDumpDB()
+				db.autoCollect = not db.autoCollect
+				if _G.PluribusUIFramework then
+					_G.PluribusUIFramework:ShowNotification("DataDump Mitschreiben: " .. (db.autoCollect and "|cff4ade80AN|r" or "|cfff87171AUS|r"), 2.2)
+				end
+			else
+				local st = dd:GetStats()
+				if _G.PluribusUtils then
+					_G.PluribusUtils:Info(string.format(
+						"Items: %d · NPCs: %d · Quests: %d · Drops: %d · Rezepte: %d · Objekte: %d · Spells: %d · Peers: %d (/datadump export|sync|reset)",
+						st.items, st.npcs, st.quests, st.drops, st.vendorRecipes, st.objects, st.spells, st.contributors), "DataDump")
+				end
+			end
+		end, { "dump", "dd" })
+
+		-- Visual Shortcuts & Commands Cheat Sheet (/plbcmds, /shortcuts, /cheatsheet)
+		PluribusCommandRegistry:RegisterCommand("plbcmds", function(args)
+			local sub = args and args[1] and tostring(args[1]):lower() or ""
+			if sub ~= "chat" and _G.PluribusUIFramework and _G.PluribusUIFramework.ToggleCheatSheet then
+				_G.PluribusUIFramework:ToggleCheatSheet()
+				return
+			end
+			local p = function(msg)
+				if _G.PluribusUtils then _G.PluribusUtils:Info(msg, "Befehle")
+				elseif DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff38bdf8[Pluribus]|r " .. msg) end
+			end
+			p("|cff38bdf8Navigation:|r /way <x> <y> [Name] · /pin [Name] · /pin <x> <y> [Name] · /way clear · /way compass")
+			p("|cff38bdf8Guides & DataDump:|r /wowpro export|import|reset · /datadump stats|export|sync|reset|toggle")
+			p("|cff38bdf8DBM:|r /dbm timer <sek> <Text> · /dbm raidtimer <sek> <Text> · /dbm pull <sek> · /dbm break <min> · /dbm test · /dbm clear")
+			p("|cff38bdf8Restocker:|r /restock export · /restock import <itemID=Menge,...> · /restock buy · /restock bank")
+			p("|cff38bdf8HealBot:|r /hb test <5|10|20|40|off> · /hb reset · /hb stats [reset] · /hb tank · /hb skin <name>")
+			p("|cff38bdf8Sonstiges:|r /finanzamt [reset] · /idtip · /plberrors [clear|test]")
+		end, { "plbhelp", "pluribuscmds", "shortcuts", "cheatsheet" })
 
 		-- Built-in Real-Time Combat Meter (/dps, /meter, /combatmeter)
 		PluribusCommandRegistry:RegisterCommand("dps", function(args)

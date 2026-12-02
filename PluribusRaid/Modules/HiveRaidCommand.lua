@@ -1802,11 +1802,18 @@ function PluribusRaidCommand:RenderExchangeInto(parent, width, height, onRefresh
 		end, true)
 		pickBtn:SetPoint("TOPLEFT", form, "TOPLEFT", 8, -8)
 
-		local itemBox = UI:CreateInputBox(form, 188, 22)
+		local itemBox = UI:CreateInputBox(form, 188, 22, nil, {
+			mode = "item",
+			onItemPicked = function(iid, ilink, iname)
+				draft.itemID = iid
+				draft.itemLink = ilink
+				draft.itemText = iname or ""
+			end,
+		})
 		itemBox:SetPoint("LEFT", pickBtn, "RIGHT", 6, 0)
 		itemBox:SetText(draft.itemText or "")
-		itemBox:SetScript("OnEditFocusGained", function(eb) PluribusRaidCommand._activeItemInput = { box = eb, draft = draft, onUpdate = refresh } end)
-		itemBox:SetScript("OnTextChanged", function(eb) draft.itemText = eb:GetText() or "" end)
+		itemBox:HookScript("OnEditFocusGained", function(eb) PluribusRaidCommand._activeItemInput = { box = eb, draft = draft, onUpdate = refresh } end)
+		itemBox:HookScript("OnTextChanged", function(eb) draft.itemText = eb:GetText() or "" end)
 
 		local qLbl = UI:CreateLabel(form, "Anz:", 0.74, 0.82, 0.90, "GameFontHighlightSmall")
 		qLbl:SetPoint("LEFT", itemBox, "RIGHT", 6, 0)
@@ -2219,15 +2226,22 @@ function PluribusRaidCommand:RenderCLMInto(parent, width, height, onRefresh)
 		end, true)
 		pickBtn:SetPoint("TOPLEFT", topCard, "TOPLEFT", 8, -8)
 
-		local itemBox = UI:CreateInputBox(topCard, 210, 22)
+		local itemBox = UI:CreateInputBox(topCard, 210, 22, nil, {
+			mode = "item",
+			onItemPicked = function(iid, ilink, iname)
+				draft.itemID = iid
+				draft.itemLink = ilink
+				draft.itemText = iname or ""
+			end,
+		})
 		itemBox:SetPoint("LEFT", pickBtn, "RIGHT", 6, 0)
 		itemBox:SetText(draft.itemText or "")
-		itemBox:SetScript("OnEditFocusGained", function(eb) PluribusRaidCommand._activeItemInput = { box = eb, draft = draft, onUpdate = refresh } end)
-		itemBox:SetScript("OnTextChanged", function(eb) draft.itemText = eb:GetText() or "" end)
+		itemBox:HookScript("OnEditFocusGained", function(eb) PluribusRaidCommand._activeItemInput = { box = eb, draft = draft, onUpdate = refresh } end)
+		itemBox:HookScript("OnTextChanged", function(eb) draft.itemText = eb:GetText() or "" end)
 
 		local mLbl = UI:CreateLabel(topCard, "Min-DKP:", 0.76, 0.84, 0.92, "GameFontHighlightSmall")
 		mLbl:SetPoint("LEFT", itemBox, "RIGHT", 8, 0)
-		local minBox = UI:CreateInputBox(topCard, 46, 22)
+		local minBox = UI:CreateInputBox(topCard, 46, 22, nil, false)
 		minBox:SetPoint("LEFT", mLbl, "RIGHT", 4, 0)
 		minBox:SetText(draft.minBid or "10")
 		minBox:SetScript("OnTextChanged", function(eb) draft.minBid = eb:GetText() or "10" end)
@@ -2237,32 +2251,36 @@ function PluribusRaidCommand:RenderCLMInto(parent, width, height, onRefresh)
 				PluribusRaidCommand:CancelCLMAuction()
 			else
 				PluribusRaidCommand:StartCLMAuction(itemBox:GetText(), draft.itemID, draft.itemLink, minBox:GetText(), draft.duration or 45)
+				-- Remove matching item from queue once auction starts
+				if PluribusRaidCommand.RemoveQueuedItemByName then
+					PluribusRaidCommand:RemoveQueuedItemByName(itemBox:GetText(), draft.itemID)
+				end
 			end
 			refresh()
 		end, not self.activeAuction)
 		startBtn:SetPoint("RIGHT", topCard, "RIGHT", -8, 28)
 
-		-- Row 2: Direct 1-Click Award (skip auction!)
-		local dLbl = UI:CreateLabel(topCard, "|cfffbbf24Direkt-Vergabe ohne Auktion:|r", 1, 1, 1, "GameFontHighlightSmall")
+		-- Row 2: Direct 1-Click Award (with Player Autocomplete!)
+		local dLbl = UI:CreateLabel(topCard, "|cfffbbf24Direkt-Vergabe:|r", 1, 1, 1, "GameFontHighlightSmall")
 		dLbl:SetPoint("TOPLEFT", topCard, "TOPLEFT", 10, -40)
 
 		local targetName = (draft.directTarget and draft.directTarget ~= "") and draft.directTarget or GetShortPlayerName()
-		local pickPlayerBtn = UI:CreateButton(topCard, "Empfänger: " .. targetName, 168, 22, function()
-			-- Cycle or pick via quick popup from current raid/standby roster
-			local roster = PluribusRaidCommand:GetCurrentGroupRoster()
-			if #roster == 0 then return end
-			local nextIdx = 1
-			for i, r in ipairs(roster) do
-				if r.name == targetName then nextIdx = (i % #roster) + 1; break end
-			end
-			draft.directTarget = roster[nextIdx].name
-			refresh()
+		local playerBox = UI:CreateInputBox(topCard, 148, 22, nil, {
+			mode = "player",
+			onPlayerPicked = function(pName)
+				draft.directTarget = pName
+			end,
+		})
+		playerBox:SetPoint("TOPLEFT", topCard, "TOPLEFT", 10, -64)
+		playerBox:SetText(targetName)
+		playerBox:HookScript("OnTextChanged", function(eb)
+			local t = eb:GetText() or ""
+			if t ~= "" then draft.directTarget = t end
 		end)
-		pickPlayerBtn:SetPoint("TOPLEFT", topCard, "TOPLEFT", 10, -64)
 
-		local cLbl = UI:CreateLabel(topCard, "DKP-Preis:", 0.76, 0.84, 0.92, "GameFontHighlightSmall")
-		cLbl:SetPoint("LEFT", pickPlayerBtn, "RIGHT", 8, 0)
-		local costBox = UI:CreateInputBox(topCard, 52, 22)
+		local cLbl = UI:CreateLabel(topCard, "DKP:", 0.76, 0.84, 0.92, "GameFontHighlightSmall")
+		cLbl:SetPoint("LEFT", playerBox, "RIGHT", 8, 0)
+		local costBox = UI:CreateInputBox(topCard, 52, 22, nil, false)
 		costBox:SetPoint("LEFT", cLbl, "RIGHT", 4, 0)
 		costBox:SetText(draft.directCost or "20")
 		costBox:SetScript("OnTextChanged", function(eb) draft.directCost = eb:GetText() or "0" end)
@@ -2337,16 +2355,67 @@ function PluribusRaidCommand:RenderCLMInto(parent, width, height, onRefresh)
 			end
 			sc:SetHeight(math.max(botH - 42, math.abs(sy) + 12))
 		else
-			local qHdr = UI:CreateLabel(botCard, "|cff38bdf8Schnellwahl Empfänger (1 Klick setzt den Spieler oben für Direkt-Vergabe):|r", 1, 1, 1, "GameFontHighlightSmall")
+			local qList = self.auctionQueue or {}
+			local qHdr = UI:CreateLabel(botCard, string.format("|cfffbbf24Auto-Loot Auktions-Queue (%d)|r |cff94a3b8(Gelootete Raid-Items landen automatisch hier):|r", #qList), 1, 1, 1, "GameFontHighlightSmall")
 			qHdr:SetPoint("TOPLEFT", botCard, "TOPLEFT", 10, -8)
 
-			local roster = self:GetCurrentGroupRoster()
+			if #qList > 0 then
+				local clrQBtn = UI:CreateButton(botCard, "Queue leeren", 94, 18, function()
+					PluribusRaidCommand.auctionQueue = {}
+					PluribusRaidCommand:UpdateAuctionQueueAlertButton()
+					refresh()
+				end)
+				clrQBtn:SetPoint("TOPRIGHT", botCard, "TOPRIGHT", -8, -5)
+			end
+
 			local scroll = UI:CreateScrollFrame(botCard, "PluribusCLMQuickAwardScroll", w - 14, botH - 34)
 			scroll:SetPoint("TOPLEFT", botCard, "TOPLEFT", 7, -26)
 			local sc = scroll.content
+			local sy = -2
+			local rowW = w - 38
+
+			for qi, qit in ipairs(qList) do
+				local row = UI:CreateListRow(sc, rowW, 28, qi)
+				row:SetPoint("TOPLEFT", sc, "TOPLEFT", 0, sy)
+				local lbl = UI:CreateLabel(row, string.format("%s |cff94a3b8(%s)|r", qit.itemLink or qit.itemName or "Item", qit.source or "Loot"), 1, 1, 1, "GameFontHighlightSmall")
+				lbl:SetPoint("LEFT", row, "LEFT", 8, 0)
+				lbl:SetWidth(rowW - 190)
+
+				local goBtn = UI:CreateButton(row, "Auktion starten", 104, 20, function()
+					draft.itemID = qit.itemID
+					draft.itemLink = qit.itemLink
+					draft.itemText = qit.itemName or ""
+					PluribusRaidCommand:StartCLMAuction(draft.itemText, draft.itemID, draft.itemLink, draft.minBid or "10", draft.duration or 45)
+					table.remove(PluribusRaidCommand.auctionQueue, qi)
+					PluribusRaidCommand:UpdateAuctionQueueAlertButton()
+					refresh()
+				end, true)
+				goBtn:SetPoint("RIGHT", row, "RIGHT", -32, 0)
+
+				local delBtn = UI:CreateButton(row, "X", 22, 20, function()
+					table.remove(PluribusRaidCommand.auctionQueue, qi)
+					PluribusRaidCommand:UpdateAuctionQueueAlertButton()
+					refresh()
+				end)
+				delBtn:SetPoint("RIGHT", row, "RIGHT", -6, 0)
+				sy = sy - 30
+			end
+
+			if #qList == 0 then
+				local em = UI:CreateLabel(sc, "Keine gelooteten Items in der Queue. Sobald im Raid seltene/epische Beute gelootet wird, erscheint sie hier & außerhalb des Kampfes ein Schnell-Button!", 0.68, 0.78, 0.88, "GameFontHighlightSmall")
+				em:SetPoint("TOPLEFT", sc, "TOPLEFT", 8, sy - 4)
+				em:SetWidth(rowW - 16)
+				sy = sy - 34
+			end
+
+			-- Quick Raider Selection Grid below queue
+			local rHdr = UI:CreateLabel(sc, "|cff38bdf8Schnellwahl Empfänger (1 Klick setzt Direkt-Vergabe):|r", 1, 1, 1, "GameFontHighlightSmall")
+			rHdr:SetPoint("TOPLEFT", sc, "TOPLEFT", 6, sy - 6)
+			sy = sy - 24
+			local roster = self:GetCurrentGroupRoster()
 			local cols = 3
 			local cellW = math.floor((w - 50) / cols)
-			local sy = -2
+			local startY = sy
 			for idx, m in ipairs(roster) do
 				local col = (idx - 1) % cols
 				local rIdx = math.floor((idx - 1) / cols)
@@ -2356,8 +2425,8 @@ function PluribusRaidCommand:RenderCLMInto(parent, width, height, onRefresh)
 					draft.directTarget = m.name
 					refresh()
 				end, targetName == m.name)
-				btn:SetPoint("TOPLEFT", sc, "TOPLEFT", col * cellW, -rIdx * 28)
-				sy = -(rIdx + 1) * 28
+				btn:SetPoint("TOPLEFT", sc, "TOPLEFT", col * cellW, startY - rIdx * 28)
+				sy = startY - (rIdx + 1) * 28
 			end
 			sc:SetHeight(math.max(botH - 42, math.abs(sy) + 12))
 		end
@@ -2502,10 +2571,163 @@ function PluribusRaidCommand:RenderCLMInto(parent, width, height, onRefresh)
 	end
 end
 
+-- ============================================================================
+-- AUTO-LOOT AUCTION QUEUE & OUT-OF-COMBAT FLOATING AUCTION BUTTON
+-- ============================================================================
+PluribusRaidCommand.auctionQueue = PluribusRaidCommand.auctionQueue or {}
+PluribusRaidCommand._recentLootKeys = PluribusRaidCommand._recentLootKeys or {}
+
+function PluribusRaidCommand:RemoveQueuedItemByName(itemName, itemID)
+	local q = self.auctionQueue or {}
+	for i = #q, 1, -1 do
+		if (itemID and q[i].itemID == itemID) or (itemName and q[i].itemName == itemName) then
+			table.remove(q, i)
+			break
+		end
+	end
+	self:UpdateAuctionQueueAlertButton()
+end
+
+function PluribusRaidCommand:EnqueueLootedItem(itemLink, itemID, itemName, quality, source)
+	if not itemLink and not itemID then return end
+	local iid = tonumber(itemID) or (itemLink and tonumber(tostring(itemLink):match("item:(%d+)")))
+	local name = itemName or (itemLink and tostring(itemLink):match("%[([^%]]+)%]")) or (iid and GetItemInfo and GetItemInfo(iid))
+	if not name or name == "" then return end
+	local qual = tonumber(quality)
+	if not qual and itemLink and GetItemInfo then
+		local _, _, q = GetItemInfo(itemLink)
+		qual = q
+	end
+	-- Default threshold: Rare (3) or Epic+ (4/5) in Raid/Party, or Epic+ (4/5) anywhere
+	local inRaidOrGroup = (IsInRaid and IsInRaid()) or (IsInGroup and IsInGroup())
+	local minQual = inRaidOrGroup and 3 or 4
+	if (qual or 0) < minQual then return end
+
+	local now = GetTime and GetTime() or 0
+	local dedupKey = tostring(iid or name)
+	if self._recentLootKeys[dedupKey] and (now - self._recentLootKeys[dedupKey]) < 8 then
+		return
+	end
+	self._recentLootKeys[dedupKey] = now
+
+	self.auctionQueue = self.auctionQueue or {}
+	table.insert(self.auctionQueue, {
+		itemID = iid,
+		itemLink = itemLink,
+		itemName = name,
+		quality = qual or 3,
+		source = source or (UnitExists and UnitExists("target") and UnitName("target")) or "Raid-Loot",
+		addedAt = time and time() or 0,
+	})
+	self:UpdateAuctionQueueAlertButton()
+end
+
+function PluribusRaidCommand:OpenAuctionWindowFromQueue()
+	self.clmSubTab = "auction"
+	local q = self.auctionQueue or {}
+	if q[1] then
+		self.clmAuctionDraft = self.clmAuctionDraft or {}
+		self.clmAuctionDraft.itemID = q[1].itemID
+		self.clmAuctionDraft.itemLink = q[1].itemLink
+		self.clmAuctionDraft.itemText = q[1].itemName or ""
+	end
+	if _G.PluribusMainFrame and _G.PluribusMainFrame.OpenToTab then
+		_G.PluribusMainFrame:OpenToTab("Raid & DBM")
+	elseif _G.PluribusMainFrame and _G.PluribusMainFrame.Show then
+		_G.PluribusMainFrame:Show()
+	end
+	if self.RefreshUI then self:RefreshUI() end
+end
+
+function PluribusRaidCommand:UpdateAuctionQueueAlertButton()
+	local q = self.auctionQueue or {}
+	local inCombat = InCombatLockdown and InCombatLockdown()
+	local btn = _G.PluribusRaidAuctionQueueBtn
+
+	if #q == 0 or inCombat then
+		if btn and btn:IsShown() then btn:Hide() end
+		return
+	end
+
+	if not btn then
+		local UI = _G.PluribusUIFramework
+		btn = CreateFrame("Frame", "PluribusRaidAuctionQueueBtn", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+		btn:SetSize(184, 34)
+		btn:SetPoint("TOP", UIParent, "TOP", 0, -110)
+		btn:SetFrameStrata("HIGH")
+		btn:SetClampedToScreen(true)
+		btn:SetMovable(true)
+		btn:EnableMouse(true)
+		btn:RegisterForDrag("LeftButton")
+		btn:SetScript("OnDragStart", btn.StartMoving)
+		btn:SetScript("OnDragStop", btn.StopMovingOrSizing)
+		if UI and UI.ApplyBackdrop then
+			UI:ApplyBackdrop(btn, 0.08, 0.06, 0.14, 0.96, 0.96, 0.74, 0.16, 1)
+		end
+		if UI and UI.MakeResizable then
+			UI:MakeResizable(btn, { minWidth = 148, minHeight = 28, maxWidth = 340, maxHeight = 64 })
+		end
+
+		local clickBtn = CreateFrame("Button", nil, btn)
+		clickBtn:SetPoint("TOPLEFT", 4, -4)
+		clickBtn:SetPoint("BOTTOMRIGHT", -16, 4)
+		clickBtn:SetScript("OnClick", function()
+			PluribusRaidCommand:OpenAuctionWindowFromQueue()
+		end)
+		local fs = clickBtn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+		fs:SetAllPoints(clickBtn)
+		fs:SetJustifyH("CENTER")
+		btn.label = fs
+	end
+
+	local nextName = q[1] and (q[1].itemName or "Loot") or "Loot"
+	if #nextName > 16 then nextName = nextName:sub(1, 15) .. ".." end
+	btn.label:SetText(string.format("|cffffd100Auktion (%d):|r |cffa335ee%s|r", #q, nextName))
+	btn:Show()
+end
+
 function PluribusRaidCommand:Initialize()
 	if self.initialized then return end
 	self.initialized = true
 	self:LoadConfig()
+
+	-- Auto-Loot Watcher + Out-of-Combat Floating Auction Button Controller
+	local lootWatch = CreateFrame("Frame")
+	lootWatch:RegisterEvent("LOOT_OPENED")
+	lootWatch:RegisterEvent("CHAT_MSG_LOOT")
+	lootWatch:RegisterEvent("PLAYER_REGEN_DISABLED")
+	lootWatch:RegisterEvent("PLAYER_REGEN_ENABLED")
+	lootWatch:SetScript("OnEvent", function(_, ev, msg)
+		if ev == "PLAYER_REGEN_DISABLED" or ev == "PLAYER_REGEN_ENABLED" then
+			PluribusRaidCommand:UpdateAuctionQueueAlertButton()
+		elseif ev == "LOOT_OPENED" then
+			local okN, rawNum = false, 0
+			if GetNumLootItems then okN, rawNum = pcall(GetNumLootItems) end
+			local num = (okN and tonumber(rawNum)) or 0
+			local src = "Boss-Loot"
+			if UnitExists and UnitName and UnitExists("target") then
+				local okU, uName = pcall(UnitName, "target")
+				if okU and type(uName) == "string" and uName ~= "" then src = uName end
+			end
+			for slot = 1, num do
+				local okL, link = false, nil
+				if GetLootSlotLink then okL, link = pcall(GetLootSlotLink, slot) end
+				if okL and link then
+					local name, quality
+					if GetLootSlotInfo then
+						local okI, _, n, _, _, q = pcall(GetLootSlotInfo, slot)
+						if okI then name, quality = n, q end
+					end
+					PluribusRaidCommand:EnqueueLootedItem(link, nil, name, quality, src)
+				end
+			end
+		elseif ev == "CHAT_MSG_LOOT" and type(msg) == "string" then
+			local link = msg:match("(|c%x+|Hitem:[^|]+|h%[[^%]]+%]|h|r)")
+			if link then
+				PluribusRaidCommand:EnqueueLootedItem(link, nil, nil, nil, "Gelootet")
+			end
+		end
+	end)
 
 	-- Taint-free Shift-Click item link support for Guild Marketplace & CLM Auction inputs
 	if hooksecurefunc and ChatEdit_InsertLink and not self._shiftLinkHooked then

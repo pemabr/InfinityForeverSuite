@@ -366,6 +366,10 @@ function PluribusHiveRestocker:AddOrUpdateItem(itemID, amount, opts)
 	return true
 end
 
+function PluribusHiveRestocker:SetTarget(itemID, amount, opts)
+	return self:AddOrUpdateItem(itemID, amount, opts)
+end
+
 function PluribusHiveRestocker:RemoveItem(itemID)
 	itemID = tonumber(itemID)
 	local prof = self:GetActiveProfile()
@@ -463,7 +467,15 @@ function PluribusHiveRestocker:RestockFromMerchant(manual)
 	local merchById = {}
 	local merchByName = {}
 	for i = 1, numMerch do
-		local name, _, price, quantity, numAvailable, isUsable = GetMerchantItemInfo(i)
+		local name, _, price, quantity, numAvailable, isUsable
+		if _G.PluribusUtils and _G.PluribusUtils.GetMerchantItemInfo then
+			name, _, price, quantity, numAvailable, isUsable = _G.PluribusUtils:GetMerchantItemInfo(i)
+		elseif C_MerchantFrame and C_MerchantFrame.GetItemInfo then
+			local info = C_MerchantFrame.GetItemInfo(i)
+			if info then name, price, quantity, numAvailable, isUsable = info.name, info.price, info.stackCount, info.numAvailable, info.isUsable end
+		elseif GetMerchantItemInfo then
+			name, _, price, quantity, numAvailable, isUsable = GetMerchantItemInfo(i)
+		end
 		local link = GetMerchantItemLink and GetMerchantItemLink(i)
 		local id = link and _G.PluribusUtils and _G.PluribusUtils:GetItemIDFromHyperlink(link)
 		if (not id) and GetMerchantItemID then
@@ -760,7 +772,7 @@ function PluribusHiveRestocker:CreateFrame()
 	local UI = _G.PluribusUIFramework
 	if not UI then return nil end
 
-	local f = UI:CreateFrame("PluribusConnoisseurRestockerFrame", UIParent, 790, 530, "Pluribus Connoisseur & Restocker", "Smart Essen/Trinken/Makros · Automatischer Händler- & Bank-Nachschub")
+	local f = UI:CreateFrame("PluribusConnoisseurRestockerFrame", UIParent, 790, 530, "Pluribus Connoisseur & Restocker", "Smart Essen/Trinken/Makros · Händler- & Bank-Nachschub")
 	f:SetPoint("CENTER")
 	f:Hide()
 
@@ -773,16 +785,15 @@ function PluribusHiveRestocker:CreateFrame()
 		setBtn:SetPoint("RIGHT", f.closeBtn, "LEFT", -6, 0)
 	end
 
-	-- 4 Main Tabs
+	-- 3 Main Tabs (Import/Export via /restock export | /restock import <Code>)
 	local tabBar = CreateFrame("Frame", nil, f)
 	tabBar:SetSize(766, 26)
 	tabBar:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -46)
 	f.tabs = {}
 	local tabDefs = {
-		{ key = "restocker",   label = "Restocker (Händler & Bank)", w = 200 },
-		{ key = "connoisseur", label = "Connoisseur (Essen & Makros)", w = 212 },
-		{ key = "presets",     label = "Klassen-Vorlagen & Händler", w = 198 },
-		{ key = "io",          label = "Import / Export", w = 140 },
+		{ key = "restocker",   label = "Restocker (Händler & Bank)", w = 220 },
+		{ key = "connoisseur", label = "Connoisseur (Essen & Makros)", w = 230 },
+		{ key = "presets",     label = "Klassen-Vorlagen & Händler", w = 216 },
 	}
 	local tx = 0
 	for _, td in ipairs(tabDefs) do
@@ -896,7 +907,7 @@ local function RenderRestockerTab(c, w)
 	local aLbl = UI:CreateLabel(addBar, "|cff4ade80+ Item hinzufügen:|r", 1, 1, 1, "GameFontHighlightSmall")
 	aLbl:SetPoint("LEFT", addBar, "LEFT", 8, 0)
 
-	local itemBox = UI:CreateInputBox(addBar, 250, 22)
+	local itemBox = UI:CreateInputBox(addBar, 250, 22, nil, "item")
 	itemBox:SetPoint("LEFT", aLbl, "RIGHT", 6, 0)
 	itemBox:SetText("")
 
@@ -1214,7 +1225,15 @@ local function RenderPresetsTab(c, w)
 	if rs.merchantOpen and GetMerchantNumItems then
 		local n = GetMerchantNumItems() or 0
 		for i = 1, math.min(n, 40) do
-			local name, tex, price, qty = GetMerchantItemInfo(i)
+			local name, tex, price, qty
+			if _G.PluribusUtils and _G.PluribusUtils.GetMerchantItemInfo then
+				name, tex, price, qty = _G.PluribusUtils:GetMerchantItemInfo(i)
+			elseif C_MerchantFrame and C_MerchantFrame.GetItemInfo then
+				local info = C_MerchantFrame.GetItemInfo(i)
+				if info then name, tex, price, qty = info.name, info.texture, info.price, info.stackCount end
+			elseif GetMerchantItemInfo then
+				name, tex, price, qty = GetMerchantItemInfo(i)
+			end
 			local link = GetMerchantItemLink and GetMerchantItemLink(i)
 			local id = link and _G.PluribusUtils and _G.PluribusUtils:GetItemIDFromHyperlink(link)
 			if name and id then
@@ -1243,49 +1262,64 @@ local function RenderPresetsTab(c, w)
 	return y
 end
 
-local function RenderIOTab(c, w)
+-- Command-only Import/Export modal (/restock export | /restock io)
+function PluribusHiveRestocker:OpenIOModal(importMode)
 	local UI = _G.PluribusUIFramework
-	local rs = PluribusHiveRestocker
-	local y = -4
+	if not UI then return end
+	local f = _G.PluribusRestockerIOModal
+	if not f then
+		f = UI:CreateFrame("PluribusRestockerIOModal", UIParent, 560, 290, "Restocker Profil Import / Export", "Profil-String kopieren oder einfügen (itemID=Menge,...)")
+		f:SetPoint("CENTER")
+		f:SetFrameStrata("DIALOG")
+		f:Hide()
 
-	local lbl = UI:CreateLabel(c, "|cff38bdf8Restocker Profil Export & Import:|r\nKopiere den Export-Code zum Teilen oder füge einen Code (itemID=Menge,...) ein:", 0.82, 0.90, 0.96, "GameFontHighlightSmall")
-	lbl:SetPoint("TOPLEFT", c, "TOPLEFT", 4, y)
-	lbl:SetWidth(w - 8)
-	y = y - 38
+		local card = UI:CreateCard(f, 536, 175)
+		card:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -46)
 
-	local card = UI:CreateCard(c, w, 170)
-	card:SetPoint("TOPLEFT", c, "TOPLEFT", 0, y)
+		local editBox = CreateFrame("EditBox", "PluribusRestockerIOEditBox", card)
+		editBox:SetMultiLine(true)
+		editBox:SetAutoFocus(false)
+		editBox:SetFontObject(ChatFontNormal)
+		editBox:SetPoint("TOPLEFT", card, "TOPLEFT", 10, -10)
+		editBox:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -10, 10)
+		editBox:SetScript("OnEscapePressed", function(selfB) selfB:ClearFocus(); f:Hide() end)
+		f.editBox = editBox
 
-	local editBox = CreateFrame("EditBox", "PluribusRestockerIOBox", card)
-	editBox:SetMultiLine(true)
-	editBox:SetAutoFocus(false)
-	editBox:SetFontObject(ChatFontNormal)
-	editBox:SetPoint("TOPLEFT", card, "TOPLEFT", 10, -10)
-	editBox:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -10, 10)
-	editBox:SetText(rs:ExportProfile())
-	editBox:SetScript("OnEscapePressed", function(selfB) selfB:ClearFocus() end)
-	y = y - 180
+		local impBtn = UI:CreateButton(f, "In aktives Profil importieren", 200, 26, function()
+			local cnt = PluribusHiveRestocker:ImportProfile(editBox:GetText())
+			UI:ShowNotification("|cff4ade80" .. tostring(cnt) .. " Restock-Regel(n) importiert!|r", 2.6)
+			f:Hide()
+			PluribusHiveRestocker:RefreshUI()
+		end, true)
+		impBtn:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 12, 14)
 
-	local impBtn = UI:CreateButton(c, "In aktives Profil importieren", 200, 26, function()
-		local cnt = rs:ImportProfile(editBox:GetText())
-		UI:ShowNotification("|cff4ade80" .. tostring(cnt) .. " Restock-Regel(n) importiert!|r", 2.6)
-	end, true)
-	impBtn:SetPoint("TOPLEFT", c, "TOPLEFT", 0, y)
+		local expBtn = UI:CreateButton(f, "Export laden & markieren", 190, 26, function()
+			editBox:SetText(PluribusHiveRestocker:ExportProfile())
+			editBox:SetFocus()
+			editBox:HighlightText()
+		end)
+		expBtn:SetPoint("LEFT", impBtn, "RIGHT", 8, 0)
+	end
 
-	local expBtn = UI:CreateButton(c, "Aktuelles Profil neu laden & markieren", 240, 26, function()
-		editBox:SetText(rs:ExportProfile())
-		editBox:SetFocus()
-		editBox:HighlightText()
-	end)
-	expBtn:SetPoint("LEFT", impBtn, "RIGHT", 8, 0)
-
-	return y - 40
+	if importMode then
+		f.editBox:SetText("")
+		f.editBox:SetFocus()
+	else
+		f.editBox:SetText(self:ExportProfile())
+		f.editBox:SetFocus()
+		f.editBox:HighlightText()
+	end
+	f:Show()
 end
 
 function PluribusHiveRestocker:RefreshUI()
 	local f = self.frame
 	local UI = _G.PluribusUIFramework
 	if not f or not f:IsVisible() or not UI then return end
+
+	if self.activeTab == "io" then
+		self.activeTab = "restocker"
+	end
 
 	for key, btn in pairs(f.tabs or {}) do
 		if key == self.activeTab then
@@ -1305,8 +1339,6 @@ function PluribusHiveRestocker:RefreshUI()
 		endY = RenderConnoisseurTab(c, w)
 	elseif self.activeTab == "presets" then
 		endY = RenderPresetsTab(c, w)
-	elseif self.activeTab == "io" then
-		endY = RenderIOTab(c, w)
 	end
 	c:SetHeight(math.max(410, math.abs(endY) + 20))
 end

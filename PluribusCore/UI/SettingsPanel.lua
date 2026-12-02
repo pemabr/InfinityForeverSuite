@@ -6,21 +6,17 @@
 PluribusSettingsPanel = {
 	categoryOrder = {
 		"General & UI",
+		"Navigation & Forever",
+		"Wirtschaft, AH & Steuer",
 		"HealBot & Decursive",
-		"Auctionator & AH",
-		"Guild Tax & Finanzamt",
-		"AtlasLoot & Drops",
+		"Raid, DBM & Cooldowns",
+		"Loot, Codex & AtlasLoot",
 		"Connoisseur & Restocker",
-		"Deadly Boss Mods (DBM)",
 		"Guild Roster Manager (GRM)",
-		"Forever Suite",
-		"Codex & Attunements",
-		"Raid Command & CLM",
 		"HiveMind Sharing",
 		"Alerts, SOS & LFG",
-		"Tooltips & Market",
+		"Tooltips & idTip",
 		"Modules & Data",
-		"Shortcuts & Guide",
 	},
 	currentCategory = "General & UI",
 	blizzardCategory = nil,
@@ -34,11 +30,11 @@ _G.PluribusSettingsPanel = PluribusSettingsPanel
 -- Optional external database & companion addons supported by Pluribus
 PluribusSettingsPanel.OPTIONAL_DATABASE_ADDONS = {
 	{
-		key = "PluribusWowheadDB",
-		name = "PluribusWowheadDB (Suite DB)",
-		desc = "Eigene Wowhead-Forever-Datenbank (Items, Quests, NPCs, Knoten, Zauber via tools/fetch_wowhead_db.py)",
-		addonNames = { "PluribusWowheadDB" },
-		globals = { "PluribusWowheadDB" },
+		key = "PluribusDB",
+		name = "PluribusDB (Suite DB)",
+		desc = "Eigene Warcraft-Forever-Datenbank (Items, Quests, NPCs, Knoten, Zauber, GearSim, Guides & DBM)",
+		addonNames = { "PluribusDB" },
+		globals = { "PluribusDB" },
 	},
 	{
 		key = "QuestieDB",
@@ -175,6 +171,9 @@ local function SetCfg(key, val)
 	end
 	if key == "showMinimapOrb" and _G.PluribusMinimapButton then
 		_G.PluribusMinimapButton:SetShown(val == true)
+	elseif (key == "showMinimapLootTracker" or key == "showMinimapCombatMeter" or key == "showMinimapRaidTools" or key == "showMinimapWayfinder")
+		and _G.PluribusUIFramework and _G.PluribusUIFramework.RefreshMinimapQuickButtons then
+		_G.PluribusUIFramework:RefreshMinimapQuickButtons()
 	elseif key == "uiScale" and _G.PluribusUIFramework and _G.PluribusUIFramework.SetUIScale then
 		_G.PluribusUIFramework:SetUIScale(val)
 	elseif key == "showCooldownOverlay" and _G.PluribusHiveUI and _G.PluribusHiveUI.RefreshCooldownOverlay then
@@ -515,29 +514,35 @@ function PluribusSettingsPanel:ShowCategory(shell, category)
 			PluribusSettingsPanel:ShowCategory(shell, category)
 		end)
 
+		local csBtn = UI:CreateButton(c, "Shortcuts & Befehle Cheat Sheet öffnen", 262, 24, function()
+			if UI and UI.OpenCheatSheet then UI:OpenCheatSheet() end
+		end, true)
+		csBtn:SetPoint("TOPLEFT", c, "TOPLEFT", 2, y)
+		y = y - 32
+
 		y = AddCheckboxRow(c, rowW, y, "Attach Side Tabs to Game Windows", "Adventure-Guide-style side tabs on Professions, Bags, Bank, Guild, AH & Quests", cfg.attachSideTabs ~= false, function(v)
 			SetCfg("attachSideTabs", v)
 		end)
-		y = AddCheckboxRow(c, rowW, y, "Show Minimap Orb (PLB)", "Quick launcher & live HiveMind status dot around the minimap", cfg.showMinimapOrb ~= false, function(v)
+		y = AddCheckboxRow(c, rowW, y, "Minimap Orb: Pluribus Hauptmenü (PLB)", "Haupt-Orb an der Minimap inkl. HiveMind-Statuspunkt", cfg.showMinimapOrb ~= false, function(v)
 			SetCfg("showMinimapOrb", v)
+		end)
+		y = AddCheckboxRow(c, rowW, y, "Minimap Button: Loot-Tracker & AtlasLoot", "Schnellzugriff auf den schwebenden Loot-Tracker (Links) und AtlasLoot (Rechts)", cfg.showMinimapLootTracker ~= false, function(v)
+			SetCfg("showMinimapLootTracker", v)
+		end)
+		y = AddCheckboxRow(c, rowW, y, "Minimap Button: Combat Meter (DPS/HPS)", "Schnellzugriff auf das DPS/HPS Meter (Links) und Reset (Rechts)", cfg.showMinimapCombatMeter ~= false, function(v)
+			SetCfg("showMinimapCombatMeter", v)
+		end)
+		y = AddCheckboxRow(c, rowW, y, "Minimap Button: Raid, DBM & Marker-Leiste", "Schnellzugriff auf DBM (Links), MRT Raid-Notiz (Rechts) und Marker-Leiste (Shift+Links)", cfg.showMinimapRaidTools ~= false, function(v)
+			SetCfg("showMinimapRaidTools", v)
+		end)
+		y = AddCheckboxRow(c, rowW, y, "Minimap Button: Kompass & Wayfinder", "Schnellzugriff auf Kompass-HUD (Links) und Forever Wayfinder (Rechts)", cfg.showMinimapWayfinder ~= false, function(v)
+			SetCfg("showMinimapWayfinder", v)
 		end)
 		y = AddCheckboxRow(c, rowW, y, "Class Colored Names", "Color guild and alt character names by WoW class", cfg.classColoredNames ~= false, function(v)
 			SetCfg("classColoredNames", v)
 		end)
 		y = AddCheckboxRow(c, rowW, y, "Unified Pluribus UI (Taschen, Bank & Gildenbank)", "Verwendet die einheitliche Pluribus-UI für Taschen, Bank und Gildenbank (jederzeit via 'Std' umschaltbar)", cfg.replaceNativeBags == true, function(v)
 			SetCfg("replaceNativeBags", v)
-		end)
-		y = AddCheckboxRow(c, rowW, y, "Pathfinder: Avoid High-Level Zones & Mobs", "Prefer roads, safe passes, flight paths & boats over dangerous high-level shortcuts", cfg.navAvoidHighLevel ~= false, function(v)
-			SetCfg("navAvoidHighLevel", v)
-		end)
-		y = AddCheckboxRow(c, rowW, y, "Pathfinder: Guild Mage Portals & Warlock Summons", "Include open-world online guild Mages (portals) & Warlocks (summons with 2-helper buffer) outside dungeons/raids", cfg.navUseGuildTransit ~= false, function(v)
-			SetCfg("navUseGuildTransit", v)
-		end)
-		y = AddCheckboxRow(c, rowW, y, "Pathfinder: ShortestPathForever-Bridge (falls installiert)", "Bindet ShortestPathForever automatisch als feines Terrain-Backend ein und synchronisiert Zielrouten", cfg.navUseSPFBridge ~= false, function(v)
-			SetCfg("navUseSPFBridge", v)
-		end)
-		y = AddCheckboxRow(c, rowW, y, "Pathfinder: Gilden-NavMesh lernen (0,8% + Innenräume/Höhlen)", "Speichert abgelaufene Pfade & Eingänge getrennt (Innen/Außen) und teilt verifizierte Wege mit der Gilde", cfg.navLearnMesh ~= false, function(v)
-			SetCfg("navLearnMesh", v)
 		end)
 		y = AddCheckboxRow(c, rowW, y, "Auto-Sell Gray Trash at Vendors", "Automatically sell Poor (gray) junk items when opening any merchant (hold Shift to skip)", cfg.autoSellJunk ~= false, function(v)
 			SetCfg("autoSellJunk", v)
@@ -685,7 +690,214 @@ function PluribusSettingsPanel:ShowCategory(shell, category)
 			end)
 		end
 
-	elseif category == "Auctionator & AH" then
+	elseif category == "Wirtschaft, AH & Steuer" then
+		local tax = _G.PluribusHiveTax
+		if tax and not tax.initialized and tax.Initialize then
+			pcall(tax.Initialize, tax)
+		end
+		local pol = tax and tax.GetPolicy and tax:GetPolicy() or nil
+
+		local taxHdr = UI:CreateLabel(c, "|cfffbbf24Finanzamt & Gildensteuer-Ordnung (Zahlung direkt an der Gildenbank)|r", 1, 1, 1, "GameFontNormal")
+		taxHdr:SetPoint("TOPLEFT", c, "TOPLEFT", 4, y)
+		y = y - 22
+
+		if not tax or not pol then
+			local errL = UI:CreateLabel(c, "|cfff87171Finanzamt-Modul nicht geladen. Bitte PluribusEconomy aktivieren.|r")
+			errL:SetPoint("TOPLEFT", c, "TOPLEFT", 6, y)
+			y = y - 28
+		else
+			local openTaxBtn = UI:CreateButton(c, "Finanzamt öffnen", 156, 24, function()
+				if _G.PluribusMainFrame and _G.PluribusMainFrame.OpenToTab then
+					_G.PluribusMainFrame.taxSubTab = "bescheid"
+					_G.PluribusMainFrame:OpenToTab("Guild Tax")
+				end
+			end, true)
+			openTaxBtn:SetPoint("TOPLEFT", c, "TOPLEFT", 2, y)
+
+			local syncPolBtn = UI:CreateButton(c, "Steuerordnung an Gilde syncen", 204, 24, function()
+				tax:BroadcastPolicy()
+				UI:ShowNotification("|cff4ade80Finanzamt-Steuerordnung an die Gilde synchronisiert!|r", 2.8)
+			end)
+			syncPolBtn:SetPoint("LEFT", openTaxBtn, "RIGHT", 6, 0)
+			y = y - 32
+
+			local function AddTaxSubHdr(title)
+				y = y - 4
+				local h = UI:CreateLabel(c, "|cff38bdf8" .. title .. "|r", 1, 1, 1, "GameFontNormalSmall")
+				h:SetPoint("TOPLEFT", c, "TOPLEFT", 4, y)
+				y = y - 18
+			end
+
+			-- 1. Steuertarif & Steuersätze
+			AddTaxSubHdr("1. Steuertarif & Steuersätze")
+			y = AddCheckboxRow(c, rowW, y, "Finanzamt & Steuererhebung aktivieren", "Berechnet fällige Steuern — Begleichung erfolgt per 1-Klick an der Gildenbank", pol.enabled ~= false, function(v)
+				tax:UpdatePolicy({ enabled = v }, true)
+			end)
+
+			y = AddChoiceRow(c, rowW, y, "Steuertarif-Modus", "Progressiv (4 Einkommensstufen) oder einheitliche Pauschale", {
+				{ label = "Progressiv", value = "progressive" },
+				{ label = "Pauschal", value = "flat" },
+			}, pol.tariffMode == "flat" and "flat" or "progressive", function(val)
+				tax:UpdatePolicy({ tariffMode = val }, true)
+				PluribusSettingsPanel:ShowCategory(shell, category)
+			end)
+
+			y = AddChoiceRow(c, rowW, y, "Basis-Einkommensteuer (ESt)", "Grundsatz (bei Progressiv: +0% / +5% / +10% / +15% je Stufe)", {
+				{ label = "0%", value = 0 },
+				{ label = "5%", value = 5 },
+				{ label = "10%", value = 10 },
+				{ label = "15%", value = 15 },
+				{ label = "20%", value = 20 },
+			}, tonumber(pol.ratePct) or 10, function(val)
+				tax:UpdatePolicy({ enabled = val > 0 or pol.enabled, ratePct = val }, true)
+				PluribusSettingsPanel:ShowCategory(shell, category)
+			end)
+
+			y = AddChoiceRow(c, rowW, y, "Gewerbe- / Umsatzsteuer (AH)", "Separater Steuersatz auf Auktionshaus-Verkaufserlöse", {
+				{ label = "0%", value = 0 },
+				{ label = "5%", value = 5 },
+				{ label = "10%", value = 10 },
+				{ label = "15%", value = 15 },
+				{ label = "19%", value = 19 },
+			}, tonumber(pol.ahRatePct) or 10, function(val)
+				tax:UpdatePolicy({ ahRatePct = val }, true)
+				PluribusSettingsPanel:ShowCategory(shell, category)
+			end)
+
+			y = AddChoiceRow(c, rowW, y, "Solidaritätszuschlag (Soli)", "Zusatzabgabe auf festgesetzte Einkommen- & Gewerbesteuer", {
+				{ label = "Aus", value = 0 },
+				{ label = "2.5%", value = 2.5 },
+				{ label = "5.5%", value = 5.5 },
+				{ label = "10%", value = 10 },
+			}, tonumber(pol.soliPct) or 5.5, function(val)
+				tax:UpdatePolicy({ soliPct = val }, true)
+				PluribusSettingsPanel:ShowCategory(shell, category)
+			end)
+
+			-- 2. Freibeträge & Werbungskosten
+			AddTaxSubHdr("2. Steuerfreibeträge & Werbungskosten")
+			y = AddChoiceRow(c, rowW, y, "Grundfreibetrag (steuerfrei)", "Einkommen bis zu diesem Betrag bleibt komplett steuerfrei", {
+				{ label = "0g", value = 0 },
+				{ label = "10g", value = 100000 },
+				{ label = "25g", value = 250000 },
+				{ label = "50g", value = 500000 },
+				{ label = "100g", value = 1000000 },
+			}, tonumber(pol.freibetragCopper) or 250000, function(val)
+				tax:UpdatePolicy({ freibetragCopper = val }, true)
+				PluribusSettingsPanel:ShowCategory(shell, category)
+			end)
+
+			y = AddChoiceRow(c, rowW, y, "Stufen-Freibetrag (Twink-Schutz)", "Charaktere bis einschließlich dieser Stufe sind einkommensteuerfrei", {
+				{ label = "Aus", value = 0 },
+				{ label = "Lvl 10", value = 10 },
+				{ label = "Lvl 20", value = 20 },
+				{ label = "Lvl 40", value = 40 },
+			}, tonumber(pol.minTaxLevel) or 20, function(val)
+				tax:UpdatePolicy({ minTaxLevel = val }, true)
+				PluribusSettingsPanel:ShowCategory(shell, category)
+			end)
+
+			y = AddChoiceRow(c, rowW, y, "Kleinbetragsgrenze (Bagatelle)", "Offene Beträge darunter gelten nicht als überfällig", {
+				{ label = "0g", value = 0 },
+				{ label = "50s", value = 5000 },
+				{ label = "1g", value = 10000 },
+				{ label = "5g", value = 50000 },
+			}, tonumber(pol.kleinbetragCopper) or 10000, function(val)
+				tax:UpdatePolicy({ kleinbetragCopper = val }, true)
+				PluribusSettingsPanel:ShowCategory(shell, category)
+			end)
+
+			y = AddCheckboxRow(c, rowW, y, "Werbungskosten automatisch absetzen", "Setzt Reparaturen, Flugrouten & Händlerbedarf steuermindernd ab", pol.deductExpenses ~= false, function(v)
+				tax:UpdatePolicy({ deductExpenses = v }, true)
+			end)
+
+			y = AddChoiceRow(c, rowW, y, "Werbungskosten-Abzugsquote", "Anteil der absetzbaren Betriebsausgaben am steuerpflichtigen Einkommen", {
+				{ label = "50%", value = 50 },
+				{ label = "75%", value = 75 },
+				{ label = "100%", value = 100 },
+			}, tonumber(pol.deductExpensePct) or 100, function(val)
+				tax:UpdatePolicy({ deductExpensePct = val }, true)
+				PluribusSettingsPanel:ShowCategory(shell, category)
+			end)
+
+			-- 3. Sondersteuern (Haustiersteuer, Luxussteuer, Säumniszuschlag)
+			AddTaxSubHdr("3. Sondersteuern (Haustiersteuer, Luxus & Säumnis)")
+			y = AddCheckboxRow(c, rowW, y, "Haustiersteuer aktivieren", "Wöchentliche Abgabe für Jäger-/Hexer-Begleiter & Haustiere im Inventar", pol.petTaxEnabled == true, function(v)
+				tax:UpdatePolicy({ petTaxEnabled = v }, true)
+				PluribusSettingsPanel:ShowCategory(shell, category)
+			end)
+
+			y = AddChoiceRow(c, rowW, y, "Haustiersteuer (pro Woche)", "Wöchentliche Pauschale bei erkanntem Begleiter / Haustier", {
+				{ label = "50s", value = 5000 },
+				{ label = "1g", value = 10000 },
+				{ label = "2g", value = 20000 },
+				{ label = "5g", value = 50000 },
+			}, tonumber(pol.petTaxWeeklyCopper) or 10000, function(val)
+				tax:UpdatePolicy({ petTaxWeeklyCopper = val }, true)
+				PluribusSettingsPanel:ShowCategory(shell, category)
+			end)
+
+			y = AddChoiceRow(c, rowW, y, "Reittier- & Luxussteuer (pro Woche)", "Optionale wöchentliche Luxusabgabe ab erlerntem Reiten (Lvl 40+)", {
+				{ label = "Aus", value = 0 },
+				{ label = "1g", value = 10000 },
+				{ label = "2g", value = 20000 },
+				{ label = "5g", value = 50000 },
+			}, tonumber(pol.luxuryTaxWeeklyCopper) or 0, function(val)
+				tax:UpdatePolicy({ luxuryTaxWeeklyCopper = val }, true)
+				PluribusSettingsPanel:ShowCategory(shell, category)
+			end)
+
+			y = AddChoiceRow(c, rowW, y, "Säumniszuschlag (Verzug > 7 Tage)", "Wöchentlicher Aufschlag auf unbezahlte Restschulden über der Schwelle", {
+				{ label = "Aus", value = 0 },
+				{ label = "5%", value = 5 },
+				{ label = "10%", value = 10 },
+			}, tonumber(pol.lateFeePct) or 5, function(val)
+				tax:UpdatePolicy({ lateFeePct = val }, true)
+				PluribusSettingsPanel:ShowCategory(shell, category)
+			end)
+
+			y = AddChoiceRow(c, rowW, y, "Überfällig-Schwelle", "Ab dieser offenen Schuld wechselt der Stempel auf ÜBERFÄLLIG", {
+				{ label = "5g", value = 50000 },
+				{ label = "10g", value = 100000 },
+				{ label = "25g", value = 250000 },
+				{ label = "50g", value = 500000 },
+			}, tonumber(pol.overdueThresholdCopper) or 100000, function(val)
+				tax:UpdatePolicy({ overdueThresholdCopper = val }, true)
+				PluribusSettingsPanel:ShowCategory(shell, category)
+			end)
+
+			-- 4. Steuerquellen, Steuerfahndung & Bank-Leiste
+			AddTaxSubHdr("4. Steuerquellen, Steuerfahndung & Gildenbank-Leiste")
+			y = AddCheckboxRow(c, rowW, y, "Loot-Gold besteuern", "Erfasst gelootete Münzen automatisch für den Steuerbescheid", pol.taxLootGold ~= false, function(v)
+				tax:UpdatePolicy({ taxLootGold = v }, true)
+			end)
+
+			y = AddCheckboxRow(c, rowW, y, "Quest-Belohnungen besteuern", "Erfasst Quest-Goldbelohnungen automatisch", pol.taxQuestGold ~= false, function(v)
+				tax:UpdatePolicy({ taxQuestGold = v }, true)
+			end)
+
+			y = AddCheckboxRow(c, rowW, y, "Auktionshaus-Verkäufe besteuern (GewSt)", "Erfasst Gold-Einnahmen aus AH-Verkaufspost zum AH-Steuersatz", pol.taxAuctionSales ~= false, function(v)
+				tax:UpdatePolicy({ taxAuctionSales = v }, true)
+			end)
+
+			y = AddCheckboxRow(c, rowW, y, "Händler-Verkäufe besteuern", "Erfasst Verkäufe an NPC-Händler", pol.taxVendorSales == true, function(v)
+				tax:UpdatePolicy({ taxVendorSales = v }, true)
+			end)
+
+			y = AddCheckboxRow(c, rowW, y, "Steuerfahndung (Offline-Goldprüfung)", "Markiert unerklärte Goldsprünge (>= 5g) zwischen Logout & Login", pol.evasionCheck ~= false, function(v)
+				tax:UpdatePolicy({ evasionCheck = v }, true)
+			end)
+
+			y = AddCheckboxRow(c, rowW, y, "Gildenbank-Steuerleiste anzeigen", "Zeigt den 1-Klick 'Steuern zahlen'-Balken direkt an der Gildenbank", pol.showGuildBankBar ~= false, function(v)
+				tax:UpdatePolicy({ showGuildBankBar = v }, false)
+			end)
+		end
+
+		y = y - 8
+		local ahHdr = UI:CreateLabel(c, "|cff38bdf8Auctionator & Auktionshaus|r", 1, 1, 1, "GameFontNormal")
+		ahHdr:SetPoint("TOPLEFT", c, "TOPLEFT", 4, y)
+		y = y - 22
+
 		local auc = _G.PluribusHiveAuctionator
 		local adb = auc and auc.GetDB and auc:GetDB() or nil
 		if not adb then
@@ -783,65 +995,7 @@ function PluribusSettingsPanel:ShowCategory(shell, category)
 			y = y - 36
 		end
 
-	elseif category == "Guild Tax & Finanzamt" then
-		local tax = _G.PluribusHiveTax
-		if tax and not tax.initialized and tax.Initialize then
-			pcall(tax.Initialize, tax)
-		end
-		local pol = tax and tax.GetPolicy and tax:GetPolicy() or nil
-		if not tax or not pol then
-			local errL = UI:CreateLabel(c, "|cfff87171Gildensteuer- & Finanzamt-Modul nicht geladen. Bitte PluribusEconomy aktivieren.|r")
-			errL:SetPoint("TOPLEFT", c, "TOPLEFT", 6, y)
-			y = y - 28
-		else
-			local openTaxBtn = UI:CreateButton(c, "Finanzamt & Cashflow öffnen", 196, 26, function()
-				if _G.PluribusMainFrame and _G.PluribusMainFrame.OpenToTab then
-					_G.PluribusMainFrame.taxSubTab = "cashflow"
-					_G.PluribusMainFrame:OpenToTab("Guild Tax")
-				end
-			end, true)
-			openTaxBtn:SetPoint("TOPLEFT", c, "TOPLEFT", 2, y)
-
-			local owedBtn = UI:CreateButton(c, "Offene Steuern anzeigen", 162, 26, function()
-				local owed = (tax.GetBalanceDue and tax:GetBalanceDue()) or 0
-				UI:ShowNotification("|cfffbbf24Aktuelle Gildensteuer-Schuld:|r " .. PluribusUtils:FormatGold(owed), 3.0)
-			end)
-			owedBtn:SetPoint("LEFT", openTaxBtn, "RIGHT", 6, 0)
-			y = y - 36
-
-			y = AddCheckboxRow(c, rowW, y, "Gildensteuer-Erfassung aktivieren", "Berechnet fällige Gildensteuern — Bezahlung erfolgt direkt in die Gildenbank (kein Eintreib-Charakter nötig)", pol.enabled ~= false, function(v)
-				tax:UpdatePolicy({ enabled = v }, true)
-			end)
-
-			y = AddChoiceRow(c, rowW, y, "Gildensteuersatz (%)", "Prozentsatz der besteuerten Einnahmen für die Gildenbank", {
-				{ label = "0%", value = 0 },
-				{ label = "5%", value = 5 },
-				{ label = "10%", value = 10 },
-				{ label = "15%", value = 15 },
-				{ label = "20%", value = 20 },
-			}, tonumber(pol.ratePct) or 10, function(val)
-				tax:UpdatePolicy({ enabled = val > 0, ratePct = val }, true)
-				PluribusSettingsPanel:ShowCategory(shell, category)
-			end)
-
-			y = AddCheckboxRow(c, rowW, y, "Loot-Gold besteuern", "Erfasst gelootetes Gold automatisch für Gildensteuer & Finanzamt", pol.taxLootGold ~= false, function(v)
-				tax:UpdatePolicy({ taxLootGold = v }, true)
-			end)
-
-			y = AddCheckboxRow(c, rowW, y, "Quest-Belohnungen besteuern", "Erfasst Quest-Goldbelohnungen automatisch", pol.taxQuestGold ~= false, function(v)
-				tax:UpdatePolicy({ taxQuestGold = v }, true)
-			end)
-
-			y = AddCheckboxRow(c, rowW, y, "Auktionshaus-Verkäufe besteuern", "Erfasst Gold-Einnahmen aus AH-Verkaufspost", pol.taxAuctionSales == true, function(v)
-				tax:UpdatePolicy({ taxAuctionSales = v }, true)
-			end)
-
-			y = AddCheckboxRow(c, rowW, y, "Händler-Verkäufe besteuern", "Erfasst Verkäufe an NPC-Händler", pol.taxVendorSales == true, function(v)
-				tax:UpdatePolicy({ taxVendorSales = v }, true)
-			end)
-		end
-
-	elseif category == "AtlasLoot & Drops" then
+	elseif category == "Loot, Codex & AtlasLoot" then
 		local al = _G.PluribusHiveAtlasLoot
 		local adb = al and al.GetDB and al:GetDB() or nil
 		if not adb then
@@ -849,16 +1003,16 @@ function PluribusSettingsPanel:ShowCategory(shell, category)
 			errL:SetPoint("TOPLEFT", c, "TOPLEFT", 6, y)
 			y = y - 28
 		else
-			local openAlBtn = UI:CreateButton(c, "AtlasLoot Browser öffnen (/atlasloot)", 246, 26, function()
+			local openAlBtn = UI:CreateButton(c, "AtlasLoot öffnen", 142, 24, function()
 				al:Open()
 			end, true)
 			openAlBtn:SetPoint("TOPLEFT", c, "TOPLEFT", 2, y)
 
-			local openWlBtn = UI:CreateButton(c, "* Wunschlisten öffnen", 168, 26, function()
+			local openWlBtn = UI:CreateButton(c, "Wunschlisten", 116, 24, function()
 				al:Open("wishlist")
 			end)
-			openWlBtn:SetPoint("LEFT", openAlBtn, "RIGHT", 8, 0)
-			y = y - 34
+			openWlBtn:SetPoint("LEFT", openAlBtn, "RIGHT", 6, 0)
+			y = y - 32
 
 			y = AddCheckboxRow(c, rowW, y, "Aktuelle Instanz automatisch auswählen", "Springt beim Öffnen in einem Dungeon/Raid direkt zur passenden Loottabelle", adb.prefs.autoSelectInstance ~= false, function(v)
 				adb.prefs.autoSelectInstance = v
@@ -896,8 +1050,39 @@ function PluribusSettingsPanel:ShowCategory(shell, category)
 				SetCfg("showTooltipAtlasLoot", v)
 			end)
 
-			y = AddCheckboxRow(c, rowW, y, "Tooltip: * Wunschlisten-Markierung anzeigen", "Zeigt an, auf welcher deiner AtlasLoot-Wunschlisten das Item steht", cfg.showTooltipWishlist ~= false, function(v)
+			y = AddCheckboxRow(c, rowW, y, "Tooltip: Wunschlisten-Markierung anzeigen", "Zeigt an, auf welcher deiner AtlasLoot-Wunschlisten das Item steht", cfg.showTooltipWishlist ~= false, function(v)
 				SetCfg("showTooltipWishlist", v)
+			end)
+		end
+
+		local cx = _G.PluribusCodex
+		if cx and not cx.initialized and cx.Initialize then
+			pcall(cx.Initialize, cx)
+		end
+		if cx and cx.config then
+			y = y - 8
+			local cxHdr = UI:CreateLabel(c, "|cff38bdf8Codex, Attunements & Dungeon Journal|r", 1, 1, 1, "GameFontNormal")
+			cxHdr:SetPoint("TOPLEFT", c, "TOPLEFT", 4, y)
+			y = y - 22
+
+			local ccfg = cx.config
+			y = AddCheckboxRow(c, rowW, y, "Einstimmungs-Fortschritt mit Gilde synchronisieren", "Teilt MC, BWL, Onyxia, Naxxramas & Schlüssel-Status live über das Hive-Netzwerk", ccfg.autoSyncGuild ~= false, function(v)
+				ccfg.autoSyncGuild = v; cx:SaveConfig()
+				if v then cx:BroadcastMyAttunements() end
+			end)
+
+			y = AddCheckboxRow(c, rowW, y, "Abschluss-Benachrichtigungen für Einstimmungen", "Meldet abgeschlossene Attunement-Schritte im Chat/Toast", ccfg.announceComplete ~= false, function(v)
+				ccfg.announceComplete = v; cx:SaveConfig()
+			end)
+
+			y = AddChoiceRow(c, rowW, y, "Dungeon Journal Rollen-Filter", "Standard-Taktikfilter für Bosse (Tank / Heiler / DPS)", {
+				{ label = "Alle", value = "ALL" },
+				{ label = "Tank", value = "TANK" },
+				{ label = "Heiler", value = "HEALER" },
+				{ label = "DPS", value = "DPS" },
+			}, ccfg.showRoleTips or "ALL", function(val)
+				ccfg.showRoleTips = val; cx:SaveConfig()
+				PluribusSettingsPanel:ShowCategory(shell, category)
 			end)
 		end
 
@@ -974,74 +1159,213 @@ function PluribusSettingsPanel:ShowCategory(shell, category)
 			end)
 		end
 
-	elseif category == "Deadly Boss Mods (DBM)" then
+	elseif category == "Raid, DBM & Cooldowns" then
 		local dbm = _G.PluribusHiveDBM
 		local ddb = dbm and dbm.GetDB and dbm:GetDB() or nil
+		local dbmHdr = UI:CreateLabel(c, "|cfffbbf24Deadly Boss Mods (DBM) & Mob-Warnungen|r", 1, 1, 1, "GameFontNormal")
+		dbmHdr:SetPoint("TOPLEFT", c, "TOPLEFT", 4, y)
+		y = y - 22
+
 		if not ddb then
-			local errL = UI:CreateLabel(c, "|cfff87171DBM-Modul ist noch nicht initialisiert.|r")
+			local errL = UI:CreateLabel(c, "|cfff87171DBM-Modul ist noch nicht initialisiert. Bitte PluribusRaid aktivieren.|r")
 			errL:SetPoint("TOPLEFT", c, "TOPLEFT", 6, y)
 			y = y - 28
 		else
-			local openDbmBtn = UI:CreateButton(c, "DBM Boss-Module (/dbm)", 208, 26, function()
-				dbm:Open("bosses")
+			local sUrgBtn = UI:CreateButton(c, "Ton testen: DRINGEND", 150, 24, function()
+				dbm:PlayAlertSound("urgent", 3, true)
+				dbm:ShowSpecialWarning("TEST-ALARM: DRINGENDE FÄHIGKEIT!", "special", false, 3, "urgent")
 			end, true)
-			openDbmBtn:SetPoint("TOPLEFT", c, "TOPLEFT", 2, y)
+			sUrgBtn:SetPoint("TOPLEFT", c, "TOPLEFT", 2, y)
 
-			local testDbmBtn = UI:CreateButton(c, "Test-Modus (/dbm test)", 144, 26, function()
-				dbm:RunTestMode()
+			local sImpBtn = UI:CreateButton(c, "Ton testen: WICHTIG", 142, 24, function()
+				dbm:PlayAlertSound("interrupt", 2, true)
+				dbm:ShowSpecialWarning("TEST-WARNUNG: WICHTIGE FÄHIGKEIT!", "interrupt", false, 2, "interrupt")
 			end)
-			testDbmBtn:SetPoint("LEFT", openDbmBtn, "RIGHT", 6, 0)
+			sImpBtn:SetPoint("LEFT", sUrgBtn, "RIGHT", 6, 0)
 
-			local moveBtn = UI:CreateButton(c, dbm.anchorsUnlocked and "Anker sperren" or "Anker bewegen", 118, 26, function()
+			local moveBtn = UI:CreateButton(c, dbm.anchorsUnlocked and "Anker sperren" or "Anker bewegen", 118, 24, function()
 				dbm:SetAnchorsUnlocked(not dbm.anchorsUnlocked)
 				PluribusSettingsPanel:ShowCategory(shell, category)
 			end)
-			moveBtn:SetPoint("LEFT", testDbmBtn, "RIGHT", 6, 0)
-			y = y - 34
+			moveBtn:SetPoint("LEFT", sImpBtn, "RIGHT", 6, 0)
+			y = y - 32
 
-			y = AddCheckboxRow(c, rowW, y, "Pluribus DBM Boss-Module aktivieren", "Aktiviert alle Forever Raid-, Weltboss-, Dungeon- & PvP-Timer", ddb.prefs.enabled ~= false, function(v)
+			y = AddCheckboxRow(c, rowW, y, "Pluribus DBM aktivieren", "Aktiviert alle Python-generierten Forever Raid-, Dungeon-, Mob- & PvP-Timer", ddb.prefs.enabled ~= false, function(v)
 				ddb.prefs.enabled = v
 			end)
-
-			y = AddCheckboxRow(c, rowW, y, "Normale Gegner & Dungeon-Trash Zauberwarnungen", "Zeigt Cast-Timer, Unterbrechen-, AoE-, Flucht- & Wutanfall-Warnungen für normale Mobs & Dungeon-Trash", ddb.prefs.trackNormalEnemies ~= false, function(v)
+			y = AddCheckboxRow(c, rowW, y, "Alle Mobs mit Fähigkeiten warnen", "Zeigt Unterbrechen-, AoE-, Flucht- & Wutanfall-Warnungen für Open-World-Mobs, Elites & Dungeon-Trash", ddb.prefs.trackNormalEnemies ~= false, function(v)
 				ddb.prefs.trackNormalEnemies = v
 			end)
-
+			y = AddCheckboxRow(c, rowW, y, "Alle Zauber von Ziel/Fokus als Timer-Balken", "Zeigt Cast-Timer auch ohne Ton-Spam bei Info-Zaubern", ddb.prefs.trackAllEnemyCasts ~= false, function(v)
+				ddb.prefs.trackAllEnemyCasts = v
+			end)
+			y = AddCheckboxRow(c, rowW, y, "Gegner-Buffs warnen (Wutanfall, Raserei, Reflexion)", "Meldet gefährliche Gegner-Buffs direkt beim Auftreten", ddb.prefs.trackEnemyBuffs ~= false, function(v)
+				ddb.prefs.trackEnemyBuffs = v
+			end)
 			y = AddCheckboxRow(c, rowW, y, "Spezialwarnungen & Bildschirmrand-Blitz", "Zentrierte Warnungen für Unterbrechen, Ausweichen, Bomben & Phasenwechsel", ddb.prefs.specialWarnings ~= false, function(v)
-				ddb.prefs.specialWarnings = v
-				ddb.prefs.screenFlash = v
+				ddb.prefs.specialWarnings = v; ddb.prefs.screenFlash = v
 			end)
-
+			y = AddCheckboxRow(c, rowW, y, "Warntöne bei wichtigen & dringenden Fähigkeiten", "Spielt akustische Warnungen ab (ohne Spam bei normalen Zaubern)", ddb.prefs.soundAlerts ~= false, function(v)
+				ddb.prefs.soundAlerts = v
+			end)
+			y = AddCheckboxRow(c, rowW, y, "Ton nur bei WICHTIGEN & DRINGENDEN Fähigkeiten", "Verhindert Ton-Spam bei gewöhnlichen Standard-Zaubern", ddb.prefs.soundOnlyImportant ~= false, function(v)
+				ddb.prefs.soundOnlyImportant = v
+			end)
+			y = AddChoiceRow(c, rowW, y, "DBM Audio-Kanal", "Audio-Kanal für dringende Warntöne", {
+				{ label = "Master", value = "Master" },
+				{ label = "SFX",    value = "SFX" },
+				{ label = "Dialog", value = "Dialog" },
+			}, ddb.prefs.soundChannel or "Master", function(val)
+				ddb.prefs.soundChannel = val
+				PluribusSettingsPanel:ShowCategory(shell, category)
+			end)
 			y = AddCheckboxRow(c, rowW, y, "HUGE Timer-Hervorhebung (<= 5s) & Countdown", "Vergrößert ablaufende Timer automatisch mit 5-4-3-2-1 Countdown-Tönen", ddb.prefs.emphasizeHuge ~= false, function(v)
-				ddb.prefs.emphasizeHuge = v
-				ddb.prefs.audioCountdown = v
+				ddb.prefs.emphasizeHuge = v; ddb.prefs.audioCountdown = v
 			end)
-
-			y = AddCheckboxRow(c, rowW, y, "Automatisches Abstands-Radar (/range)", "Öffnet das Range-Radar automatisch bei Spread-Bossen (C'Thun, Geddon, KT...)", ddb.prefs.autoRangeCheck ~= false, function(v)
+			y = AddCheckboxRow(c, rowW, y, "Automatisches Abstands-Radar", "Öffnet das Range-Radar automatisch bei Spread-Begegnungen", ddb.prefs.autoRangeCheck ~= false, function(v)
 				ddb.prefs.autoRangeCheck = v
 			end)
-
 			y = AddCheckboxRow(c, rowW, y, "Boss-Lebensbalken & InfoFrame anzeigen", "Zeigt Boss-HP%, Kampfzeit, Überlebende & Heiler-Mana im Kampf", ddb.prefs.showBossHP ~= false, function(v)
-				ddb.prefs.showBossHP = v
-				ddb.prefs.showInfoFrame = v
+				ddb.prefs.showBossHP = v; ddb.prefs.showInfoFrame = v
 			end)
-
 			y = AddCheckboxRow(c, rowW, y, "Automatische Flüster-Antwort im Bosskampf", "Antwortet automatisch mit Boss-Name & aktuellem HP-Stand bei Whispers im Kampf", ddb.prefs.autoWhisperReply ~= false, function(v)
 				ddb.prefs.autoWhisperReply = v
 			end)
-
 			y = AddCheckboxRow(c, rowW, y, "Bomben-Callout (/say) & Totenkopf-Markierung", "Meldet Lebende Bombe, Brennendes Adrenalin & Injektion automatisch im /say", ddb.prefs.sayOnBomb ~= false, function(v)
-				ddb.prefs.sayOnBomb = v
-				ddb.prefs.autoMarkBomb = v
+				ddb.prefs.sayOnBomb = v; ddb.prefs.autoMarkBomb = v
 			end)
-
-			y = AddCheckboxRow(c, rowW, y, "DBM-PvP Schlachtfeld-Timer (AB / AV / WSG)", "Zeigt Basis-, Turm-, Friedhof- & Start-Countdowns in Schlachtfeldern", ddb.prefs.pvpTimers ~= false, function(v)
+			y = AddCheckboxRow(c, rowW, y, "DBM-PvP Schlachtfeld-Timer & Cinematics überspringen", "Schlachtfeld-Timer (AB/AV/WSG) aktivieren", ddb.prefs.pvpTimers ~= false, function(v)
 				ddb.prefs.pvpTimers = v
 			end)
-
+			y = AddCheckboxRow(c, rowW, y, "Neue Mob-Fähigkeiten für DataDump mitschneiden", "Speichert unbekannte Mob-Zauber automatisch für das Python-Skript", ddb.prefs.recordToDataDump ~= false, function(v)
+				ddb.prefs.recordToDataDump = v
+			end)
 			y = AddCheckboxRow(c, rowW, y, "Zwischensequenzen in Raids automatisch überspringen", "Überspringt bekannte Raid-Cinematics automatisch", ddb.prefs.skipRaidCinematics == true, function(v)
 				ddb.prefs.skipRaidCinematics = v
 			end)
+		end
+
+		-- Raid Tools, MRT Note & CLM (merged from sparse Raid Command & CLM category + Alerts)
+		y = y - 8
+		local rcHdr = UI:CreateLabel(c, "|cff38bdf8Raid-Notiz (MRT), Marker-Leiste & CLM / DKP|r", 1, 1, 1, "GameFontNormal")
+		rcHdr:SetPoint("TOPLEFT", c, "TOPLEFT", 4, y)
+		y = y - 22
+
+		y = AddCheckboxRow(c, rowW, y, "Schwebende Raid-Cooldown-Leiste anzeigen", "Kompaktes On-Screen Overlay für ausgewählte Raid- & Gilden-Cooldowns", cfg.showCooldownOverlay ~= false, function(v)
+			SetCfg("showCooldownOverlay", v)
+		end)
+		y = AddCheckboxRow(c, rowW, y, "Gruppen- & Raid-Marker-Leiste automatisch anzeigen", "Zeigt Zielsymbole, Welt-Pins, Pull-Timer & Ready-Check in Gruppe/Raid", cfg.showRaidMarkerBar ~= false, function(v)
+			SetCfg("showRaidMarkerBar", v)
+		end)
+		y = AddCheckboxRow(c, rowW, y, "Ready-Check Buff- & Haltbarkeits-Inspektor automatisch öffnen", "Zeigt aktive/fehlende Buffs, Fläschchen & Haltbarkeit bei Bereitschaftscheck", cfg.autoShowReadyCheck ~= false, function(v)
+			SetCfg("autoShowReadyCheck", v)
+		end)
+
+		local rc = _G.PluribusRaidCommand
+		if rc and not rc.initialized and rc.Initialize then
+			pcall(rc.Initialize, rc)
+		end
+		if rc and rc.config then
+			local rcfg = rc.config
+			y = AddCheckboxRow(c, rowW, y, "Schwebende Raid-Notiz (MRT Overlay) anzeigen", "Zeigt die synchronisierte Raid-Notiz mit {skull}/{cross}-Symbolen auf dem Bildschirm", rcfg.showNoteOverlay == true, function(v)
+				rcfg.showNoteOverlay = v; rc:SaveConfig(); rc:RefreshNoteOverlay()
+			end)
+			y = AddCheckboxRow(c, rowW, y, "Raid-Notiz Position sperren", "Verhindert versehentliches Verschieben der MRT Raid-Notiz im Kampf", rcfg.noteLocked == true, function(v)
+				rcfg.noteLocked = v; rc:SaveConfig()
+			end)
+			y = AddChoiceRow(c, rowW, y, "CLM Standard Boss-Kill DKP Bonus", "Punkte bei 1-Klick Boss-Kill-Vergabe (inkl. Standby-Bank)", {
+				{ label = "10 DKP", value = 10 },
+				{ label = "15 DKP", value = 15 },
+				{ label = "25 DKP", value = 25 },
+				{ label = "50 DKP", value = 50 },
+			}, tonumber(rcfg.clmBossBonus) or 15, function(val)
+				rcfg.clmBossBonus = val; rc:SaveConfig()
+				PluribusSettingsPanel:ShowCategory(shell, category)
+			end)
+			y = AddChoiceRow(c, rowW, y, "CLM Pünktlichkeits-Bonus (On-Time)", "Punkte für rechtzeitige Raid-Anwesenheit", {
+				{ label = "5 DKP", value = 5 },
+				{ label = "10 DKP", value = 10 },
+				{ label = "20 DKP", value = 20 },
+			}, tonumber(rcfg.clmOnTimeBonus) or 10, function(val)
+				rcfg.clmOnTimeBonus = val; rc:SaveConfig()
+				PluribusSettingsPanel:ShowCategory(shell, category)
+			end)
+		end
+
+		-- Moved On-Screen Raid Cooldowns Selection Menu (removed from MainFrame!)
+		local cdMod = _G.PluribusHiveCooldowns
+		if cdMod and cdMod.CATALOG then
+			y = y - 8
+			local cdHdr = UI:CreateLabel(c, "|cff4ade80Raid-Cooldowns On-Screen Auswahl-Menü|r", 1, 1, 1, "GameFontNormal")
+			cdHdr:SetPoint("TOPLEFT", c, "TOPLEFT", 4, y)
+			y = y - 24
+
+			local curScope = (cdMod.GetScope and cdMod:GetScope()) or "ALL"
+			y = AddChoiceRow(c, rowW, y, "Cooldown-Filter (Scope)", "Zeige Cooldowns nur aus deiner Gruppe, der Gilde oder alle", {
+				{ label = "Gruppe", value = "GROUP" },
+				{ label = "Gilde",  value = "GUILD" },
+				{ label = "Alle",   value = "ALL" },
+			}, curScope, function(val)
+				cdMod:SetScope(val)
+				PluribusSettingsPanel:ShowCategory(shell, category)
+			end)
+
+			local pCard = UI:CreateCard(c, rowW, 38)
+			pCard:SetPoint("TOPLEFT", c, "TOPLEFT", 2, y)
+			local px = 8
+			for _, pr in ipairs({
+				{ id = "RAID",      label = "Raid-Standard", w = 102 },
+				{ id = "TANK_HEAL", label = "Tank & Heiler", w = 100 },
+				{ id = "ALL",       label = "Alle an",       w = 66 },
+				{ id = "NONE",      label = "Alle aus",      w = 68 },
+			}) do
+				local pb = UI:CreateButton(pCard, pr.label, pr.w, 22, function()
+					cdMod:ApplyPreset(pr.id)
+					PluribusSettingsPanel:ShowCategory(shell, category)
+				end)
+				pb:SetPoint("LEFT", pCard, "LEFT", px, 0)
+				px = px + pr.w + 6
+			end
+			local prevBtn = UI:CreateButton(pCard, "Vorschau", 72, 22, function()
+				if cdMod.TriggerPreviewCooldowns then cdMod:TriggerPreviewCooldowns() end
+			end, true)
+			prevBtn:SetPoint("RIGHT", pCard, "RIGHT", -8, 0)
+			y = y - 46
+
+			local catOrder = {
+				{ id = "BREZ",      title = "Battle Rez & Raid-Rettung" },
+				{ id = "DEFENSIVE", title = "Tank & Defensive Cooldowns" },
+				{ id = "UTILITY",   title = "Heiler & Raid-Utility" },
+				{ id = "OFFENSIVE", title = "Offensive Raid-Cooldowns" },
+				{ id = "INTERRUPT", title = "Unterbrechungen & CC" },
+			}
+			local halfColW = math.floor(rowW / 2)
+			for _, cat in ipairs(catOrder) do
+				local catItems = {}
+				for _, item in ipairs(cdMod.CATALOG) do
+					if item.category == cat.id then table.insert(catItems, item) end
+				end
+				if #catItems > 0 then
+					local sh = UI:CreateLabel(c, "|cfffbbf24" .. cat.title .. "|r", nil, nil, nil, "GameFontHighlightSmall")
+					sh:SetPoint("TOPLEFT", c, "TOPLEFT", 6, y)
+					y = y - 18
+
+					local rows = math.ceil(#catItems / 2)
+					for idx, item in ipairs(catItems) do
+						local col = (idx - 1) % 2
+						local rowIdx = math.floor((idx - 1) / 2)
+						local _, _, _, hex = UI:GetClassColor(item.class)
+						local disp = cdMod:GetDisplayName(item)
+						local cdText = PluribusUtils:FormatTime(item.cd)
+						local lblText = string.format("%s%s|r |cff94a3b8(%s)|r", hex, disp, cdText)
+						local cb = UI:CreateCheckbox(c, lblText, cdMod:IsSpellSelected(item.key), function(checked)
+							cdMod:SetSpellSelected(item.key, checked)
+						end)
+						cb:SetPoint("TOPLEFT", c, "TOPLEFT", col * halfColW + 4, y - rowIdx * 24)
+					end
+					y = y - rows * 24 - 8
+				end
+			end
 		end
 
 	elseif category == "Guild Roster Manager (GRM)" then
@@ -1118,40 +1442,38 @@ function PluribusSettingsPanel:ShowCategory(shell, category)
 			end)
 		end
 
-	elseif category == "Forever Suite" then
+	elseif category == "Navigation & Forever" then
+		y = AddCheckboxRow(c, rowW, y, "Pathfinder: High-Level Zonen & Mobs meiden", "Bevorzugt sichere Straßen, Pässe, Flugpunkte & Boote statt gefährlicher Abkürzungen", cfg.navAvoidHighLevel ~= false, function(v)
+			SetCfg("navAvoidHighLevel", v)
+		end)
+		y = AddCheckboxRow(c, rowW, y, "Pathfinder: Gilden-Magier Portale & Hexer-Summons", "Berücksichtigt Online-Magier & Hexer der Gilde außerhalb von Instanzen", cfg.navUseGuildTransit ~= false, function(v)
+			SetCfg("navUseGuildTransit", v)
+		end)
+		y = AddCheckboxRow(c, rowW, y, "Blizzard nativen Gruppen-Kartenpin überschreiben (Standard: AUS)", "Nur aktivieren, falls der Pathfinder zusätzlich deinen gruppen-sichtbaren Blizzard-Kartenpin verschieben soll", cfg.syncNativeBlizzardWaypoint == true, function(v)
+			SetCfg("syncNativeBlizzardWaypoint", v)
+		end)
+		y = AddCheckboxRow(c, rowW, y, "ShortestPathForever-Bridge aktivieren (falls installiert)", "Nutzt ShortestPathForever automatisch als hochauflösendes Terrain-Backend neben dem Pluribus NavMesh", cfg.navUseSPFBridge ~= false, function(v)
+			SetCfg("navUseSPFBridge", v)
+			PluribusSettingsPanel:ShowCategory(shell, category)
+		end)
+		y = AddCheckboxRow(c, rowW, y, "Gilden-NavMesh: 0,8% Raster inkl. Innenraum-/Höhlentrennung", "Lernt begehbare Bergpfade, Türen & Höhleneingänge getrennt (Innen/Außen) und teilt sie per HiveMind", cfg.navLearnMesh ~= false, function(v)
+			SetCfg("navLearnMesh", v)
+		end)
+
 		local fe = _G.PluribusHiveForever
 		if fe and not fe.initialized and fe.Initialize then
 			pcall(fe.Initialize, fe)
 		end
-		if not fe or not fe.config then
-			local errL = UI:CreateLabel(c, "|cfff87171Forever Suite ist noch nicht initialisiert. Bitte PluribusNavigation aktivieren.|r")
-			errL:SetPoint("TOPLEFT", c, "TOPLEFT", 6, y)
-			y = y - 28
-		else
+		if fe and fe.config then
 			local fcfg = fe.config
-			local b1 = UI:CreateButton(c, "Shortest Path", 102, 26, function() fe:Open("shortestpath") end, true)
-			b1:SetPoint("TOPLEFT", c, "TOPLEFT", 2, y)
-			local b2 = UI:CreateButton(c, "SkillUp 1-300", 98, 26, function() fe:Open("skillup") end)
-			b2:SetPoint("LEFT", b1, "RIGHT", 5, 0)
-			local b3 = UI:CreateButton(c, "Adventure", 86, 26, function() fe:Open("adventure") end)
-			b3:SetPoint("LEFT", b2, "RIGHT", 5, 0)
-			local b4 = UI:CreateButton(c, "GearQuest", 86, 26, function() fe:Open("gearquest") end)
-			b4:SetPoint("LEFT", b3, "RIGHT", 5, 0)
-			local b5 = UI:CreateButton(c, "Gathering", 86, 26, function() fe:Open("gathering") end)
-			b5:SetPoint("LEFT", b4, "RIGHT", 5, 0)
-			y = y - 34
-
 			y = AddCheckboxRow(c, rowW, y, "ForeverCore Unified Tracker anzeigen", "Zeigt aktive Shortest-Path-Schritte, Schiffs-Countdown, GearQuest-Jagden & Kapitel", fcfg.showTracker ~= false, function(v)
 				fcfg.showTracker = v; fe:SaveConfig(); fe:UpdateTracker()
 			end)
 			y = AddCheckboxRow(c, rowW, y, "Tracker-Position sperren", "Verhindert versehentliches Verschieben des ForeverCore Trackers", fcfg.trackerLocked == true, function(v)
 				fcfg.trackerLocked = v; fe:SaveConfig()
 			end)
-			y = AddCheckboxRow(c, rowW, y, "Weltkarte Alt+Klick Routenplaner (Shortest Path)", "Alt+Klick navigiert per Pluribus Pathfinder, Alt+Shift+Klick speichert privaten Pin (Strg+Klick bleibt für Gruppen-Pin frei)", fcfg.worldMapShiftClick ~= false, function(v)
+			y = AddCheckboxRow(c, rowW, y, "Weltkarte Alt+Klick Routenplaner (Shortest Path)", "Alt+Klick navigiert per Pluribus Pathfinder, Alt+Shift+Klick speichert privaten Pin", fcfg.worldMapShiftClick ~= false, function(v)
 				fcfg.worldMapShiftClick = v; fe:SaveConfig()
-			end)
-			y = AddCheckboxRow(c, rowW, y, "Blizzard nativen Gruppen-Kartenpin überschreiben (Standard: AUS)", "Nur aktivieren, falls der Pathfinder zusätzlich deinen gruppen-sichtbaren Blizzard-Kartenpin verschieben soll", cfg.syncNativeBlizzardWaypoint == true, function(v)
-				SetCfg("syncNativeBlizzardWaypoint", v)
 			end)
 			y = AddCheckboxRow(c, rowW, y, "Schiff- & Zeppelin-Abfahrtsalarm (12s)", "Warnt mit Sound & Benachrichtigung kurz bevor ein synchronisiertes Boot/Zeppelin ablegt", fcfg.dockArrivalAlert ~= false, function(v)
 				fcfg.dockArrivalAlert = v; fe:SaveConfig()
@@ -1165,144 +1487,35 @@ function PluribusSettingsPanel:ShowCategory(shell, category)
 			y = AddCheckboxRow(c, rowW, y, "Gathering Guide: Ruhiger Kartenmodus (Calm Map)", "Blendet irrelevante Niedrig-Skill-Knoten aus, damit deine Farm-Karte übersichtlich bleibt", fcfg.calmMapMode == true, function(v)
 				fe:ToggleCalmMapMode(v)
 			end)
-			y = AddCheckboxRow(c, rowW, y, "ShortestPathForever-Bridge aktivieren (falls installiert)", "Nutzt ShortestPathForever automatisch als hochauflösendes Terrain-Backend neben dem Pluribus NavMesh", cfg.navUseSPFBridge ~= false, function(v)
-				SetCfg("navUseSPFBridge", v)
-				PluribusSettingsPanel:ShowCategory(shell, category)
-			end)
-			y = AddCheckboxRow(c, rowW, y, "Gilden-NavMesh: 0,8% Raster inkl. Innenraum-/Höhlentrennung", "Lernt begehbare Bergpfade, Türen & Höhleneingänge getrennt (Innen/Außen) und teilt sie per HiveMind", cfg.navLearnMesh ~= false, function(v)
-				SetCfg("navLearnMesh", v)
-			end)
-
-			if _G.PluribusHiveTerrainMesh and _G.PluribusHiveTerrainMesh.GetBackendStatus then
-				local st = _G.PluribusHiveTerrainMesh:GetBackendStatus()
-				local spfTxt = st.spfLoaded
-					and ("|cff4ade80Online (" .. tostring(st.spfMode) .. ")|r")
-					or (st.spfInstalled and "|cfffbbf24Installiert (Deaktiviert)|r" or "|cff94a3b8Nicht installiert (Built-in aktiv)|r")
-				local infoCard = UI:CreateCard(c, rowW, 56)
-				infoCard:SetPoint("TOPLEFT", c, "TOPLEFT", 2, y)
-				local l1 = UI:CreateLabel(infoCard, string.format("|cff38bdf8Pathfinder-Status:|r %d feste Knoten · %d Barrieren · Gilden-Mesh: %d Zellen (%d Innen, %d Kanten)",
-					st.totalStaticNodes or 0, st.staticBarriers or 0, st.learnedCells or 0, st.indoorCells or 0, st.learnedEdges or 0),
-					0.94, 0.96, 1.0, "GameFontHighlightSmall")
-				l1:SetPoint("TOPLEFT", infoCard, "TOPLEFT", 10, -8)
-				l1:SetWidth(rowW - 20)
-				if l1.SetWordWrap then l1:SetWordWrap(false) end
-				local l2 = UI:CreateLabel(infoCard, "ShortestPathForever-Bridge: " .. spfTxt .. "  |cff94a3b8(Raster: " .. tostring(st.cellSizePct or 0.8) .. "%)|r",
-					0.85, 0.90, 0.96, "GameFontHighlightSmall")
-				l2:SetPoint("TOPLEFT", infoCard, "TOPLEFT", 10, -30)
-				l2:SetWidth(rowW - 20)
-				if l2.SetWordWrap then l2:SetWordWrap(false) end
-				y = y - 62
-			end
 		end
 
-	elseif category == "Codex & Attunements" then
-		local cx = _G.PluribusCodex
-		if cx and not cx.initialized and cx.Initialize then
-			pcall(cx.Initialize, cx)
-		end
-		if not cx or not cx.config then
-			local errL = UI:CreateLabel(c, "|cfff87171Pluribus Codex ist noch nicht initialisiert. Bitte PluribusLoot aktivieren.|r")
-			errL:SetPoint("TOPLEFT", c, "TOPLEFT", 6, y)
-			y = y - 28
-		else
-			local ccfg = cx.config
-			local b1 = UI:CreateButton(c, "Einstimmungen (/attune)", 140, 26, function() cx:Open("attune") end, true)
-			b1:SetPoint("TOPLEFT", c, "TOPLEFT", 2, y)
-			local b2 = UI:CreateButton(c, "Dungeon Journal", 114, 26, function() cx:Open("journal") end)
-			b2:SetPoint("LEFT", b1, "RIGHT", 6, 0)
-			local b3 = UI:CreateButton(c, "Instanz-Atlas", 102, 26, function() cx:Open("atlas") end)
-			b3:SetPoint("LEFT", b2, "RIGHT", 6, 0)
-			local b4 = UI:CreateButton(c, "Gilden-Matrix", 104, 26, function() cx:Open("guild") end)
-			b4:SetPoint("LEFT", b3, "RIGHT", 6, 0)
-			y = y - 34
-
-			y = AddCheckboxRow(c, rowW, y, "Einstimmungs-Fortschritt mit Gilde synchronisieren", "Teilt MC, BWL, Onyxia, Naxxramas & Schlüssel-Status live über das Hive-Netzwerk", ccfg.autoSyncGuild ~= false, function(v)
-				ccfg.autoSyncGuild = v; cx:SaveConfig()
-				if v then cx:BroadcastMyAttunements() end
-			end)
-
-			y = AddCheckboxRow(c, rowW, y, "Abschluss-Benachrichtigungen für Einstimmungen", "Meldet abgeschlossene Attunement-Schritte im Chat/Toast", ccfg.announceComplete ~= false, function(v)
-				ccfg.announceComplete = v; cx:SaveConfig()
-			end)
-
-			y = AddChoiceRow(c, rowW, y, "Dungeon Journal Rollen-Filter", "Standard-Taktikfilter für Bosse (Tank / Heiler / DPS)", {
-				{ label = "Alle", value = "ALL" },
-				{ label = "Tank", value = "TANK" },
-				{ label = "Heiler", value = "HEALER" },
-				{ label = "DPS", value = "DPS" },
-			}, ccfg.showRoleTips or "ALL", function(val)
-				ccfg.showRoleTips = val; cx:SaveConfig()
-				PluribusSettingsPanel:ShowCategory(shell, category)
-			end)
-
-			local qBtn = UI:CreateButton(c, "Questie Radar", 148, 24, function()
-				if _G.PluribusQuestieUI and _G.PluribusQuestieUI.Toggle then _G.PluribusQuestieUI:Toggle() end
-			end)
-			qBtn:SetPoint("TOPLEFT", c, "TOPLEFT", 2, y - 4)
-			local gBtn = UI:CreateButton(c, "GatherMate / Sammel-Atlas", 168, 24, function()
-				if _G.PluribusGatherUI and _G.PluribusGatherUI.Toggle then _G.PluribusGatherUI:Toggle() end
-			end)
-			gBtn:SetPoint("LEFT", qBtn, "RIGHT", 6, 0)
-			local gpBtn = UI:CreateButton(c, "Gather Path Routen", 144, 24, function()
-				if _G.PluribusGatherPathUI and _G.PluribusGatherPathUI.Toggle then _G.PluribusGatherPathUI:Toggle() end
-			end)
-			gpBtn:SetPoint("LEFT", gBtn, "RIGHT", 6, 0)
-			y = y - 38
-		end
-
-	elseif category == "Raid Command & CLM" then
-		local rc = _G.PluribusRaidCommand
-		if rc and not rc.initialized and rc.Initialize then
-			pcall(rc.Initialize, rc)
-		end
-		if not rc or not rc.config then
-			local errL = UI:CreateLabel(c, "|cfff87171Pluribus Raid Command ist noch nicht initialisiert. Bitte PluribusRaid aktivieren.|r")
-			errL:SetPoint("TOPLEFT", c, "TOPLEFT", 6, y)
-			y = y - 28
-		else
-			local rcfg = rc.config
-			local b1 = UI:CreateButton(c, "Raid-Notiz", 82, 26, function() rc:Open("note") end, true)
-			b1:SetPoint("TOPLEFT", c, "TOPLEFT", 2, y)
-			local b2 = UI:CreateButton(c, "Consumables", 94, 26, function() rc:Open("consumables") end, true)
-			b2:SetPoint("LEFT", b1, "RIGHT", 4, 0)
-			local b3 = UI:CreateButton(c, "Buff-Check", 78, 26, function() rc:Open("inspect") end)
-			b3:SetPoint("LEFT", b2, "RIGHT", 4, 0)
-			local b4 = UI:CreateButton(c, "Handel", 64, 26, function() rc:Open("exchange") end)
-			b4:SetPoint("LEFT", b3, "RIGHT", 4, 0)
-			local b5 = UI:CreateButton(c, "CLM / DKP", 74, 26, function() rc:Open("clm") end)
-			b5:SetPoint("LEFT", b4, "RIGHT", 4, 0)
-			local b6 = UI:CreateButton(c, "DPS Meter", 78, 26, function()
-				if _G.PluribusCombatMeter and _G.PluribusCombatMeter.Toggle then _G.PluribusCombatMeter:Toggle() end
-			end)
-			b6:SetPoint("LEFT", b5, "RIGHT", 4, 0)
-			y = y - 34
-
-			y = AddCheckboxRow(c, rowW, y, "Schwebende Raid-Notiz (MRT Overlay) anzeigen", "Zeigt die synchronisierte Raid-Notiz mit {skull}/{cross}-Symbolen auf dem Bildschirm", rcfg.showNoteOverlay == true, function(v)
-				rcfg.showNoteOverlay = v; rc:SaveConfig(); rc:RefreshNoteOverlay()
-			end)
-
-			y = AddCheckboxRow(c, rowW, y, "Raid-Notiz Position sperren", "Verhindert versehentliches Verschieben der MRT Raid-Notiz im Kampf", rcfg.noteLocked == true, function(v)
-				rcfg.noteLocked = v; rc:SaveConfig()
-			end)
-
-			y = AddChoiceRow(c, rowW, y, "CLM Standard Boss-Kill DKP Bonus", "Punkte bei 1-Klick Boss-Kill-Vergabe (inkl. Standby-Bank)", {
-				{ label = "10 DKP", value = 10 },
-				{ label = "15 DKP", value = 15 },
-				{ label = "25 DKP", value = 25 },
-				{ label = "50 DKP", value = 50 },
-			}, tonumber(rcfg.clmBossBonus) or 15, function(val)
-				rcfg.clmBossBonus = val; rc:SaveConfig()
-				PluribusSettingsPanel:ShowCategory(shell, category)
-			end)
-
-			y = AddChoiceRow(c, rowW, y, "CLM Pünktlichkeits-Bonus (On-Time)", "Punkte für rechtzeitige Raid-Anwesenheit", {
-				{ label = "5 DKP", value = 5 },
-				{ label = "10 DKP", value = 10 },
-				{ label = "20 DKP", value = 20 },
-			}, tonumber(rcfg.clmOnTimeBonus) or 10, function(val)
-				rcfg.clmOnTimeBonus = val; rc:SaveConfig()
-				PluribusSettingsPanel:ShowCategory(shell, category)
-			end)
+		if _G.PluribusHiveTerrainMesh and _G.PluribusHiveTerrainMesh.GetBackendStatus then
+			local st = _G.PluribusHiveTerrainMesh:GetBackendStatus()
+			local spfTxt = st.spfLoaded
+				and ("|cff4ade80Online (" .. tostring(st.spfMode) .. ")|r")
+				or (st.spfInstalled and "|cfffbbf24Installiert (Deaktiviert)|r" or "|cff94a3b8Nicht installiert (Built-in aktiv)|r")
+			local navTxt = (st.extractedNavZones and st.extractedNavZones > 0)
+				and string.format("|cff4ade80Aktiv (%d Zonen, %d Polygone, %d Portale, %s)|r", st.extractedNavZones, st.extractedNavPolys or st.extractedNavNodes or 0, st.extractedNavPortals or 0, tostring(st.extractedNavSource or "map"))
+				or "|cff94a3b8Nicht extrahiert (python tools/fetch_wowhead_db.py --wow-dir <Pfad>)|r"
+			local infoCard = UI:CreateCard(c, rowW, 76)
+			infoCard:SetPoint("TOPLEFT", c, "TOPLEFT", 2, y)
+			local l1 = UI:CreateLabel(infoCard, string.format("|cff38bdf8Pathfinder-Status:|r %d feste Knoten | %d Barrieren | Gilden-Mesh: %d Zellen (%d Innen, %d Kanten)",
+				st.totalStaticNodes or 0, st.staticBarriers or 0, st.learnedCells or 0, st.indoorCells or 0, st.learnedEdges or 0),
+				0.94, 0.96, 1.0, "GameFontHighlightSmall")
+			l1:SetPoint("TOPLEFT", infoCard, "TOPLEFT", 10, -8)
+			l1:SetWidth(rowW - 20)
+			if l1.SetWordWrap then l1:SetWordWrap(false) end
+			local l2 = UI:CreateLabel(infoCard, "WoW-Map-NavMesh: " .. navTxt,
+				0.85, 0.90, 0.96, "GameFontHighlightSmall")
+			l2:SetPoint("TOPLEFT", infoCard, "TOPLEFT", 10, -28)
+			l2:SetWidth(rowW - 20)
+			if l2.SetWordWrap then l2:SetWordWrap(false) end
+			local l3 = UI:CreateLabel(infoCard, "ShortestPathForever-Bridge: " .. spfTxt .. "  |cff94a3b8(Raster: " .. tostring(st.cellSizePct or 0.8) .. "%)|r",
+				0.85, 0.90, 0.96, "GameFontHighlightSmall")
+			l3:SetPoint("TOPLEFT", infoCard, "TOPLEFT", 10, -48)
+			l3:SetWidth(rowW - 20)
+			if l3.SetWordWrap then l3:SetWordWrap(false) end
+			y = y - 82
 		end
 
 	elseif category == "HiveMind Sharing" then
@@ -1385,23 +1598,11 @@ function PluribusSettingsPanel:ShowCategory(shell, category)
 			SetCfg("mentionSoundEnabled", v)
 		end)
 
-		y = AddCheckboxRow(c, rowW, y, "Show Draggable Guild Cooldown Strip", "Display a compact live bar overlay for your selected Raid & Guild cooldowns (/cdconfig)", cfg.showCooldownOverlay ~= false, function(v)
-			SetCfg("showCooldownOverlay", v)
-		end)
-
-		y = AddCheckboxRow(c, rowW, y, "Auto-Show Group & Raid Marker Bar", "Display floating Raid Target Icons, World Pins, Pull Timer & Ready Check bar in Party/Raid (/markerbar)", cfg.showRaidMarkerBar ~= false, function(v)
-			SetCfg("showRaidMarkerBar", v)
-		end)
-
-		y = AddCheckboxRow(c, rowW, y, "Auto-Open Ready Check Buff & Durability Inspector", "Show active/missing buffs, consumables & armor durability % on Ready Check (/readycheck)", cfg.autoShowReadyCheck ~= false, function(v)
-			SetCfg("autoShowReadyCheck", v)
-		end)
-
 		y = AddCheckboxRow(c, rowW, y, "Enable Suite Toast Notifications", "Show clean auto-fading notices for auctions, syncs, and reminders", cfg.enableNotifications ~= false, function(v)
 			SetCfg("enableNotifications", v)
 		end)
 
-	elseif category == "Tooltips & Market" then
+	elseif category == "Tooltips & idTip" then
 		y = AddCheckboxRow(c, rowW, y, "Enable Enhanced Item Tooltips", "Master switch for all Pluribus tooltip information", cfg.showTooltips ~= false, function(v)
 			SetCfg("showTooltips", v)
 		end)
@@ -1420,9 +1621,6 @@ function PluribusSettingsPanel:ShowCategory(shell, category)
 		y = AddCheckboxRow(c, rowW, y, "Show Hive / Wowhead Game DB Source", "Display cached drop/craft source and trigger silent P2P lookup on miss", cfg.showTooltipGameDB ~= false, function(v)
 			SetCfg("showTooltipGameDB", v)
 		end)
-		y = AddCheckboxRow(c, rowW, y, "Auto-Full-Scan Auction House on Open (20m CD)", "Runs a full AH scan automatically when opening the AH (max once per 20 minutes)", cfg.autoScanAH ~= false, function(v)
-			SetCfg("autoScanAH", v)
-		end)
 
 		-- idTip Entity Inspector granular toggles
 		y = AddCheckboxRow(c, rowW, y, "idTip: IDs in Tooltips anzeigen (Master-Schalter)", "Zeigt ItemID, SpellID, NPC-ID, Verzauberungs-ID & IconID in allen Tooltips", cfg.showIdTip ~= false, function(v)
@@ -1431,57 +1629,25 @@ function PluribusSettingsPanel:ShowCategory(shell, category)
 		y = AddCheckboxRow(c, rowW, y, "idTip: Item-ID, ItemLevel, Stapel & Icon-ID", "Blendet technische Item-Metadaten direkt unten im Item-Tooltip ein", cfg.showIdTipItem ~= false, function(v)
 			SetCfg("showIdTipItem", v); SetCfg("showIdTipIcon", v); SetCfg("showIdTipEnchant", v)
 		end)
-		y = AddCheckboxRow(c, rowW, y, "idTip: Zauber- & Aura-IDs (Buffs / Debuffs / Spells)", "Zeigt SpellID + PluribusWowheadDB-Hinweis bei Zaubern und Auren", cfg.showIdTipSpell ~= false, function(v)
+		y = AddCheckboxRow(c, rowW, y, "idTip: Zauber- & Aura-IDs (Buffs / Debuffs / Spells)", "Zeigt SpellID + PluribusDB-Hinweis bei Zaubern und Auren", cfg.showIdTipSpell ~= false, function(v)
 			SetCfg("showIdTipSpell", v)
 		end)
 		y = AddCheckboxRow(c, rowW, y, "idTip: NPC- & Kreaturen-IDs im Einheiten-Tooltip", "Zeigt die exakte NPC-ID aus der GUID für Quests, Bosse & Wowhead-Abfragen", cfg.showIdTipNpc ~= false, function(v)
 			SetCfg("showIdTipNpc", v)
 		end)
 
-		-- Sharpie's Gear Judge Loot Tracker & Finanzamt Quick Controls
-		local ltBtn = UI:CreateButton(c, "Loot-Tracker öffnen (/loottracker)", 196, 24, function()
-			local gj = _G.PluribusGearAdvisor or _G.PluribusHiveGearJudge
-			if gj and gj.ToggleLootTracker then gj:ToggleLootTracker() end
-		end, true)
-		ltBtn:SetPoint("TOPLEFT", c, "TOPLEFT", 2, y - 4)
-
-		local finBtn = UI:CreateButton(c, "Finanzamt / Cashflow (/finanzamt)", 196, 24, function()
-			if _G.PluribusMainFrame and _G.PluribusMainFrame.OpenToTab then
-				_G.PluribusMainFrame.taxSubTab = "cashflow"
-				_G.PluribusMainFrame:OpenToTab("Guild Tax")
-			end
-		end)
-		finBtn:SetPoint("LEFT", ltBtn, "RIGHT", 8, 0)
-		y = y - 36
-
 	elseif category == "Modules & Data" then
 		y = AddOptionalDatabasesCard(c, rowW, y, shell, category)
 
-		y = AddCheckboxRow(c, rowW, y, "Enable Distributed Hive Compute Mesh", "Split leveling & farming guide math across idle guildmates with strict zero-lag caps", cfg.computeEnabled ~= false, function(v)
-			SetCfg("computeEnabled", v)
-		end)
-
-		y = AddChoiceRow(c, rowW, y, "Hive Compute CPU Slice Cap (Zero-Lag)", "Maximum milliseconds per 10Hz frame slice when computing guild guides", {
-			{ label = "0.8ms", value = 0.8 },
-			{ label = "1.5ms", value = 1.5 },
-			{ label = "3.0ms", value = 3.0 },
-		}, tonumber(cfg.computeBudgetMs) or 1.5, function(v)
-			SetCfg("computeBudgetMs", v)
-			PluribusSettingsPanel:ShowCategory(shell, category)
-		end)
-
-		y = AddChoiceRow(c, rowW, y, "Minimum FPS Guard", "Automatically pause distributed compute whenever client FPS drops below:", {
-			{ label = "30 FPS", value = 30 },
-			{ label = "45 FPS", value = 45 },
-			{ label = "60 FPS", value = 60 },
-		}, tonumber(cfg.computeMinFps) or 45, function(v)
-			SetCfg("computeMinFps", v)
-			PluribusSettingsPanel:ShowCategory(shell, category)
-		end)
-
-		y = AddCheckboxRow(c, rowW, y, "Pause Compute Inside Dungeons & Raids", "Always suspend background guide math during combat and inside instances", cfg.computePauseInInstances ~= false, function(v)
-			SetCfg("computePauseInInstances", v)
-		end)
+		local dd = _G.PluribusHiveDataDump and _G.PluribusHiveDataDump.GetDumpDB and _G.PluribusHiveDataDump:GetDumpDB() or nil
+		if dd then
+			y = AddCheckboxRow(c, rowW, y, "DataDump: Welt-Daten automatisch mitschreiben", "Erfasst Items, NPCs, Quests, Drops, Rezepte & Mob-Fähigkeiten passiv für SavedVariables", dd.autoCollect ~= false, function(v)
+				dd.autoCollect = v
+			end)
+			y = AddCheckboxRow(c, rowW, y, "DataDump: Automatischer P2P-Client-Sync (Gilde/Gruppe)", "Synchronisiert gesammelte Welt-Daten automatisch mit anderen Pluribus-Clients", dd.autoSync ~= false, function(v)
+				dd.autoSync = v
+			end)
+		end
 
 		y = AddCheckboxRow(c, rowW, y, "Enable Combat Analytics", "Track real-time DPS/HPS/encounter segments (taint-safe, zero CLEU)", cfg.enableAnalytics ~= false, function(v)
 			SetCfg("enableAnalytics", v)
@@ -1489,65 +1655,42 @@ function PluribusSettingsPanel:ShowCategory(shell, category)
 		y = AddCheckboxRow(c, rowW, y, "Enable Passive Data Collector", "Record quest, drop, and gather node sightings for your guild", cfg.enableDataCollector ~= false, function(v)
 			SetCfg("enableDataCollector", v)
 		end)
-
-		y = AddCheckboxRow(c, rowW, y, "Error Logger: Auch Fehler externer Addons erfassen", "Standardmäßig protokolliert /plberrors nur Pluribus-Fehler; optional auch alle fremden Lua-Fehler", (_G.PluribusErrorLogger and _G.PluribusErrorLogger.captureAllAddons == true), function(v)
+		y = AddCheckboxRow(c, rowW, y, "Error Logger: Auch Fehler externer Addons erfassen", "Standardmäßig protokolliert der Error-Logger nur Pluribus-Fehler; optional auch fremde Lua-Fehler", (_G.PluribusErrorLogger and _G.PluribusErrorLogger.captureAllAddons == true), function(v)
 			if _G.PluribusErrorLogger then _G.PluribusErrorLogger.captureAllAddons = v end
 		end)
 
-		local halfW = math.floor((rowW - 14) / 2)
-		local openModsBtn = UI:CreateButton(c, "Alle 28 Suite-Addons verwalten", halfW, 28, function()
-			if _G.PluribusMainFrame and _G.PluribusMainFrame.OpenToTab then
-				_G.PluribusMainFrame:OpenToTab("Modules")
-			end
-		end, true)
-		openModsBtn:SetPoint("TOPLEFT", c, "TOPLEFT", 2, y - 4)
-
-		local openErrBtn = UI:CreateButton(c, "Error Log & Copy-Paste (/plberrors)", halfW, 28, function()
+		local openErrBtn = UI:CreateButton(c, "Error Log öffnen", 156, 24, function()
 			if _G.PluribusErrorLogger and _G.PluribusErrorLogger.Open then
 				_G.PluribusErrorLogger:Open()
 			end
 		end)
-		openErrBtn:SetPoint("LEFT", openModsBtn, "RIGHT", 8, 0)
-		y = y - 40
+		openErrBtn:SetPoint("TOPLEFT", c, "TOPLEFT", 2, y - 2)
+		y = y - 34
 
-	elseif category == "Shortcuts & Guide" then
-		local tips = {
-			{ "Circular Pluribus Minimap Orb", "Left-Click: Guild Hub (/pluribus) · Right-Click: Settings · Shift+Right-Click: Officer Console." },
-			{ "Self-Contained Error Logger & Copy-Paste (/plberrors, /errors)", "Protokolliert Lua-Fehler & Stacktraces dauerhaft in SavedVariables mit 1-Klick 'Alles markieren (Strg+C)' Fenster." },
-			{ "Guild Chat @Mentions", "Type @Player, @Mage, @Dwarf, @Alchemy, @Healer, or @guild in /g! Sound queues during combat/instances & skips if they already replied." },
-			{ "Dungeon Finder Smart LFG Tab", "Open WoW's Dungeon Finder (I) -> click the Smart Guild LFG side tab to post & join guild groups." },
-			{ "Unified Bags, Bank & Guild Bank (/bags)", "One taint-free Unified UI for Bags, Bank & Guild Bank with sorting, category filters, Auto-Sell Trash, Auto-Repair & Fast Auto-Loot." },
-			{ "Auctionator Selling, Shopping Lists & Disenchant Sniper", "Open the AH for 1-click Selling/Undercut, Shopping Lists with Advanced Filters, Live To-Do Sync & Disenchant Deals below mean DE value." },
-			{ "AtlasLoot Forever Browser & Wunschlisten (/atlasloot, /al)", "Alle Dungeons, Raids, Weltbosse, Tier-Sets (T0-T3), PvP, Fraktionen & Berufe + globale Suche, Anprobe (Strg+Klick), Vergleich, Multi-Wunschlisten & Drop-Alarm." },
-			{ "Connoisseur & Restocker (/restocker, /connoisseur)", "Automatischer Händler- & Bank-Nachschub (inkl. Stapel-Teilung & Überbestand-Einlagerung) sowie intelligente Essen/Trinken/Trank/Verband-Makros & Quick-Leiste." },
-			{ "Deadly Boss Mods / DBM (/dbm, /range, /pull, /break)", "Alle Forever Raids, Weltbosse & PvP-BGs: Standard+HUGE Timer, Spezialwarnungen, Abstands-Radar, InfoFrame, Boss-HP, D4 Pull/Pause/Pizza-Sync, Auto-Whisper & Rekorde." },
-			{ "Guild Roster Manager / GRM (/grm, /alts)", "Mitglieder-Verlauf (Beitritt/Wiederbeitritt/Austritt/Ränge/Notizen), Main/Twink-System + Chat-Tags & Tooltips, Ban-Liste, Inaktivitäts-Prüfer, Kalender, P2P-Sync & CSV/Discord-Export." },
-			{ "To-Do & Einkaufsliste (/todo, /einkaufsliste)", "Per-item Buy (1-click AH Shopping tab) or Farm mode (inline calculated Farm Route + 1-click Navigate)." },
-			{ "Pluribus GearAdvisor (/gearadvisor, /xpbar)", "Real EN+DE tooltip stat parser, customizable stat weights, Bag Upgrade Scanner, Cap Guardian, Roadmap & XP Bar." },
-			{ "Auto-Calculated Guides (/guides)", "Automatically computes optimal Leveling & Farming guides in the background under strict zero-lag FPS guards." },
-			{ "Smart Terrain/NavMesh Pathfinder (/nav, /way x y)", "Terrain-, road-, pass- & obstacle-aware routing using game-internal waypoints and learned walkable mesh. Alt+Click World Map to set pins." },
-			{ "SOS Rescue Popup (/sos)", "Sends open-world SOS alerts with a 1-click [Einladen + Navi] popup for nearby guildmates." },
-			{ "Guild Mail, Open-All & Guild Tax (/mail, /tax)", "1-click 'Alle öffnen' at the WoW Mailbox (skips COD), offline Guild Mail & automatic Guild Tax vault/banker payments." },
-			{ "Officer Dashboard & Audit Log (/plbofficer, /audit)", "Manage DKP/EPGP awards, view unified DKP/Loot/Tax transaction history & audit trails, filter by member, or export CSV." },
-			{ "Raid Marker Bar & Pull Timer (/markerbar, /pull 10)", "Auto-appears in Party/Raid with 8 target icons, 8 world pins, Pull countdown & Ready Check." },
-			{ "Ready Check Inspector (/readycheck, /rc)", "Shows every member's active/missing buffs, flasks, food & armor durability % with 1-click chat report." },
-			{ "On-Screen Cooldown Selection (/cdconfig)", "Choose exact Raid & Guild ability cooldowns to display on-screen with Scope filters & presets." },
-			{ "Unified HealBot + Decursive + LoS Helper (/healbot, /decursive)", "Combat-safe click-cast party/raid grid, 1-click Decursive cleanse squares & orange LoS sightline alerts." },
-			{ "Pluribus Codex: Attune, Dungeon Journal & Atlas (/codex, /attune, /journal, /atlas)", "MC/BWL/Onyxia/Naxx Einstimmungen inkl. Gilden-Matrix, Rollen-Taktiken (Tank/Heiler/DPS) & Instanz-Eingangsrouten." },
-			{ "Raid Command, Guild Exchange & CLM (/raidcmd, /mrt, /exchange, /clm)", "Synchronisierte schwebende Raid-Notiz, Weltbuff/Fläschchen-Prüfer, Gilden-Handelsbrett & CLM Boss-DKP inkl. Standby-Bank." },
-			{ "Sharpie's Gear Judge & Live Loot Tracker (/gearadvisor, /loottracker)", "Quest-Belohnungs-Upgrade-Badges (+X% UP), Stat-Gewichtung & schwebender Loot-Tracker mit Gold/Std." },
-			{ "Finanzamt & Gilden-Schatzkammer (/finanzamt, /tax)", "Persönliche Einnahmen/Ausgaben-Bilanz nach Kategorie (Loot, Quests, AH, Reparatur, Post) + Gildensteuer." },
-			{ "idTip & PluribusWowheadDB (/idtip, tools/fetch_wowhead_db.py)", "Item/Spell/NPC/Enchant/Icon-IDs in allen Tooltips + eigenes Python-generiertes Wowhead Forever DB-Addon." },
-		}
-		for _, t in ipairs(tips) do
-			local row = UI:CreateCard(c, rowW, 44)
-			row:SetPoint("TOPLEFT", c, "TOPLEFT", 2, y)
-			local l1 = UI:CreateLabel(row, "|cff38bdf8" .. t[1] .. "|r", nil, nil, nil, "GameFontNormal")
-			l1:SetPoint("TOPLEFT", row, "TOPLEFT", 10, -5)
-			local l2 = UI:CreateLabel(row, "|cffcbd5e1" .. t[2] .. "|r", nil, nil, nil, "GameFontHighlightSmall")
-			l2:SetPoint("TOPLEFT", l1, "BOTTOMLEFT", 0, -3)
-			l2:SetWidth(rowW - 20)
-			y = y - 48
+		-- Moved Suite AddOn Enable/Disable Manager (removed from MainFrame!)
+		local addons = (_G.PluribusAddonManager and _G.PluribusAddonManager.GetAllAddons) and _G.PluribusAddonManager:GetAllAddons() or {}
+		if #addons > 0 then
+			local mHdr = UI:CreateLabel(c, "|cff38bdf8Suite-Module aktivieren / deaktivieren|r", 1, 1, 1, "GameFontNormal")
+			mHdr:SetPoint("TOPLEFT", c, "TOPLEFT", 4, y)
+			y = y - 22
+
+			table.sort(addons, function(a, b) return (a.name or "") < (b.name or "") end)
+			for idx, addon in ipairs(addons) do
+				local isEnabled = addon.enabled == true
+				local row = UI:CreateListRow(c, rowW, 26, idx)
+				row:SetPoint("TOPLEFT", c, "TOPLEFT", 2, y)
+				local badge = isEnabled and "|cff4ade80AN|r " or "|cfff87171AUS|r"
+				local lbl = UI:CreateLabel(row, badge .. "  |cffffffff" .. addon.name .. "|r  |cff94a3b8v" .. tostring(addon.version or "1.0") .. "|r", 1, 1, 1, "GameFontHighlightSmall")
+				lbl:SetPoint("LEFT", row, "LEFT", 8, 0)
+				local toggleBtn = UI:CreateButton(row, isEnabled and "Deaktivieren" or "Aktivieren", 94, 20, function()
+					if _G.PluribusAddonManager then
+						_G.PluribusAddonManager:SetAddonEnabled(addon.name, not isEnabled)
+						PluribusSettingsPanel:ShowCategory(shell, category)
+					end
+				end)
+				toggleBtn:SetPoint("RIGHT", row, "RIGHT", -6, 0)
+				y = y - 28
+			end
 		end
 	end
 
@@ -1646,9 +1789,27 @@ function PluribusSettingsPanel:CreateSettingsFrame(parent)
 	return frame
 end
 
+local CATEGORY_ALIASES = {
+	["Auctionator & AH"]      = "Wirtschaft, AH & Steuer",
+	["Guild Tax & Finanzamt"] = "Wirtschaft, AH & Steuer",
+	["AtlasLoot & Drops"]     = "Loot, Codex & AtlasLoot",
+	["Codex & Attunements"]   = "Loot, Codex & AtlasLoot",
+	["Deadly Boss Mods (DBM)"] = "Raid, DBM & Cooldowns",
+	["Raid Command & CLM"]    = "Raid, DBM & Cooldowns",
+	["Cooldowns"]             = "Raid, DBM & Cooldowns",
+	["Forever Suite"]         = "Navigation & Forever",
+	["Tooltips & Market"]     = "Tooltips & idTip",
+}
+
 -- Open Settings directly to the requested native subcategory (or standalone frame during combat)
 function PluribusSettingsPanel:Open(categoryName)
-	local targetCat = categoryName or "General & UI"
+	if categoryName == "Shortcuts & Guide" then
+		if _G.PluribusUIFramework and _G.PluribusUIFramework.OpenCheatSheet then
+			_G.PluribusUIFramework:OpenCheatSheet()
+			return
+		end
+	end
+	local targetCat = CATEGORY_ALIASES[categoryName] or categoryName or "General & UI"
 	self.currentCategory = targetCat
 
 	if not (InCombatLockdown and InCombatLockdown()) then

@@ -189,6 +189,11 @@ PluribusHive.DEFAULT_CONFIG = {
 	bagViewerMode = "grid",
 	uiScale = 1.0,
 	showMinimapOrb = true,
+	showMinimapLootTracker = true,
+	showMinimapCombatMeter = true,
+	showMinimapRaidTools = true,
+	showMinimapWayfinder = true,
+	minimapAngles = {},
 	compactMode = false,
 	classColoredNames = true,
 	enableAnalytics = true,
@@ -225,6 +230,13 @@ PluribusHive.DEFAULT_CONFIG = {
 	-- Smart Pathfinder: seamlessly bridge ShortestPathForever (SPF) if installed + 0.8% indoor/outdoor Guild NavMesh
 	navUseSPFBridge = true,
 	navLearnMesh = true,
+	-- One-way cliff drops & Deathskips: OFF by default; when ON only used if saving >= 15 min (900s)
+	navAllowDeathskip = false,
+	navDeathskipMinSaveSec = 900,
+	-- In-world 3D ground/water path overlay (auto-hides in combat) & frameless compass arrow settings
+	navShowWorldPath = true,
+	navArrowHidden = false,
+	navArrowPos = nil,
 	-- Raid/Party Marker Bar, Ready Check Inspector & On-Screen Cooldown Selection
 	showRaidMarkerBar = true,
 	autoShowReadyCheck = true,
@@ -523,6 +535,28 @@ function PluribusHive:SendBackground(msgType, body, dedupKey, channel)
 	local cleanType = tostring(msgType or ""):gsub("[:%s%c]", "")
 	local payload = cleanType .. ":" .. SanitizeWireText(body or "")
 	return self:SendRaw(payload, channel or "GUILD", nil, false, true, dedupKey or cleanType)
+end
+
+function PluribusHive:SendNormal(msgType, body, channel, target)
+	return self:Send(msgType, body, channel or "GUILD", target, false)
+end
+
+function PluribusHive:SendUrgent(msgType, body, channel, target)
+	return self:Send(msgType, body, channel or "GUILD", target, true)
+end
+
+function PluribusHive:GetPlayerKey()
+	return self:CanonicalKey(self:GetPlayerShortName())
+end
+
+function PluribusHive:Print(msg, tag)
+	local prefix = tag and ("|cff38bdf8[Pluribus:" .. tostring(tag) .. "]|r ") or "|cff38bdf8[Pluribus]|r "
+	local line = prefix .. tostring(msg or "")
+	if DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.AddMessage then
+		DEFAULT_CHAT_FRAME:AddMessage(line)
+	elseif print then
+		print(line)
+	end
 end
 
 function PluribusHive:UnpackAndDispatch(senderShort, fullPayload, distribution)
@@ -1243,6 +1277,9 @@ function PluribusHive:Initialize()
 				elseif step == 5 and _G.PluribusHiveNetworkDB and _G.PluribusHiveNetworkDB.CheckForNetworkUpdates then
 					pcall(function() _G.PluribusHiveNetworkDB:CheckForNetworkUpdates() end)
 				end
+				if _G.PluribusHiveDataDump and _G.PluribusHiveDataDump.BroadcastDeltas then
+					pcall(function() _G.PluribusHiveDataDump:BroadcastDeltas(false) end)
+				end
 			end
 		end
 
@@ -1264,6 +1301,7 @@ function PluribusHive:Initialize()
 
 	-- Initialize Core Hive modules (modular Pluribus* sub-addons initialize themselves on ADDON_LOADED)
 	if _G.PluribusHiveNetworkDB and _G.PluribusHiveNetworkDB.Initialize then pcall(function() _G.PluribusHiveNetworkDB:Initialize() end) end
+	if _G.PluribusHiveDataDump and _G.PluribusHiveDataDump.Initialize then pcall(function() _G.PluribusHiveDataDump:Initialize() end) end
 	if _G.PluribusHiveCompute and _G.PluribusHiveCompute.Initialize then pcall(function() _G.PluribusHiveCompute:Initialize() end) end
 	if _G.PluribusHiveMentions and _G.PluribusHiveMentions.Initialize then pcall(function() _G.PluribusHiveMentions:Initialize() end) end
 	if _G.PluribusHiveUI and _G.PluribusHiveUI.Initialize then pcall(function() _G.PluribusHiveUI:Initialize() end) end

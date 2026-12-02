@@ -3,8 +3,8 @@
 -- Multi-API hooks for Warcraft Forever 1.60.1 (TooltipDataProcessor + OnTooltipSetItem/Unit + direct Set* hooks)
 -- Displays on Items: You/Alts/Guild Bag+Bank counts, Guild Profession Needs, AH Market Price,
 --                    Hive DB, GearAdvisor, and idTip (ItemID, EnchantID, iLvl, Stack, IconID)
--- Displays on Mobs/NPCs: Questie objectives, NPC ID, and WowheadDB info
--- Displays on Spells/Auras: Spell ID & WowheadDB spell summary
+-- Displays on Mobs/NPCs: Questie objectives, NPC ID, and PluribusDB info
+-- Displays on Spells/Auras: Spell ID & PluribusDB spell summary
 --
 -- Credits & Community Inspiration:
 --   - idTip (by Silverwind) for item/spell/NPC/enchant/icon tooltip ID inspection

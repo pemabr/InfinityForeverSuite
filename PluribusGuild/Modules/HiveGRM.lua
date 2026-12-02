@@ -1100,7 +1100,7 @@ function PluribusHiveGRM:OpenMemberPicker(anchor, title, excludeName, allowNone,
 	UI:ClearContainer(c)
 	local sLbl = UI:CreateLabel(c, "Filter:", 0.76, 0.84, 0.92, "GameFontHighlightSmall")
 	sLbl:SetPoint("TOPLEFT", c, "TOPLEFT", 10, -10)
-	local sBox = UI:CreateInputBox(c, 250, 22)
+	local sBox = UI:CreateInputBox(c, 250, 22, nil, "player")
 	sBox:SetPoint("LEFT", sLbl, "RIGHT", 6, 0)
 	sBox:SetPoint("RIGHT", c, "RIGHT", -12, 0)
 
@@ -1818,7 +1818,7 @@ local function RenderInactiveAndBanTab(c, w)
 
 	local bnLbl = UI:CreateLabel(banCard, "Spieler:", 0.80, 0.88, 0.96, "GameFontHighlightSmall")
 	bnLbl:SetPoint("TOPLEFT", bTitle, "BOTTOMLEFT", 0, -12)
-	local bnBox = UI:CreateInputBox(banCard, 130, 22)
+	local bnBox = UI:CreateInputBox(banCard, 130, 22, nil, "player")
 	bnBox:SetPoint("LEFT", bnLbl, "RIGHT", 6, 0)
 
 	local brLbl = UI:CreateLabel(banCard, "Grund:", 0.80, 0.88, 0.96, "GameFontHighlightSmall")

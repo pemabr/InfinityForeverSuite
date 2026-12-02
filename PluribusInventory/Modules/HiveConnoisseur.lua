@@ -560,6 +560,23 @@ function PluribusHiveConnoisseur:CreateQuickBar()
 		bar:ClearAllPoints()
 		bar:SetPoint(db.quickBarPos[1], UIParent, db.quickBarPos[2] or "CENTER", db.quickBarPos[3] or 0, db.quickBarPos[4] or -180)
 	end
+	if UI and UI.MakeResizable then
+		UI:MakeResizable(bar, {
+			storageKey = "PluribusConnoisseurBar",
+			blockInCombat = true,
+			minWidth = 46,
+			minHeight = 42,
+			maxWidth = 640,
+			maxHeight = 420,
+			onResize = function(newW, newH, isFinal)
+				if not isFinal or (InCombatLockdown and InCombatLockdown()) then return end
+				local base = (db.quickBarVertical and 260 or 260)
+				local ref = db.quickBarVertical and newH or newW
+				db.quickBarScale = math.max(0.65, math.min(1.65, ref / base))
+				bar:SetScale(db.quickBarScale)
+			end,
+		})
+	end
 	bar:Hide()
 	self.quickBar = bar
 	self:LayoutQuickBar()
@@ -595,12 +612,16 @@ end
 
 function PluribusHiveConnoisseur:RefreshQuickBar()
 	local db = self:GetDB()
+	local inCombat = InCombatLockdown and InCombatLockdown()
 	if db.showQuickBar and not self.quickBar then
+		if inCombat then
+			self.pendingCombatUpdate = true
+			return
+		end
 		self:CreateQuickBar()
 	end
 	if not self.quickBar then return end
 
-	local inCombat = InCombatLockdown and InCombatLockdown()
 	if inCombat then
 		self.pendingCombatUpdate = true
 	else

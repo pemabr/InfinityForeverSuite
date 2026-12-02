@@ -1,31 +1,28 @@
 -- PluribusCore Main Frame — Unified Guild Command Hub
--- Clean, uncluttered, graphical 8-tab architecture with zero redundant chrome:
---   1. Guild Hub      (Online Peers with Class Crests, @Mentions, Smart LFG, Live Feed, Open-World SOS)
---   2. Bags & Bank    (THE ONE unified Bag/Bank Icon Grid + Sell Gray Junk + Bag Valuation)
---   3. Professions    (Guild Recipes by Profession, Craft Profits, Recipe+Item Shopping List, Surplus Mats)
---   4. GearAdvisor    (Pluribus GearAdvisor: Cap Guardian, Stat Laboratory, Upgrade Roadmap, Talents & XP Bar)
---   5. Guild Mail     (In-Addon Inbox/Sent + Write Letter/Message Composer)
---   6. Guild Tax      (Guild Vault Balance, Auto-Tracking, Mail Tax to Banker, Compliance Ledger & Rate Config)
---   7. Nav & Guides   (Smart Pathfinder & Map Pins | Auto-Calculated Leveling & Farming Guides)
---   8. Market & Tools (Searchable Guild AH Prices & P2P DB, Raid Cooldowns, Unified Suite Modules)
+-- Clean, uncluttered, graphical 5-page architecture (zero settings clutter, standalone HUDs on Minimap):
+--   1. Guild Hub   (Übersicht, Roster & GRM, Gilden-Post, CLM & DKP)
+--   2. Professions (Gilden-Rezepte, Ungelernte, Gewinne, To-Do & Einkauf, Überschüsse)
+--   3. Economy     (AH Markt & DB, Gilden-Marktplatz, Gildensteuer, Finanzamt)
+--   4. Nav & Guides(Kompass & Wegpunkte, 1-60 WoW-Pro Guides & DataDump)
+--   5. Raid & Heal (Live Raid Cooldowns, HealBot & Decursive)
 
 PluribusMainFrame = {
 	currentTab = "Guild Hub",
-	hubSubTab = "overview",    -- overview | roster | clm
-	rosterFilter = "ALL",      -- ALL | ONLINE | ALTS | CURRENT | OUTDATED | NONE
+	hubSubTab = "overview",       -- overview | roster | mail | clm
+	rosterFilter = "ALL",         -- ALL | ONLINE | ALTS | CURRENT | OUTDATED | NONE
 	rosterSearchQuery = "",
 	rosterSelectedGrm = nil,
-	profSubTab = "crafters",   -- crafters | profit | wishlist | surplus
-	mailSubTab = "inbox",      -- inbox | sent
-	taxSubTab  = "ledger",     -- ledger | policy | history
-	navSubTab  = "compass",    -- compass | guides
-	toolsSubTab = "market",    -- market | exchange | cooldowns | modules
-	healSubTab = "clickcast",  -- clickcast | decursive | layout | preview
-	cdSubTab   = "active",     -- active | config
+	profSubTab = "crafters",      -- crafters | unlearned | profit | wishlist | surplus
+	mailSubTab = "inbox",         -- inbox | sent
+	taxSubTab  = "ledger",        -- ledger | history | cashflow
+	navSubTab  = "compass",       -- compass | guides
+	toolsSubTab = "market",       -- market | exchange | tax | cashflow
+	raidHealSubTab = "cooldowns", -- cooldowns | healbot
+	healSubTab = "clickcast",     -- clickcast | decursive | groups | layout
 	bagChar = nil,
 	bagFilter = "ALL",
 	ahSearchQuery = "",
-	ahSortMode = "recent",     -- recent | price | name
+	ahSortMode = "recent",        -- recent | price | name
 }
 _G.PluribusMainFrame = PluribusMainFrame
 
@@ -36,23 +33,36 @@ local function L(key, ...)
 	return key
 end
 
-local SIDE_TABS = {
-	{ key = "Guild Hub",      lKey = "TAB_GUILD_HUB",   icon = "Interface\\Icons\\Spell_Nature_AstralRecalGroup", title = "Guild Hub",      tooltip = "Online Guild Peers, @Mentions, Smart Guild LFG, Live Feed & SOS" },
-	{ key = "Bags & Bank",    lKey = "TAB_BAGS",        icon = "Interface\\Icons\\INV_Misc_Bag_08",               title = "Bags & Bank",    tooltip = "Unified Bags & Bank viewer + Optional Backpack Replacement + Junk Sell" },
-	{ key = "Professions",    lKey = "TAB_PROFESSIONS", icon = "Interface\\Icons\\Trade_BlackSmithing",           title = "Professions",    tooltip = "Real Guild Recipes, Craft Profits, Interactive To-Do & Shopping List (Buy/Farm)" },
-	{ key = "GearAdvisor",    lKey = "TAB_GEAR",        icon = "Interface\\Icons\\INV_Helmet_74",                 title = "GearAdvisor",    tooltip = "Pluribus GearAdvisor: Cap Guardian, Stat Laboratory, Upgrade Roadmap, Talents & XP Bar" },
-	{ key = "Guild Mail",     lKey = "TAB_MAIL",        icon = "Interface\\Icons\\INV_Letter_15",                 title = "Guild Mail",     tooltip = "In-Addon Guild Messages (Online/Offline) & WoW Mailbox Letter Composer" },
-	{ key = "Guild Tax",      lKey = "TAB_TAX",         icon = "Interface\\Icons\\INV_Misc_Coin_02",              title = "Guild Tax",      tooltip = "Gildensteuer-Tracker, automatische Erfassung & direkte Gildenbank-Einzahlung" },
-	{ key = "Nav & Guides",   lKey = "TAB_NAV",         icon = "Interface\\Icons\\INV_Misc_Map_01",               title = "Nav & Guides",   tooltip = "Smart Azeroth Pathfinder, Map Pins & Auto-Calculated Leveling/Farming Guides" },
-	{ key = "HealBot",        lKey = "TAB_HEALBOT",     icon = "Interface\\Icons\\Spell_Holy_FlashHeal",          title = "HealBot",        tooltip = "HealBot + Decursive: Klick-Heilung, 1-Klick Entzauberung, Live-Raid-Grid & Vorschau (/healbot)" },
-	{ key = "Market & Tools", lKey = "TAB_MARKET",      icon = "Interface\\Icons\\Trade_Engineering",             title = "Market & Tools", tooltip = "Searchable Guild AH Prices & P2P DB, Raid Cooldowns, and Unified Suite Modules" },
+local MAIN_PAGES = {
+	{ key = "Guild Hub",    short = "1: Gilde",       lKey = "TAB_GUILD_HUB",   icon = "Interface\\Icons\\Spell_Nature_AstralRecalGroup", title = "Gilde & Post",       tooltip = "Online-Gilde, Roster & GRM, Gilden-Post, CLM/DKP, Smart LFG & SOS" },
+	{ key = "Professions",  short = "2: Berufe",      lKey = "TAB_PROFESSIONS", icon = "Interface\\Icons\\Trade_BlackSmithing",           title = "Berufe & Einkauf",   tooltip = "Gilden-Rezepte, Handwerks-Gewinne, Einkaufsliste & Überschüsse" },
+	{ key = "Economy",      short = "3: Wirtschaft",  lKey = "TAB_MARKET",      icon = "Interface\\Icons\\INV_Misc_Coin_02",              title = "Wirtschaft & Steuer", tooltip = "Auktionshaus-Preise, Gilden-Marktplatz, Gildensteuer & Finanzamt" },
+	{ key = "Nav & Guides", short = "4: Guides",      lKey = "TAB_NAV",         icon = "Interface\\Icons\\INV_Misc_Map_01",               title = "Navi & Guides",      tooltip = "NavMesh-Pathfinder, Karten-Pins & 1-60 WoW-Pro Leveling-Guides" },
+	{ key = "Raid & Heal",  short = "5: Raid & Heal", lKey = "TAB_HEALBOT",     icon = "Interface\\Icons\\Spell_Holy_FlashHeal",          title = "Raid & HealBot",     tooltip = "Live Raid-Cooldowns, Ready-Check, HealBot & Decursive" },
 }
+local SIDE_TABS = MAIN_PAGES
 
--- Direct launcher mapping for integrated PluribusCore modules & PluribusWowheadDB
+local function GetPageIndexByKey(key)
+	for i, pg in ipairs(MAIN_PAGES) do
+		if pg.key == key then return i end
+	end
+	return 1
+end
+
+-- Direct launcher mapping for integrated PluribusCore modules & PluribusDB
 local ADDON_LAUNCHERS = {
 	PluribusCore      = function() PluribusMainFrame:OpenToTab("Guild Hub") end,
 	HiveNavigation    = function() PluribusMainFrame.navSubTab = "compass" PluribusMainFrame:OpenToTab("Nav & Guides") end,
-	HiveGearJudge     = function() PluribusMainFrame:OpenToTab("GearAdvisor") end,
+	HiveGearJudge     = function()
+		if _G.PluribusGearAdvisor and _G.PluribusGearAdvisor.OpenCharacterPanel then
+			_G.PluribusGearAdvisor:OpenCharacterPanel()
+		end
+	end,
+	HiveInventory     = function()
+		if _G.PluribusHiveInventory and _G.PluribusHiveInventory.ToggleBagToolsDrawer then
+			_G.PluribusHiveInventory:ToggleBagToolsDrawer()
+		end
+	end,
 	HiveHealBot       = function() PluribusMainFrame:OpenToTab("HealBot") end,
 	HiveDBM           = function() if _G.PluribusHiveDBM and _G.PluribusHiveDBM.Toggle then _G.PluribusHiveDBM:Toggle() end end,
 	HiveRaidCommand   = function() if _G.PluribusRaidCommand and _G.PluribusRaidCommand.Toggle then _G.PluribusRaidCommand:Toggle() end end,
@@ -64,7 +74,7 @@ local ADDON_LAUNCHERS = {
 	HiveForever       = function() if _G.PluribusHiveForever and _G.PluribusHiveForever.Toggle then _G.PluribusHiveForever:Toggle() end end,
 	HiveCodex         = function() if _G.PluribusCodex and _G.PluribusCodex.Toggle then _G.PluribusCodex:Toggle() end end,
 	HiveAuctionator   = function() PluribusMainFrame:OpenToTab("Market & Tools") end,
-	PluribusWowheadDB = function() if _G.PluribusSettingsPanel and _G.PluribusSettingsPanel.Open then _G.PluribusSettingsPanel:Open("Modules & Data") end end,
+	PluribusDB        = function() if _G.PluribusSettingsPanel and _G.PluribusSettingsPanel.Open then _G.PluribusSettingsPanel:Open("Modules & Data") end end,
 }
 
 function PluribusMainFrame:LaunchAddon(addonName)
@@ -98,7 +108,7 @@ function PluribusMainFrame:Create()
 		end)
 	end
 
-	-- Clean Header Controls (Zero Overlap: Title/Sub left | HealthBadge + ErrorLog + Settings + Close right)
+	-- Clean Header Controls (Zero Overlap: Title/Sub left | HealthBadge + ErrorLog + CheatSheet '?' + Settings + Close right)
 	if mainFrame.header and mainFrame.closeBtn then
 		local settingsBtn = UI:CreateButton(mainFrame.header, "Settings", 64, 22, function()
 			if _G.PluribusSettingsPanel and _G.PluribusSettingsPanel.Open then
@@ -108,12 +118,29 @@ function PluribusMainFrame:Create()
 		settingsBtn:SetPoint("RIGHT", mainFrame.closeBtn, "LEFT", -4, 0)
 		mainFrame.settingsBtn = settingsBtn
 
-		local errBtn = UI:CreateButton(mainFrame.header, "Logs (0)", 78, 22, function()
+		local cheatBtn = UI:CreateButton(mainFrame.header, "?", 24, 22, function()
+			if UI and UI.ToggleCheatSheet then
+				UI:ToggleCheatSheet()
+			end
+		end)
+		cheatBtn:SetPoint("RIGHT", settingsBtn, "LEFT", -4, 0)
+		cheatBtn:HookScript("OnEnter", function(selfB)
+			if GameTooltip then
+				GameTooltip:SetOwner(selfB, "ANCHOR_BOTTOM")
+				GameTooltip:SetText("|cff38bdf8Shortcuts & Befehle Cheat Sheet|r")
+				GameTooltip:AddLine("Zeigt alle Befehle, Hotkeys & Minimap-Buttons auf einen Blick.", 0.80, 0.86, 0.94, true)
+				GameTooltip:Show()
+			end
+		end)
+		cheatBtn:HookScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+		mainFrame.cheatSheetBtn = cheatBtn
+
+		local errBtn = UI:CreateButton(mainFrame.header, "Logs (0)", 72, 22, function()
 			if _G.PluribusErrorLogger and _G.PluribusErrorLogger.Toggle then
 				_G.PluribusErrorLogger:Toggle()
 			end
 		end)
-		errBtn:SetPoint("RIGHT", settingsBtn, "LEFT", -4, 0)
+		errBtn:SetPoint("RIGHT", cheatBtn, "LEFT", -4, 0)
 		mainFrame.errorLogBtn = errBtn
 
 		local function RefreshErrBadge()
@@ -142,75 +169,67 @@ function PluribusMainFrame:Create()
 		end
 	end
 
-	-- Dedicated 1-Row Quick-Launch Bar for all Integrated Suite Modules (stretches on resize, zero overlap)
-	local launchBar = CreateFrame("Frame", nil, mainFrame, BackdropTemplateMixin and "BackdropTemplate" or nil)
-	launchBar:SetHeight(26)
-	launchBar:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -44)
-	launchBar:SetPoint("TOPRIGHT", mainFrame, "TOPRIGHT", -14, -44)
-	UI:ApplyBackdrop(launchBar, 0.08, 0.11, 0.17, 0.94, 0.20, 0.27, 0.38, 0.85)
-	mainFrame.launchBar = launchBar
+	-- Clean Pagination Bar (Replaces cluttered multi-window launcher & side tabs)
+	local pageBar = CreateFrame("Frame", nil, mainFrame, BackdropTemplateMixin and "BackdropTemplate" or nil)
+	pageBar:SetHeight(28)
+	pageBar:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -44)
+	pageBar:SetPoint("TOPRIGHT", mainFrame, "TOPRIGHT", -14, -44)
+	UI:ApplyBackdrop(pageBar, 0.08, 0.11, 0.17, 0.96, 0.20, 0.27, 0.38, 0.88)
+	mainFrame.pageBar = pageBar
+	mainFrame.launchBar = pageBar
 
-	local function LaunchOrWarn(globalKey, addonName, fn)
-		local mod = _G[globalKey]
-		if not mod then
-			UI:ShowNotification("|cfffbbf24Modul '" .. tostring(addonName) .. "' ist nicht geladen. Bitte im AddOn-Menü aktivieren.|r", 3.2)
-			return
-		end
-		local ok, err = pcall(fn, mod)
-		if not ok and err then
-			UI:ShowNotification("|cfff87171Fehler beim Öffnen von " .. tostring(addonName) .. ": " .. tostring(err) .. "|r", 3.5)
-		end
-	end
+	local prevPageBtn = UI:CreateButton(pageBar, "<", 24, 22, function()
+		local cur = GetPageIndexByKey(PluribusMainFrame.currentTab)
+		local prev = cur > 1 and (cur - 1) or #MAIN_PAGES
+		PluribusMainFrame:ShowTab(mainFrame, MAIN_PAGES[prev].key)
+	end)
+	prevPageBtn:SetPoint("LEFT", pageBar, "LEFT", 6, 0)
 
-	local quickLaunchers = {
-		{ label = "Vault",    w = 48, accent = true, fn = function() LaunchOrWarn("PluribusHiveAtlasLoot", "PluribusLoot", function(m) m:Toggle() end) end },
-		{ label = "Restock",  w = 54, fn = function() LaunchOrWarn("PluribusHiveRestocker", "PluribusInventory", function(m) m:Toggle("restocker") end) end },
-		{ label = "DBM",      w = 40, fn = function() LaunchOrWarn("PluribusHiveDBM", "PluribusRaid", function(m) m:Toggle() end) end },
-		{ label = "GRM",      w = 40, fn = function() LaunchOrWarn("PluribusHiveGRM", "PluribusGuild", function(m) m:Toggle() end) end },
-		{ label = "Forever",  w = 52, fn = function() LaunchOrWarn("PluribusHiveForever", "PluribusNavigation", function(m) m:Toggle() end) end },
-		{ label = "Codex",    w = 48, fn = function() LaunchOrWarn("PluribusCodex", "PluribusLoot", function(m) m:Toggle() end) end },
-		{ label = "Raid/CLM", w = 60, fn = function() LaunchOrWarn("PluribusRaidCommand", "PluribusRaid", function(m) m:Toggle() end) end },
-		{ label = "Consumes", w = 64, fn = function() LaunchOrWarn("PluribusRaidCommand", "PluribusRaid", function(m) m:Open("consumables") end) end },
-		{ label = "DPS",      w = 38, fn = function() LaunchOrWarn("PluribusCombatMeter", "PluribusRaid", function(m) m:Toggle() end) end },
-		{ label = "Quests",   w = 50, fn = function() LaunchOrWarn("PluribusHiveForever", "PluribusNavigation", function(m) m:Open("shortestpath") end) end },
-		{ label = "Gather",   w = 50, fn = function() LaunchOrWarn("PluribusHiveForever", "PluribusNavigation", function(m) m:Open("gathering") end) end },
-		{ label = "Loot",     w = 44, fn = function()
-			local gj = _G.PluribusGearAdvisor or _G.PluribusHiveGearJudge
-			if gj and gj.ToggleLootTracker then gj:ToggleLootTracker()
-			else UI:ShowNotification("|cfffbbf24PluribusGear ist nicht aktiviert.|r", 3.0) end
-		end },
-		{ label = "Finanz",   w = 48, fn = function() PluribusMainFrame.taxSubTab = "cashflow" PluribusMainFrame:ShowTab(mainFrame, "Guild Tax") end },
-	}
-	local prevLaunch = nil
-	for _, ql in ipairs(quickLaunchers) do
-		local qb = UI:CreateButton(launchBar, ql.label, ql.w, 20, ql.fn, ql.accent)
-		if prevLaunch then
-			qb:SetPoint("LEFT", prevLaunch, "RIGHT", 4, 0)
-		else
-			qb:SetPoint("LEFT", launchBar, "LEFT", 10, 0)
-		end
-		prevLaunch = qb
-	end
+	local nextPageBtn = UI:CreateButton(pageBar, ">", 24, 22, function()
+		local cur = GetPageIndexByKey(PluribusMainFrame.currentTab)
+		local nxt = cur < #MAIN_PAGES and (cur + 1) or 1
+		PluribusMainFrame:ShowTab(mainFrame, MAIN_PAGES[nxt].key)
+	end)
+	nextPageBtn:SetPoint("RIGHT", pageBar, "RIGHT", -6, 0)
 
-	-- 9 Clean Adventure-Guide-style right-edge side bookmark tabs
+	local pageCounter = UI:CreateLabel(pageBar, "1/5", 0.66, 0.76, 0.88, "GameFontHighlightSmall")
+	pageCounter:SetPoint("RIGHT", nextPageBtn, "LEFT", -6, 0)
+	mainFrame.pageCounter = pageCounter
+
+	mainFrame.pageBtns = {}
 	mainFrame.sideTabs = {}
-	for idx, def in ipairs(SIDE_TABS) do
-		local tab = UI:CreateSideTab(mainFrame, idx, {
-			icon = def.icon,
-			title = def.title,
-			tooltip = def.tooltip,
-			size = 36,
-			spacing = 42,
-			yOffset = -74 - (idx - 1) * 42,
-			onClick = function()
-				PluribusMainFrame:ShowTab(mainFrame, def.key)
-			end,
-		})
-		mainFrame.sideTabs[def.key] = tab
+	local prevBtn = prevPageBtn
+	for idx, def in ipairs(MAIN_PAGES) do
+		local pb = UI:CreateButton(pageBar, def.short, 116, 22, function()
+			PluribusMainFrame:ShowTab(mainFrame, def.key)
+		end)
+		pb:SetPoint("LEFT", prevBtn, "RIGHT", 6, 0)
+		pb._baseShort = def.short
+		pb:HookScript("OnEnter", function(selfB)
+			if GameTooltip then
+				GameTooltip:SetOwner(selfB, "ANCHOR_BOTTOM")
+				GameTooltip:SetText(string.format("|cff38bdf8Seite %d/%d:|r |cffffffff%s|r", idx, #MAIN_PAGES, def.title))
+				if def.tooltip then GameTooltip:AddLine(def.tooltip, 0.80, 0.86, 0.94, true) end
+				GameTooltip:Show()
+			end
+		end)
+		pb:HookScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+		-- Lightweight SetBadge compatibility for RefreshSideBadges
+		function pb:SetBadge(count)
+			local n = tonumber(count) or 0
+			if n > 0 then
+				self:SetText(string.format("%s |cfffbbf24(%d)|r", self._baseShort, n))
+			else
+				self:SetText(self._baseShort)
+			end
+		end
+		mainFrame.pageBtns[def.key] = pb
+		mainFrame.sideTabs[def.key] = pb
+		prevBtn = pb
 	end
 
 	local contentFrame = CreateFrame("Frame", nil, mainFrame, BackdropTemplateMixin and "BackdropTemplate" or nil)
-	contentFrame:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -74)
+	contentFrame:SetPoint("TOPLEFT", mainFrame, "TOPLEFT", 14, -76)
 	contentFrame:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -14, 14)
 	UI:ApplyBackdrop(contentFrame, 0.07, 0.09, 0.14, 0.96, 0.22, 0.28, 0.38, 0.85)
 	mainFrame.contentFrame = contentFrame
@@ -238,14 +257,14 @@ function PluribusMainFrame:Create()
 			local t = PluribusMainFrame.currentTab
 			-- Fast surgical path for AH Market & P2P DB: patch ONLY visible rows in-place,
 			-- NEVER tear down the tab or steal search input focus!
-			if t == "Market & Tools" and PluribusMainFrame.toolsSubTab == "market" then
+			if t == "Economy" and PluribusMainFrame.toolsSubTab == "market" then
 				local itemID = tonumber(arg1)
 				if not marketMetaPending and PluribusMainFrame:HasPendingMarketItem(itemID) then
 					marketMetaPending = true
 					if C_Timer and C_Timer.After then
 						C_Timer.After(0.20, function()
 							marketMetaPending = false
-							if selfF:IsVisible() and PluribusMainFrame.currentTab == "Market & Tools" and PluribusMainFrame.toolsSubTab == "market" then
+							if selfF:IsVisible() and PluribusMainFrame.currentTab == "Economy" and PluribusMainFrame.toolsSubTab == "market" then
 								PluribusMainFrame:RefreshVisibleMarketRows()
 							end
 						end)
@@ -322,20 +341,22 @@ end
 
 -- Map legacy tab names gracefully so existing slash commands & external links never break
 local TAB_ALIASES = {
-	["Hive Live"]   = "Guild Hub",
-	["Gear Judge"]  = "GearAdvisor",
-	["To-Do"]       = "Professions",
-	["Shopping"]    = "Professions",
-	["Navigation"]  = "Nav & Guides",
-	["Guides"]      = "Nav & Guides",
-	["Compute"]     = "Nav & Guides",
-	["Market & DB"]    = "Market & Tools",
-	["Cooldowns"]      = "Market & Tools",
-	["CooldownConfig"] = "Market & Tools",
-	["Modules"]        = "Market & Tools",
-	["Healer"]         = "HealBot",
-	["Decursive"]      = "HealBot",
-	["HealBot & Decursive"] = "HealBot",
+	["Hive Live"]           = "Guild Hub",
+	["Guild Mail"]          = "Guild Hub",
+	["Gear Judge"]          = "GearAdvisor",
+	["To-Do"]               = "Professions",
+	["Shopping"]            = "Professions",
+	["Navigation"]          = "Nav & Guides",
+	["Guides"]              = "Nav & Guides",
+	["Compute"]             = "Nav & Guides",
+	["Guild Tax"]           = "Economy",
+	["Market & Tools"]      = "Economy",
+	["Market & DB"]         = "Economy",
+	["Cooldowns"]           = "Raid & Heal",
+	["HealBot"]             = "Raid & Heal",
+	["Healer"]              = "Raid & Heal",
+	["Decursive"]           = "Raid & Heal",
+	["HealBot & Decursive"] = "Raid & Heal",
 }
 
 local function RenderDisabledAddonNotice(parent, addonName, featureLabel)
@@ -391,24 +412,61 @@ function PluribusMainFrame:OpenToTab(tabName)
 		end
 		return
 	end
+	if tabName == "Bags & Bank" or tabName == "Bags" or tabName == "Taschen" then
+		if _G.PluribusHiveInventory and _G.PluribusHiveInventory.OpenBagToolsDrawer then
+			_G.PluribusHiveInventory:OpenBagToolsDrawer(self.bagChar)
+		elseif _G.PluribusHiveUI and _G.PluribusHiveUI.ToggleInventoryViewer then
+			_G.PluribusHiveUI:ToggleInventoryViewer(self.bagChar)
+		else
+			notifyDisabled("PluribusInventory")
+		end
+		return
+	end
+	if tabName == "GearAdvisor" or tabName == "Gear Judge" or tabName == "GearJudge" then
+		if _G.PluribusGearAdvisor and _G.PluribusGearAdvisor.OpenCharacterPanel then
+			_G.PluribusGearAdvisor:OpenCharacterPanel()
+		else
+			notifyDisabled("PluribusGear")
+		end
+		return
+	end
 	if tabName == "Privacy" or tabName == "Settings" then
 		if _G.PluribusSettingsPanel and _G.PluribusSettingsPanel.Open then
 			_G.PluribusSettingsPanel:Open(tabName == "Privacy" and "HiveMind Sharing" or nil)
 		end
 		return
 	end
+	if tabName == "CooldownConfig" then
+		if _G.PluribusSettingsPanel and _G.PluribusSettingsPanel.Open then
+			_G.PluribusSettingsPanel:Open("Raid, DBM & Cooldowns")
+		end
+		return
+	end
+	if tabName == "Modules" then
+		if _G.PluribusSettingsPanel and _G.PluribusSettingsPanel.Open then
+			_G.PluribusSettingsPanel:Open("Modules & Data")
+		end
+		return
+	end
 	if tabName == "Cooldowns" then
-		self.toolsSubTab = "cooldowns"
-		self.cdSubTab = "active"
-	elseif tabName == "CooldownConfig" then
-		self.toolsSubTab = "cooldowns"
-		self.cdSubTab = "config"
-	elseif tabName == "Modules" then self.toolsSubTab = "modules"
-	elseif tabName == "Market & DB" then self.toolsSubTab = "market"
-	elseif tabName == "Guides" or tabName == "Compute" then self.navSubTab = "guides"
-	elseif tabName == "Navigation" then self.navSubTab = "compass"
-	elseif tabName == "Roster" then self.hubSubTab = "roster"
-	elseif tabName == "To-Do" or tabName == "Shopping" then self.profSubTab = "wishlist" end
+		self.raidHealSubTab = "cooldowns"
+	elseif tabName == "HealBot" or tabName == "Healer" or tabName == "Decursive" or tabName == "HealBot & Decursive" then
+		self.raidHealSubTab = "healbot"
+	elseif tabName == "Market & DB" or tabName == "Market & Tools" then
+		self.toolsSubTab = "market"
+	elseif tabName == "Guild Tax" or tabName == "Finanzamt" then
+		self.toolsSubTab = "tax"
+	elseif tabName == "Guild Mail" then
+		self.hubSubTab = "mail"
+	elseif tabName == "Guides" or tabName == "Compute" then
+		self.navSubTab = "guides"
+	elseif tabName == "Navigation" then
+		self.navSubTab = "compass"
+	elseif tabName == "Roster" then
+		self.hubSubTab = "roster"
+	elseif tabName == "To-Do" or tabName == "Shopping" then
+		self.profSubTab = "wishlist"
+	end
 
 	if tabName == "Roster" then tabName = "Guild Hub" end
 
@@ -436,7 +494,7 @@ end
 
 function PluribusMainFrame:RefreshMarketPanelIfVisible()
 	if not self.frame or not self.frame:IsVisible() then return end
-	if self.currentTab ~= "Market & Tools" or self.toolsSubTab ~= "market" then return end
+	if self.currentTab ~= "Economy" or self.toolsSubTab ~= "market" then return end
 	local mp = self.frame._plbMarketPanel
 	if mp and mp:IsVisible() and mp._RequestData then
 		if mp._UpdateBanner then mp:_UpdateBanner() end
@@ -446,6 +504,10 @@ end
 
 function PluribusMainFrame:RefreshSideBadges(frame, forceSurplus)
 	if not frame or not frame.sideTabs then return end
+	if frame.sideTabs["Guild Hub"] and _G.PluribusHiveMail then
+		local unread = _G.PluribusHiveMail:GetUnreadCount()
+		frame.sideTabs["Guild Hub"]:SetBadge(unread, 0.85, 0.62, 0.14)
+	end
 	if frame.sideTabs["Professions"] and _G.PluribusHiveProfessions then
 		local now = GetTime and GetTime() or 0
 		local needFresh = forceSurplus or self.currentTab == "Professions" or self.currentTab == "Bags & Bank"
@@ -456,14 +518,10 @@ function PluribusMainFrame:RefreshSideBadges(frame, forceSurplus)
 		end
 		frame.sideTabs["Professions"]:SetBadge(self._surplusBadgeCount or 0, 0.12, 0.62, 0.36)
 	end
-	if frame.sideTabs["Guild Mail"] and _G.PluribusHiveMail then
-		local unread = _G.PluribusHiveMail:GetUnreadCount()
-		frame.sideTabs["Guild Mail"]:SetBadge(unread, 0.85, 0.62, 0.14)
-	end
-	if frame.sideTabs["Guild Tax"] and _G.PluribusHiveTax then
+	if frame.sideTabs["Economy"] and _G.PluribusHiveTax then
 		local due = _G.PluribusHiveTax:GetBalanceDue()
 		local goldDue = math.floor(due / 10000)
-		frame.sideTabs["Guild Tax"]:SetBadge(goldDue > 0 and goldDue or 0, 0.82, 0.32, 0.24)
+		frame.sideTabs["Economy"]:SetBadge(goldDue > 0 and goldDue or 0, 0.82, 0.32, 0.24)
 	end
 end
 
@@ -476,20 +534,41 @@ function PluribusMainFrame:ShowTab(frame, tabName)
 		return
 	end
 	tabName = TAB_ALIASES[tabName] or tabName or "Guild Hub"
+	-- Bags & GearAdvisor live in their native Bag UI / CharacterFrame — redirect cleanly!
+	if tabName == "Bags & Bank" then
+		if _G.PluribusHiveInventory and _G.PluribusHiveInventory.OpenBagToolsDrawer then
+			_G.PluribusHiveInventory:OpenBagToolsDrawer(self.bagChar)
+		end
+		return
+	end
+	if tabName == "GearAdvisor" then
+		if _G.PluribusGearAdvisor and _G.PluribusGearAdvisor.OpenCharacterPanel then
+			_G.PluribusGearAdvisor:OpenCharacterPanel()
+		end
+		return
+	end
 	local UI = _G.PluribusUIFramework
 	self.currentTab = tabName
 	frame.contentFrame:SetScript("OnUpdate", nil)
 	if frame._plbMarketPanel then
 		frame._plbMarketPanel:Hide()
 	end
-	if tabName ~= "Market & Tools" and _G.PluribusHiveAuction and _G.PluribusHiveAuction.CancelMarketQuery then
+	if tabName ~= "Economy" and _G.PluribusHiveAuction and _G.PluribusHiveAuction.CancelMarketQuery then
 		_G.PluribusHiveAuction:CancelMarketQuery("mainFrame")
 	end
 	UI:ClearContainer(frame.contentFrame)
 	frame._plbHasRendered = true
 
+	local pgIdx = GetPageIndexByKey(tabName)
+	local pgDef = MAIN_PAGES[pgIdx]
+	if frame.pageCounter then
+		frame.pageCounter:SetText(string.format("%d/%d", pgIdx, #MAIN_PAGES))
+	end
+	if frame.subtitle and pgDef then
+		frame.subtitle:SetText(string.format("Seite %d/%d — %s", pgIdx, #MAIN_PAGES, pgDef.title))
+	end
 	for name, tab in pairs(frame.sideTabs or {}) do
-		tab:SetActiveState(name == tabName)
+		if tab.SetActiveState then tab:SetActiveState(name == tabName) end
 	end
 	if frame.healthBadge and frame.healthBadge.Refresh then
 		frame.healthBadge:Refresh()
@@ -499,22 +578,14 @@ function PluribusMainFrame:ShowTab(frame, tabName)
 	local ok, err = pcall(function()
 		if tabName == "Guild Hub" then
 			self:ShowGuildHubTab(frame)
-		elseif tabName == "Bags & Bank" then
-			self:ShowBagsTab(frame)
 		elseif tabName == "Professions" then
 			self:ShowProfessionsTab(frame)
-		elseif tabName == "GearAdvisor" then
-			self:ShowGearJudgeTab(frame)
-		elseif tabName == "Guild Mail" then
-			self:ShowGuildMailTab(frame)
-		elseif tabName == "Guild Tax" then
-			self:ShowGuildTaxTab(frame)
+		elseif tabName == "Economy" then
+			self:ShowMarketToolsTab(frame)
 		elseif tabName == "Nav & Guides" then
 			self:ShowNavigationTab(frame)
-		elseif tabName == "HealBot" then
-			self:ShowHealBotTab(frame)
-		elseif tabName == "Market & Tools" then
-			self:ShowMarketToolsTab(frame)
+		elseif tabName == "Raid & Heal" then
+			self:ShowRaidHealTab(frame)
 		else
 			self:ShowGuildHubTab(frame)
 		end
@@ -562,26 +633,32 @@ function PluribusMainFrame:ShowGuildHubTab(frame)
 		PluribusMainFrame:ShowTab(frame, "Guild Hub")
 	end
 
-	-- Clean top subtab bar: Übersicht | Roster & GRM | CLM & DKP + Officer Console + SOS
-	local bOverview = UI:CreateButton(p, L("HUB_SUB_OVERVIEW"), 126, 24, function() SwitchHub("overview") end)
+	-- Clean top subtab bar: Übersicht | Roster & GRM | Gilden-Post | CLM & DKP + Officer Console + SOS
+	local bOverview = UI:CreateButton(p, L("HUB_SUB_OVERVIEW"), 102, 24, function() SwitchHub("overview") end)
 	bOverview:SetPoint("TOPLEFT", p, "TOPLEFT", 12, -10)
-	bOverview:SetActiveState(self.hubSubTab ~= "roster" and self.hubSubTab ~= "clm")
+	bOverview:SetActiveState(self.hubSubTab ~= "roster" and self.hubSubTab ~= "mail" and self.hubSubTab ~= "clm")
 
-	local rosterBtnLabel = string.format("Roster & GRM (%d/%d)", rStats.withAddon or 0, rStats.total or 0)
-	local bRoster = UI:CreateButton(p, rosterBtnLabel, 186, 24, function()
+	local rosterBtnLabel = string.format("Roster (%d/%d)", rStats.withAddon or 0, rStats.total or 0)
+	local bRoster = UI:CreateButton(p, rosterBtnLabel, 134, 24, function()
 		if _G.PluribusHive and _G.PluribusHive.RequestVersionCheck then
 			_G.PluribusHive:RequestVersionCheck()
 		end
 		SwitchHub("roster")
 	end)
-	bRoster:SetPoint("LEFT", bOverview, "RIGHT", 6, 0)
+	bRoster:SetPoint("LEFT", bOverview, "RIGHT", 5, 0)
 	bRoster:SetActiveState(self.hubSubTab == "roster")
 
-	local bClm = UI:CreateButton(p, "CLM & DKP", 104, 24, function() SwitchHub("clm") end)
-	bClm:SetPoint("LEFT", bRoster, "RIGHT", 6, 0)
+	local unreadMail = (_G.PluribusHiveMail and _G.PluribusHiveMail.GetUnreadCount) and _G.PluribusHiveMail:GetUnreadCount() or 0
+	local mailLbl = unreadMail > 0 and string.format("Post |cfffbbf24(%d)|r", unreadMail) or "Gilden-Post"
+	local bMail = UI:CreateButton(p, mailLbl, 102, 24, function() SwitchHub("mail") end)
+	bMail:SetPoint("LEFT", bRoster, "RIGHT", 5, 0)
+	bMail:SetActiveState(self.hubSubTab == "mail")
+
+	local bClm = UI:CreateButton(p, "CLM & DKP", 92, 24, function() SwitchHub("clm") end)
+	bClm:SetPoint("LEFT", bMail, "RIGHT", 5, 0)
 	bClm:SetActiveState(self.hubSubTab == "clm")
 
-	local sosBtn = UI:CreateButton(p, "Open-World SOS", 114, 24, function()
+	local sosBtn = UI:CreateButton(p, "SOS", 54, 24, function()
 		if _G.PluribusHiveDistress then
 			local sent = _G.PluribusHiveDistress:BroadcastSOS(true)
 			if not sent and _G.PluribusUtils then
@@ -597,7 +674,15 @@ function PluribusMainFrame:ShowGuildHubTab(frame)
 			_G.PluribusOfficerDashboard:Show()
 		end
 	end)
-	officerBtn:SetPoint("RIGHT", sosBtn, "LEFT", -6, 0)
+	officerBtn:SetPoint("RIGHT", sosBtn, "LEFT", -5, 0)
+
+	if self.hubSubTab == "mail" then
+		local mailHost = CreateFrame("Frame", nil, p)
+		mailHost:SetPoint("TOPLEFT", p, "TOPLEFT", 0, -34)
+		mailHost:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", 0, 0)
+		self:ShowGuildMailTab(frame, mailHost)
+		return
+	end
 
 	-- ========================================================================
 	-- SUBTAB C: INTEGRATED CORELOOTMANAGER (CLM) COCKPIT
@@ -1456,9 +1541,9 @@ end
 -- ============================================================================
 -- TAB 5: GUILD MAIL (In-Addon Inbox / Sent + Write Letter & Addon Message Composer)
 -- ============================================================================
-function PluribusMainFrame:ShowGuildMailTab(frame)
+function PluribusMainFrame:ShowGuildMailTab(frame, host)
 	local UI = _G.PluribusUIFramework
-	local p = frame.contentFrame
+	local p = host or frame.contentFrame
 	local mail = _G.PluribusHiveMail
 	if not mail then
 		RenderDisabledAddonNotice(p, "PluribusInventory", "Guild Mail & Craft Orders")
@@ -1466,33 +1551,33 @@ function PluribusMainFrame:ShowGuildMailTab(frame)
 	end
 
 	local unread = mail:GetUnreadCount()
-	local banner = UI:CreateBannerCard(p, 728, 54, "Interface\\Icons\\INV_Letter_15",
+	local banner = UI:CreateBannerCard(p, 728, 50, "Interface\\Icons\\INV_Letter_15",
 		"|cfffbbf24Guild Mail & Craft Orders|r",
-		string.format("%d unread in-addon messages · Offline messages queue and auto-deliver when peers come online.", unread),
+		string.format("%d ungelesene Nachrichten · Offline-Nachrichten werden automatisch zugestellt.", unread),
 		0.92, 0.72, 0.22, 184)
-	banner:SetPoint("TOPLEFT", p, "TOPLEFT", 12, -10)
+	banner:SetPoint("TOPLEFT", p, "TOPLEFT", 12, -8)
 
-	local composeBtn = UI:CreateButton(banner, "+ Write Message / Letter", 162, 26, function()
+	local composeBtn = UI:CreateButton(banner, "+ Neue Nachricht", 136, 24, function()
 		mail:OpenComposer("", "", "")
 	end, true)
 	composeBtn:SetPoint("RIGHT", banner, "RIGHT", -10, 0)
 
-	local inboxBtn = UI:CreateButton(p, "Inbox (" .. #mail:GetInbox() .. ")", 118, 24, function()
+	local inboxBtn = UI:CreateButton(p, "Posteingang (" .. #mail:GetInbox() .. ")", 128, 22, function()
 		PluribusMainFrame.mailSubTab = "inbox"
-		PluribusMainFrame:ShowTab(frame, "Guild Mail")
+		PluribusMainFrame:ShowTab(frame, "Guild Hub")
 	end)
-	inboxBtn:SetPoint("TOPLEFT", banner, "BOTTOMLEFT", 0, -8)
+	inboxBtn:SetPoint("TOPLEFT", banner, "BOTTOMLEFT", 0, -6)
 	inboxBtn:SetActiveState(self.mailSubTab == "inbox")
 
-	local sentBtn = UI:CreateButton(p, "Sent (" .. #mail:GetSent() .. ")", 118, 24, function()
+	local sentBtn = UI:CreateButton(p, "Gesendet (" .. #mail:GetSent() .. ")", 118, 22, function()
 		PluribusMainFrame.mailSubTab = "sent"
-		PluribusMainFrame:ShowTab(frame, "Guild Mail")
+		PluribusMainFrame:ShowTab(frame, "Guild Hub")
 	end)
 	sentBtn:SetPoint("LEFT", inboxBtn, "RIGHT", 6, 0)
 	sentBtn:SetActiveState(self.mailSubTab == "sent")
 
-	local scroll = UI:CreateScrollFrame(p, "PluribusHubMailScroll", 726, 352)
-	scroll:SetPoint("TOPLEFT", inboxBtn, "BOTTOMLEFT", 0, -8)
+	local scroll = UI:CreateScrollFrame(p, "PluribusHubMailScroll", 726, host and 318 or 352)
+	scroll:SetPoint("TOPLEFT", inboxBtn, "BOTTOMLEFT", 0, -6)
 
 	local list = self.mailSubTab == "sent" and mail:GetSent() or mail:GetInbox()
 	local y = -2
@@ -1500,7 +1585,7 @@ function PluribusMainFrame:ShowGuildMailTab(frame)
 		local row = UI:CreateListRow(scroll.content, 698, 54, idx, function()
 			if PluribusMainFrame.mailSubTab == "inbox" and not msg.read then
 				mail:MarkRead(msg.id)
-				PluribusMainFrame:ShowTab(frame, "Guild Mail")
+				PluribusMainFrame:ShowTab(frame, "Guild Hub")
 			end
 		end)
 		row:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 0, y)
@@ -1511,8 +1596,8 @@ function PluribusMainFrame:ShowGuildMailTab(frame)
 		badge:SetPoint("LEFT", row, "LEFT", 6, 0)
 
 		local peerTag = self.mailSubTab == "sent"
-			and ("To: |cff38bdf8" .. tostring(msg.to) .. "|r  " .. (msg.delivered and "|cff4ade80[Delivered]|r" or "|cfffbbf24[Queued]|r"))
-			or ((not msg.read and "|cfffbbf24[NEW]|r " or "") .. "From: |cff38bdf8" .. tostring(msg.from) .. "|r")
+			and ("An: |cff38bdf8" .. tostring(msg.to) .. "|r  " .. (msg.delivered and "|cff4ade80[Zugestellt]|r" or "|cfffbbf24[Warteschlange]|r"))
+			or ((not msg.read and "|cfffbbf24[NEU]|r " or "") .. "Von: |cff38bdf8" .. tostring(msg.from) .. "|r")
 		local mailRightPad = (self.mailSubTab == "inbox") and -94 or -38
 		local l1 = UI:CreateLabel(row, peerTag .. "  —  |cffffffff" .. tostring(msg.subject):sub(1, 34) .. "|r")
 		l1:SetPoint("TOPLEFT", badge, "TOPRIGHT", 8, -2)
@@ -1526,12 +1611,12 @@ function PluribusMainFrame:ShowGuildMailTab(frame)
 
 		local delBtn = UI:CreateButton(row, "X", 24, 20, function()
 			mail:DeleteMessage(msg.id, PluribusMainFrame.mailSubTab == "sent")
-			PluribusMainFrame:ShowTab(frame, "Guild Mail")
+			PluribusMainFrame:ShowTab(frame, "Guild Hub")
 		end)
 		delBtn:SetPoint("RIGHT", row, "RIGHT", -6, 0)
 
 		if self.mailSubTab == "inbox" then
-			local replyBtn = UI:CreateButton(row, "Reply", 54, 20, function()
+			local replyBtn = UI:CreateButton(row, "Antw.", 54, 20, function()
 				mail:MarkRead(msg.id)
 				mail:OpenComposer(msg.from, "Re: " .. tostring(msg.subject), "")
 			end, true)
@@ -1542,193 +1627,374 @@ function PluribusMainFrame:ShowGuildMailTab(frame)
 	end
 
 	if #list == 0 then
-		local em = UI:CreateLabel(scroll.content, self.mailSubTab == "sent" and "No sent guild messages yet." or "Your Guild Mail inbox is empty. Click '+ Write Message / Letter' above or message any crafter directly!", 0.68, 0.78, 0.88)
+		local em = UI:CreateLabel(scroll.content, self.mailSubTab == "sent" and "Noch keine gesendeten Gilden-Nachrichten." or "Dein Posteingang ist leer. Klicke oben auf '+ Neue Nachricht' oder schreibe direkt einen Handwerker an.", 0.68, 0.78, 0.88)
 		em:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 6, -8)
 	end
-	scroll.content:SetHeight(math.max(330, math.abs(y) + 12))
+	scroll.content:SetHeight(math.max(290, math.abs(y) + 12))
 end
 
 -- ============================================================================
--- TAB 5: GUILD TAX (Treasury Vault, Auto-Tracking, Mail Banker & Officer Policy)
+-- EMBEDDED FINANZAMT — STEUERBESCHEID, GILDEN-KASSE, BILANZ & BUCHUNGSJOURNAL
+-- (All Finanzamt policy settings live exclusively in SettingsPanel -> Wirtschaft, AH & Steuer)
 -- ============================================================================
-function PluribusMainFrame:ShowGuildTaxTab(frame)
+function PluribusMainFrame:ShowGuildTaxTab(frame, host, modeOverride)
 	local UI = _G.PluribusUIFramework
-	local p = frame.contentFrame
+	local p = host or frame.contentFrame
 	local tax = _G.PluribusHiveTax
 	if not tax then
-		RenderDisabledAddonNotice(p, "PluribusEconomy", "Guild Tax & Finanzamt")
+		RenderDisabledAddonNotice(p, "PluribusEconomy", "Finanzamt & Gildensteuer")
 		return
 	end
 
 	local pol = tax:GetPolicy()
+	local b = tax.GetSteuerbescheid and tax:GetSteuerbescheid() or nil
 	local myRec = tax:GetMyRecord()
-	local myDue = tax:GetBalanceDue(myRec)
+	local myDue = b and b.balanceDue or tax:GetBalanceDue(myRec)
+	local myAccrued = b and b.taxAccrued or math.floor(myRec.taxAccrued or 0)
+	local myPaid = b and b.taxPaid or math.floor(myRec.taxPaid or 0)
+	local status = (b and b.status) or (tax.GetMemberTaxStatus and tax:GetMemberTaxStatus(myRec, true)) or { code = "QUITT", label = "Quitt", color = "|cff4ade80" }
 	local ledger, totals = tax:GetGuildLedger()
 
-	local myAccrued = math.floor(myRec.taxAccrued or 0)
-	local myPaid = math.floor(myRec.taxPaid or 0)
+	local activeMode = modeOverride or self.taxSubTab or "bescheid"
+	if activeMode == "policy" then activeMode = "bescheid"; self.taxSubTab = "bescheid" end
+	if activeMode ~= "bescheid" and activeMode ~= "ledger" and activeMode ~= "cashflow" and activeMode ~= "history" then
+		activeMode = "bescheid"
+	end
 
-	-- Graphical Treasury Vault Banner (Guild Bank only — no collector character needed)
-	local statusTxt = pol.enabled
-		and string.format("Satz: |cfffbbf24%d%%|r  ·  Ziel: |cff38bdf8Gildenbank|r  ·  Gilde bezahlt: |cff4ade80%s|r  ·  Gesamt offen: |cfff87171%s|r",
-			pol.ratePct or 0,
-			PluribusUtils:FormatGold(totals.totalPaid),
-			PluribusUtils:FormatGold(totals.totalDue))
-		or "Gildensteuer ist pausiert. Steuersatz unter 'Steuer-Richtlinie' konfigurieren."
+	-- 1. Official Finanzamt Header Banner (Steuernummer, Status-Stempel, active tariff summary + 1-Click Payment)
+	local tariffTxt = (pol.tariffMode == "flat")
+		and string.format("Pauschal %d%%", math.floor(pol.ratePct or 0))
+		or string.format("Progressiv (%d%% aktiv)", math.floor((b and b.effectiveRatePct) or pol.ratePct or 0))
+	local extras = {}
+	if (pol.freibetragCopper or 0) > 0 then
+		table.insert(extras, "Freibetrag " .. PluribusUtils:FormatGold(pol.freibetragCopper))
+	end
+	if (pol.soliPct or 0) > 0 then
+		table.insert(extras, string.format("Soli %.1f%%", tonumber(pol.soliPct) or 0))
+	end
+	if pol.petTaxEnabled and (pol.petTaxWeeklyCopper or 0) > 0 then
+		table.insert(extras, "Haustier " .. PluribusUtils:FormatGold(pol.petTaxWeeklyCopper) .. "/W")
+	end
+	local extraStr = (#extras > 0) and ("  ·  " .. table.concat(extras, " · ")) or ""
 
-	local banner = UI:CreateBannerCard(p, 728, 56, "Interface\\Icons\\INV_Misc_Coin_02",
-		"|cfffbbf24Gilden-Schatzkammer & Steuer|r", statusTxt, 0.92, 0.72, 0.22, 206)
-	banner:SetPoint("TOPLEFT", p, "TOPLEFT", 12, -10)
+	local bannerTitle = string.format("|cfffbbf24Finanzamt Azeroth|r  %s[%s]|r  |cff94a3b8St.-Nr. %s|r",
+		status.color or "|cff4ade80",
+		status.code or "QUITT",
+		tostring((b and b.steuernummer) or "FA-AZ-00000")
+	)
+	local bannerSub = pol.enabled
+		and string.format("Tarif: |cfffbbf24%s|r%s  ·  Gildenkasse: |cff4ade80%s|r / Offen: |cfff87171%s|r",
+			tariffTxt, extraStr, PluribusUtils:FormatGold(totals.totalPaid), PluribusUtils:FormatGold(totals.totalDue))
+		or "|cff94a3b8Steuererhebung pausiert — Tarif, Freibeträge & Haustiersteuer unter Einstellungen → Wirtschaft, AH & Steuer.|r"
+
+	local bannerR, bannerG, bannerB = 0.92, 0.72, 0.22
+	if status.code == "FAHNDUNG" or status.code == "ÜBERFÄLLIG" then
+		bannerR, bannerG, bannerB = 0.92, 0.30, 0.30
+	elseif status.code == "QUITT" or status.code == "BEFREIT" then
+		bannerR, bannerG, bannerB = 0.22, 0.78, 0.44
+	end
+
+	local banner = UI:CreateBannerCard(p, 724, 52, "Interface\\Icons\\INV_Misc_Coin_02",
+		bannerTitle, bannerSub, bannerR, bannerG, bannerB, 198)
+	banner:SetPoint("TOPLEFT", p, "TOPLEFT", 14, -4)
 
 	local payBtnLabel = myDue > 0
-		and ("In Gildenbank zahlen (" .. PluribusUtils:FormatGold(myDue) .. ")")
-		or (myAccrued > 0 and "Bezahlt (0c offen)" or "0c offen")
-	local payBtn = UI:CreateButton(banner, payBtnLabel, 184, 26, function()
+		and ("Steuern zahlen (" .. PluribusUtils:FormatGold(myDue) .. ")")
+		or (myAccrued > 0 and "Quitt (0c offen)" or "0c offen")
+	local payBtn = UI:CreateButton(banner, payBtnLabel, 178, 24, function()
 		tax:DepositTaxToGuildBank()
 	end, myDue > 0)
 	payBtn:SetPoint("RIGHT", banner, "RIGHT", -10, 0)
 
-	-- Personal Tax Progress Bar Strip (never pretends 100% Paid when nothing was accrued or paid!)
+	-- 2. Personal Tax Status Bar + Gilde Sync
 	local myPct = myAccrued > 0 and math.min(100, math.floor((myPaid / myAccrued) * 100 + 0.5)) or 0
 	local barR, barG, barB = 0.28, 0.36, 0.48
-	if myDue > 0 then
+	if status.code == "ÜBERFÄLLIG" or status.code == "FAHNDUNG" then
+		barR, barG, barB = 0.88, 0.28, 0.28
+	elseif myDue > 0 then
 		barR, barG, barB = 0.92, 0.64, 0.16
 	elseif myAccrued > 0 then
 		barR, barG, barB = 0.22, 0.78, 0.44
 	end
-	local myBar = UI:CreateStatusBar(p, 614, 24, barR, barG, barB)
-	myBar:SetPoint("TOPLEFT", banner, "BOTTOMLEFT", 0, -8)
+	local myBar = UI:CreateStatusBar(p, 610, 22, barR, barG, barB)
+	myBar:SetPoint("TOPLEFT", banner, "BOTTOMLEFT", 0, -6)
 	local barRightTxt = myDue > 0
-		and string.format("Offen: %s (%d%% bezahlt)", PluribusUtils:FormatGold(myDue), myPct)
-		or (myAccrued > 0 and "Bezahlt (100%)" or "Noch kein Umsatz (0c)")
+		and string.format("Restschuld: %s (%d%% getilgt)", PluribusUtils:FormatGold(myDue), myPct)
+		or (myAccrued > 0 and "Quitt (100% beglichen)" or (b and b.isLevelExempt and ("Befreit (Lvl <= " .. tostring(b.minTaxLevel) .. ")") or "Noch kein Steuerfall (0c)"))
 	myBar:SetBarData(myPct,
-		string.format("Deine Steuer: Bezahlt %s / Fällig %s", PluribusUtils:FormatGold(myPaid), PluribusUtils:FormatGold(myAccrued)),
+		string.format("Steuerkonto (%s): Gezahlt %s / Festgesetzt %s", tostring((b and b.steuerklasse) or "Kl. I"), PluribusUtils:FormatGold(myPaid), PluribusUtils:FormatGold(myAccrued)),
 		barRightTxt)
 
-	local syncBtn = UI:CreateButton(p, "Gilde Sync", 106, 24, function()
+	local syncBtn = UI:CreateButton(p, "Gilde Sync", 106, 22, function()
 		tax:BroadcastMyLedger()
 		tax:BroadcastPolicy()
-		UI:ShowNotification("|cff38bdf8Gildensteuer-Stand mit der Gilde synchronisiert.|r", 2.2)
-		PluribusMainFrame:ShowTab(frame, "Guild Tax")
+		UI:ShowNotification("|cff38bdf8Finanzamt-Akten & Steuerordnung mit der Gilde synchronisiert.|r", 2.4)
+		PluribusMainFrame:ShowTab(frame, "Economy")
 	end)
 	syncBtn:SetPoint("LEFT", myBar, "RIGHT", 8, 0)
 
-	-- Sub-tabs: Guild Ledger | Finanzamt Cashflow | Tax Policy & Rate | My History
-	local subLedger = UI:CreateButton(p, "Gilden-Übersicht (" .. #ledger .. ")", 156, 24, function()
-		PluribusMainFrame.taxSubTab = "ledger"
-		PluribusMainFrame:ShowTab(frame, "Guild Tax")
-	end)
-	subLedger:SetPoint("TOPLEFT", myBar, "BOTTOMLEFT", 0, -8)
-	subLedger:SetActiveState(self.taxSubTab == "ledger")
+	-- 3. Finanzamt Sub-Tabs (Steuerbescheid | Gilden-Kasse | Einnahmen & Bilanz | Buchungsjournal) + Settings Link
+	local function SwitchSub(m)
+		PluribusMainFrame.taxSubTab = m
+		PluribusMainFrame.toolsSubTab = "tax"
+		PluribusMainFrame:ShowTab(frame, "Economy")
+	end
 
-	local subCash = UI:CreateButton(p, "Finanzamt (Cashflow)", 152, 24, function()
-		PluribusMainFrame.taxSubTab = "cashflow"
-		PluribusMainFrame:ShowTab(frame, "Guild Tax")
-	end)
-	subCash:SetPoint("LEFT", subLedger, "RIGHT", 6, 0)
-	subCash:SetActiveState(self.taxSubTab == "cashflow")
+	local subBescheid = UI:CreateButton(p, "Steuerbescheid", 118, 22, function() SwitchSub("bescheid") end)
+	subBescheid:SetPoint("TOPLEFT", myBar, "BOTTOMLEFT", 0, -6)
+	subBescheid:SetActiveState(activeMode == "bescheid")
 
-	local subPolicy = UI:CreateButton(p, "Steuer-Richtlinie", 136, 24, function()
-		PluribusMainFrame.taxSubTab = "policy"
-		PluribusMainFrame:ShowTab(frame, "Guild Tax")
-	end)
-	subPolicy:SetPoint("LEFT", subCash, "RIGHT", 6, 0)
-	subPolicy:SetActiveState(self.taxSubTab == "policy")
+	local subLedger = UI:CreateButton(p, "Gilden-Kasse (" .. #ledger .. ")", 136, 22, function() SwitchSub("ledger") end)
+	subLedger:SetPoint("LEFT", subBescheid, "RIGHT", 5, 0)
+	subLedger:SetActiveState(activeMode == "ledger")
 
-	local subHist = UI:CreateButton(p, "Mein Verlauf", 118, 24, function()
-		PluribusMainFrame.taxSubTab = "history"
-		PluribusMainFrame:ShowTab(frame, "Guild Tax")
-	end)
-	subHist:SetPoint("LEFT", subPolicy, "RIGHT", 6, 0)
-	subHist:SetActiveState(self.taxSubTab == "history")
+	local subBilanz = UI:CreateButton(p, "Einnahmen & Bilanz", 136, 22, function() SwitchSub("cashflow") end)
+	subBilanz:SetPoint("LEFT", subLedger, "RIGHT", 5, 0)
+	subBilanz:SetActiveState(activeMode == "cashflow")
 
-	local scroll = UI:CreateScrollFrame(p, "PluribusHubTaxScroll", 726, 314)
-	scroll:SetPoint("TOPLEFT", subLedger, "BOTTOMLEFT", 0, -8)
+	local subHist = UI:CreateButton(p, "Buchungsjournal", 122, 22, function() SwitchSub("history") end)
+	subHist:SetPoint("LEFT", subBilanz, "RIGHT", 5, 0)
+	subHist:SetActiveState(activeMode == "history")
+
+	local cfgLinkBtn = UI:CreateButton(p, "Steuer-Einstellungen", 136, 22, function()
+		if _G.PluribusSettingsPanel and _G.PluribusSettingsPanel.Open then
+			_G.PluribusSettingsPanel:Open("Wirtschaft, AH & Steuer")
+		end
+	end)
+	cfgLinkBtn:SetPoint("TOPRIGHT", syncBtn, "BOTTOMRIGHT", 0, -6)
+
+	local scroll = UI:CreateScrollFrame(p, "PluribusHubTaxScroll", 724, host and 286 or 314)
+	scroll:SetPoint("TOPLEFT", subBescheid, "BOTTOMLEFT", 0, -6)
 	local y = -2
 
-	if self.taxSubTab == "ledger" then
+	-- ------------------------------------------------------------------------
+	-- SUB-TAB 1: STEUERBESCHEID (Official German Tax Assessment)
+	-- ------------------------------------------------------------------------
+	if activeMode == "bescheid" and b then
+		-- Steuerfahndung Alert Strip (if offline gold jump was detected)
+		if b.evasionFlag then
+			local warnCard = UI:CreateBannerCard(scroll.content, 696, 44, "Interface\\Icons\\Ability_Spy",
+				"|cfff87171Steuerfahndung: Ungeklärter Vermögenszuwachs erkannt!|r",
+				string.format("Während das Addon inaktiv war, stieg dein Bargeld um |cfffbbf24+%s|r. Bitte prüfen oder als geklärt markieren.", PluribusUtils:FormatGold(b.evasionDelta or 0)),
+				0.92, 0.28, 0.28, 130)
+			warnCard:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 0, y)
+			local clrBtn = UI:CreateButton(warnCard, "Prüfung klären", 114, 22, function()
+				tax:ClearEvasionFlag()
+				PluribusMainFrame:ShowTab(frame, "Economy")
+			end)
+			clrBtn:SetPoint("RIGHT", warnCard, "RIGHT", -8, 0)
+			y = y - 50
+		end
+
+		-- Grundfreibetrag & Stufen-Freibetrag Card
+		local fbCard = UI:CreateSection(scroll.content, "Freibeträge & Steuerklasse (" .. tostring(b.steuerklasse) .. ")", 696, 72)
+		fbCard:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 0, y)
+		if b.isLevelExempt then
+			local exLbl = UI:CreateLabel(fbCard, string.format(
+				"|cff38bdf8Twink-/Stufen-Freibetrag aktiv:|r Dein Charakter (Stufe %d) liegt bis Stufe %d unter der Steuerpflicht — Einkommensteuer ist ausgesetzt.",
+				tonumber(b.playerLevel) or 1, tonumber(b.minTaxLevel) or 0
+			), 0.90, 0.95, 1.0, "GameFontHighlightSmall")
+			exLbl:SetPoint("TOPLEFT", fbCard, "TOPLEFT", 12, -30)
+		elseif (b.freibetrag or 0) > 0 then
+			local fbPct = math.min(100, math.floor(((b.freibetragUsed or 0) / math.max(1, b.freibetrag)) * 100 + 0.5))
+			local fbBar = UI:CreateStatusBar(fbCard, 672, 20, fbPct >= 100 and 0.92 or 0.22, fbPct >= 100 and 0.62 or 0.74, fbPct >= 100 and 0.18 or 0.52)
+			fbBar:SetPoint("TOPLEFT", fbCard, "TOPLEFT", 12, -26)
+			fbBar:SetBarData(fbPct,
+				string.format("Grundfreibetrag: %s von %s ausgeschöpft", PluribusUtils:FormatGold(b.freibetragUsed or 0), PluribusUtils:FormatGold(b.freibetrag or 0)),
+				(b.freibetragRem or 0) > 0 and ("Noch frei: " .. PluribusUtils:FormatGold(b.freibetragRem)) or "Voll ausgeschöpft")
+			local fbSub = UI:CreateLabel(fbCard,
+				string.format("Aktuelle Progressionsstufe: |cfffbbf24%s|r  ·  Werbungskosten-Abzug: |cff4ade80%d%%|r  ·  Stufen-Freibetrag: |cff94a3b8%s|r",
+					tostring(b.bracketLabel or ""),
+					pol.deductExpenses and (b.deductPct or 100) or 0,
+					(b.minTaxLevel or 0) > 0 and ("bis Lvl " .. tostring(b.minTaxLevel)) or "Aus"),
+				0.74, 0.82, 0.90, "GameFontHighlightSmall")
+			fbSub:SetPoint("TOPLEFT", fbBar, "BOTTOMLEFT", 0, -5)
+		else
+			local fbOff = UI:CreateLabel(fbCard, string.format(
+				"Grundfreibetrag: |cff94a3b80g (jedes Einkommen steuerpflichtig)|r  ·  Tarifstufe: |cfffbbf24%s|r  ·  Werbungskosten: |cff4ade80%s|r",
+				tostring(b.bracketLabel or ""),
+				pol.deductExpenses and (tostring(b.deductPct or 100) .. "% absetzbar") or "Aus"),
+				0.82, 0.88, 0.95, "GameFontHighlightSmall")
+			fbOff:SetPoint("TOPLEFT", fbCard, "TOPLEFT", 12, -32)
+		end
+		y = y - 78
+
+		-- Helper to draw formal Bescheid line items
+		local rowIdx = 0
+		local function AddBescheidRow(leftTxt, subTxt, rightTxt, accentCol)
+			rowIdx = rowIdx + 1
+			local row = UI:CreateListRow(scroll.content, 696, subTxt and 32 or 24, rowIdx)
+			row:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 0, y)
+			local l1 = UI:CreateLabel(row, leftTxt, 0.94, 0.96, 1.0, subTxt and "GameFontNormalSmall" or "GameFontHighlightSmall")
+			l1:SetPoint("TOPLEFT", row, "TOPLEFT", 10, subTxt and -3 or -5)
+			if subTxt then
+				local lSub = UI:CreateLabel(row, subTxt, 0.62, 0.72, 0.84, "GameFontHighlightSmall")
+				lSub:SetPoint("TOPLEFT", l1, "BOTTOMLEFT", 0, -1)
+			end
+			local rLbl = UI:CreateLabel(row, (accentCol or "|cffffffff") .. rightTxt .. "|r", 1, 1, 1, "GameFontNormalSmall")
+			rLbl:SetPoint("RIGHT", row, "RIGHT", -10, 0)
+			y = y - (subTxt and 34 or 26)
+		end
+
+		local sec1 = UI:CreateLabel(scroll.content, "|cfffbbf24I. Bemessungsgrundlage (Einkünfte & Abzüge)|r", 1, 1, 1, "GameFontNormalSmall")
+		sec1:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 4, y)
+		y = y - 18
+
+		local incS = b.incomeBySource or {}
+		local expS = b.expenseByType or {}
+		AddBescheidRow(
+			"+ Brutto-Einnahmen (Gesamt)",
+			string.format("Loot: %s  ·  Quests: %s  ·  AH: %s  ·  Händler: %s",
+				PluribusUtils:FormatGold(incS.loot or 0),
+				PluribusUtils:FormatGold(incS.quest or 0),
+				PluribusUtils:FormatGold(incS.ah or 0),
+				PluribusUtils:FormatGold(incS.vendor or 0)),
+			PluribusUtils:FormatGold(b.grossEarned or 0),
+			"|cff4ade80"
+		)
+		AddBescheidRow(
+			string.format("./. Absetzbare Werbungskosten (%d%% anerkannt)", pol.deductExpenses and (b.deductPct or 100) or 0),
+			string.format("Reparaturen: %s  ·  Flugrouten: %s  ·  Reagenzien/Bedarf: %s",
+				PluribusUtils:FormatGold(expS.repair or 0),
+				PluribusUtils:FormatGold(expS.flight or 0),
+				PluribusUtils:FormatGold(expS.consumable or 0)),
+			"-" .. PluribusUtils:FormatGold(b.deductibleEff or 0),
+			"|cff38bdf8"
+		)
+		AddBescheidRow(
+			"./. Grundfreibetrag (steuerfreies Existenzminimum)",
+			nil,
+			"-" .. PluribusUtils:FormatGold(b.freibetragUsed or 0),
+			"|cff38bdf8"
+		)
+		AddBescheidRow(
+			"= Zu versteuerndes Einkommen (zvE)",
+			nil,
+			PluribusUtils:FormatGold(b.netTaxable or 0),
+			"|cfffbbf24"
+		)
+
+		y = y - 6
+		local sec2 = UI:CreateLabel(scroll.content, "|cfffbbf24II. Steuerfestsetzung & Sonderabgaben|r", 1, 1, 1, "GameFontNormalSmall")
+		sec2:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 4, y)
+		y = y - 18
+
+		local tb = b.taxBreakdown or {}
+		AddBescheidRow(
+			"Einkommensteuer (ESt)",
+			tostring(b.bracketLabel or ""),
+			PluribusUtils:FormatGold(tb.income or 0),
+			"|cfffbbf24"
+		)
+		AddBescheidRow(
+			string.format("Gewerbe- / Umsatzsteuer Auktionshaus (%d%%)", math.floor(b.ahRatePct or 0)),
+			pol.taxAuctionSales and "Aktiv auf AH-Verkaufserlöse (Posteingang)" or "Derzeit deaktiviert",
+			PluribusUtils:FormatGold(tb.ah or 0),
+			"|cfffbbf24"
+		)
+		AddBescheidRow(
+			string.format("Solidaritätszuschlag (Soli %.1f%%)", tonumber(b.soliPct) or 0),
+			(b.soliPct or 0) > 0 and "Zuschlag auf festgesetzte Einkommen- & Gewerbesteuer" or "Ausgesetzt (0%)",
+			PluribusUtils:FormatGold(tb.soli or 0),
+			"|cfffbbf24"
+		)
+		local petSub = b.petTaxEnabled
+			and (b.hasPet and ("Begleiter erfasst: " .. tostring(b.petLabel or "Begleiter") .. " (" .. PluribusUtils:FormatGold(b.petTaxWeeklyCopper or 0) .. "/Woche)") or ("Aktiv (" .. PluribusUtils:FormatGold(b.petTaxWeeklyCopper or 0) .. "/Woche) — kein Haustier erkannt"))
+			or "Haustiersteuer deaktiviert"
+		AddBescheidRow("Haustiersteuer (Jäger-/Hexer-Begleiter & Minipets)", petSub, PluribusUtils:FormatGold(tb.pet or 0), (tb.pet or 0) > 0 and "|cfffbbf24" or "|cff94a3b8")
+
+		if (b.luxuryTaxWeeklyCopper or 0) > 0 or (tb.luxury or 0) > 0 then
+			local luxSub = b.hasMount
+				and ("Reittier erfasst (" .. PluribusUtils:FormatGold(b.luxuryTaxWeeklyCopper or 0) .. "/Woche)")
+				or ("Aktiv (" .. PluribusUtils:FormatGold(b.luxuryTaxWeeklyCopper or 0) .. "/Woche) — noch kein Reittier")
+			AddBescheidRow("Reittier- & Luxussteuer", luxSub, PluribusUtils:FormatGold(tb.luxury or 0), (tb.luxury or 0) > 0 and "|cfffbbf24" or "|cff94a3b8")
+		end
+		if (pol.lateFeePct or 0) > 0 or (tb.lateFee or 0) > 0 then
+			AddBescheidRow(
+				string.format("Säumniszuschlag (%d%% ab 7 Tagen Verzug)", math.floor(pol.lateFeePct or 0)),
+				nil,
+				PluribusUtils:FormatGold(tb.lateFee or 0),
+				(tb.lateFee or 0) > 0 and "|cfff87171" or "|cff94a3b8"
+			)
+		end
+
+		y = y - 6
+		local sec3 = UI:CreateLabel(scroll.content, "|cfffbbf24III. Abrechnung & Zahlungsstatus|r", 1, 1, 1, "GameFontNormalSmall")
+		sec3:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 4, y)
+		y = y - 18
+
+		AddBescheidRow("= Festgesetzte Gesamtsteuer", nil, PluribusUtils:FormatGold(b.taxAccrued or 0), "|cfffbbf24")
+		AddBescheidRow("./. Bereits an Gildenbank abgeführt", nil, "-" .. PluribusUtils:FormatGold(b.taxPaid or 0), "|cff4ade80")
+		AddBescheidRow(
+			"= Offene Restschuld (" .. tostring(status.label or "Quitt") .. ")",
+			myDue > 0 and "Zahlbar mit 1 Klick über die Finanzamt-Leiste an der Gildenbank." or "Keine offene Forderung — vielen Dank für deine Steuerehrlichkeit!",
+			PluribusUtils:FormatGold(myDue),
+			myDue > 0 and "|cfff87171" or "|cff4ade80"
+		)
+
+	-- ------------------------------------------------------------------------
+	-- SUB-TAB 2: GILDEN-KASSE (Officer & Guild Compliance Overview)
+	-- ------------------------------------------------------------------------
+	elseif activeMode == "ledger" then
+		local sumCard = UI:CreateSection(scroll.content, "Gildenkassen-Übersicht (Steuermoral & offene Forderungen)", 696, 54)
+		sumCard:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 0, y)
+		local sumLbl = UI:CreateLabel(sumCard, string.format(
+			"Mitglieder: |cffffffff%d|r   ·   Eingezahlt: |cff4ade80%s|r   ·   Offen: |cfff87171%s|r   ·   Überfällig: |cfff87171%d|r   ·   Fahndung: |cfff87171%d|r",
+			totals.memberCount or #ledger,
+			PluribusUtils:FormatGold(totals.totalPaid or 0),
+			PluribusUtils:FormatGold(totals.totalDue or 0),
+			totals.overdueCount or 0,
+			totals.evasionCount or 0
+		), 0.92, 0.96, 1.0, "GameFontHighlightSmall")
+		sumLbl:SetPoint("TOPLEFT", sumCard, "TOPLEFT", 12, -28)
+		y = y - 60
+
 		for idx, r in ipairs(ledger) do
-			local row = UI:CreateListRow(scroll.content, 698, 36, idx)
+			local row = UI:CreateListRow(scroll.content, 696, 36, idx)
 			row:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 0, y)
 
 			local cIcon = UI:CreateClassIcon(row, r.class, 24)
 			cIcon:SetPoint("LEFT", row, "LEFT", 6, 0)
 
 			local _, _, _, hex = UI:GetClassColor(r.class)
-			local l1 = UI:CreateLabel(row, string.format("%s%s|r  |cff94a3b8Bezahlt: %s / Fällig: %s|r",
-				hex, r.name, PluribusUtils:FormatGold(r.taxPaid), PluribusUtils:FormatGold(r.taxAccrued)))
-			l1:SetPoint("LEFT", cIcon, "RIGHT", 8, 0)
+			local st = r.status or { code = "QUITT", color = "|cff4ade80" }
+			local petTag = r.hasPet and " |cff94a3b8[Haustier]|r" or ""
+			local l1 = UI:CreateLabel(row, string.format("%s%s|r  %s[%s]|r%s",
+				hex, r.name, st.color or "|cff94a3b8", st.code or "QUITT", petTag), 1, 1, 1, "GameFontNormalSmall")
+			l1:SetPoint("TOPLEFT", cIcon, "TOPRIGHT", 8, 1)
+
+			local l2 = UI:CreateLabel(row, string.format("Gezahlt: |cff4ade80%s|r  /  Festgesetzt: |cfffbbf24%s|r  ·  Umsatz: %s",
+				PluribusUtils:FormatGold(r.taxPaid), PluribusUtils:FormatGold(r.taxAccrued), PluribusUtils:FormatGold(r.grossEarned or 0)),
+				0.68, 0.78, 0.88, "GameFontHighlightSmall")
+			l2:SetPoint("TOPLEFT", l1, "BOTTOMLEFT", 0, -1)
 
 			local dueTxt
 			if r.balanceDue > 0 then
 				dueTxt = "|cfff87171Offen: " .. PluribusUtils:FormatGold(r.balanceDue) .. "|r"
 			elseif (r.taxAccrued or 0) > 0 then
-				dueTxt = "|cff4ade80Bezahlt (100%)|r"
+				dueTxt = "|cff4ade80Quitt (100%)|r"
 			else
-				dueTxt = "|cff94a3b80c (Kein Umsatz)|r"
+				dueTxt = "|cff94a3b80c offen|r"
 			end
-			local dueLbl = UI:CreateLabel(row, dueTxt)
-			dueLbl:SetPoint("RIGHT", row, "RIGHT", (not r.isSelf and r.balanceDue > 0) and -84 or -10, 0)
+			local dueLbl = UI:CreateLabel(row, dueTxt, 1, 1, 1, "GameFontNormalSmall")
+			dueLbl:SetPoint("RIGHT", row, "RIGHT", (not r.isSelf and r.balanceDue > 0) and -88 or -10, 0)
 
 			if not r.isSelf and r.balanceDue > 0 then
-				local remBtn = UI:CreateButton(row, "Erinnern", 70, 20, function()
+				local remBtn = UI:CreateButton(row, "Mahnung", 74, 20, function()
 					if _G.PluribusHiveMail then
-						_G.PluribusHiveMail:OpenComposer(r.name, "Gildensteuer-Erinnerung",
-							string.format("Freundliche Erinnerung: Deine offene Gildensteuer beträgt aktuell %s. Bitte direkt in die Gildenbank einzahlen.", PluribusUtils:FormatGold(r.balanceDue)))
+						_G.PluribusHiveMail:OpenComposer(r.name, "Finanzamt: Zahlungserinnerung",
+							string.format("Sehr geehrte(r) %s,\n\ngemäß aktuellem Steuerbescheid besteht eine offene Gildensteuer-Forderung in Höhe von %s.\nBitte begleichen Sie den Betrag zeitnah über die Finanzamt-Leiste direkt an der Gildenbank.\n\nMit freundlichen Grüßen\nIhr Gilden-Finanzamt", r.name, PluribusUtils:FormatGold(r.balanceDue)))
 					end
 				end)
 				remBtn:SetPoint("RIGHT", row, "RIGHT", -6, 0)
 			end
 			y = y - 38
 		end
-	elseif self.taxSubTab == "policy" then
-		local rateCard = UI:CreateCard(scroll.content, 696, 62, "Gildensteuersatz (% von Loot-, Quest- & AH-Gold)")
-		rateCard:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 0, y)
-		for i, pct in ipairs({ 0, 5, 10, 15, 20 }) do
-			local b = UI:CreateButton(rateCard, pct .. "%", 68, 24, function()
-				tax:UpdatePolicy({ enabled = pct > 0, ratePct = pct }, true)
-				PluribusMainFrame:ShowTab(frame, "Guild Tax")
-			end, pol.ratePct == pct and (pct == 0 or pol.enabled))
-			b:SetPoint("TOPLEFT", rateCard, "TOPLEFT", 12 + (i - 1) * 76, -28)
-		end
-		y = y - 70
 
-		local vaultInfo = UI:CreateCard(scroll.content, 696, 64, "Zahlungsziel: Direkt in die Gildenbank (Kein Eintreib-Charakter nötig)")
-		vaultInfo:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 0, y)
-		local vTxt = UI:CreateLabel(vaultInfo, "|cffcbd5e1Steuern werden direkt an der Gildenbank per 1-Klick-Button oder manueller Einzahlung beglichen.\nEine Zahlung wird erst als bezahlt verbucht, nachdem das Gold wirklich vom Inventar abgezogen wurde.|r", 1, 1, 1, "GameFontHighlightSmall")
-		vTxt:SetPoint("TOPLEFT", vaultInfo, "TOPLEFT", 12, -26)
-		vTxt:SetWidth(500)
-		local syncPolBtn = UI:CreateButton(vaultInfo, "An Gilde syncen", 142, 24, function()
-			tax:BroadcastPolicy()
-			UI:ShowNotification("|cff4ade80Gildensteuer-Richtlinie an die Gilde synchronisiert!|r", 2.8)
-		end, true)
-		syncPolBtn:SetPoint("RIGHT", vaultInfo, "RIGHT", -12, -6)
-		y = y - 72
-
-		local cb1 = UI:CreateCheckbox(scroll.content, "Loot-Gold automatisch besteuern (CHAT_MSG_MONEY + Loot-Delta)", pol.taxLootGold == true, function(v)
-			tax:UpdatePolicy({ taxLootGold = v }, true)
-		end)
-		cb1:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 4, y)
-		y = y - 30
-
-		local cb2 = UI:CreateCheckbox(scroll.content, "Quest-Gold automatisch besteuern (QUEST_TURNED_IN + Quest-Belohnung)", pol.taxQuestGold == true, function(v)
-			tax:UpdatePolicy({ taxQuestGold = v }, true)
-		end)
-		cb2:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 4, y)
-		y = y - 30
-
-		local cb3 = UI:CreateCheckbox(scroll.content, "AH-Verkäufe automatisch besteuern (Auktionshaus-Post / Einkommen)", pol.taxAuctionSales == true, function(v)
-			tax:UpdatePolicy({ taxAuctionSales = v }, true)
-		end)
-		cb3:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 4, y)
-		y = y - 30
-
-		local cb4 = UI:CreateCheckbox(scroll.content, "Händler-Verkäufe automatisch besteuern (Vendor / Merchant)", pol.taxVendorSales == true, function(v)
-			tax:UpdatePolicy({ taxVendorSales = v }, true)
-		end)
-		cb4:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 4, y)
-		y = y - 34
-	elseif self.taxSubTab == "cashflow" then
+	-- ------------------------------------------------------------------------
+	-- SUB-TAB 3: EINNAHMEN & BILANZ (Session & Lifetime Cashflow + Werbungskosten)
+	-- ------------------------------------------------------------------------
+	elseif activeMode == "cashflow" then
 		local sum = (tax.GetFinancialSummary and tax:GetFinancialSummary()) or {
 			sessionIncome = 0, sessionExpense = 0, sessionNet = 0, goldPerHour = 0,
 			totalIncome = 0, totalExpense = 0, totalNet = 0, byCategory = {},
@@ -1741,7 +2007,7 @@ function PluribusMainFrame:ShowGuildTaxTab(frame)
 		local tNet = tonumber(sum.totalNet) or (tInc - tExp)
 		local netCol = sNet >= 0 and "|cff4ade80" or "|cfff87171"
 
-		local card = UI:CreateSection(scroll.content, "Finanzamt — Visuelle Einnahmen- & Ausgaben-Bilanz (Details im Tooltip)", 698, 118)
+		local card = UI:CreateSection(scroll.content, "Einnahmen-Überschuss-Rechnung (EÜR — Session & Gesamt)", 696, 118)
 		card:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 0, y)
 
 		local headline = UI:CreateLabel(card, string.format(
@@ -1771,12 +2037,12 @@ function PluribusMainFrame:ShowGuildTaxTab(frame)
 			splitBar:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -56)
 		end
 
-		local legend = UI:CreateLabel(card, "|cff4ade80Grün = Einnahmen|r   ·   |cfff87171Rot = Ausgaben|r   ·   Mauszeiger über Balken für genaue Goldwerte", 0.68, 0.78, 0.88, "GameFontHighlightSmall")
+		local legend = UI:CreateLabel(card, "|cff4ade80Grün = Einnahmen|r   ·   |cfff87171Rot = Ausgaben|r   ·   Reparatur & Bedarf automatisch als Werbungskosten erfasst", 0.68, 0.78, 0.88, "GameFontHighlightSmall")
 		legend:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -84)
 
 		local rstBtn = UI:CreateButton(card, "Session zurücksetzen", 150, 22, function()
 			if tax.ResetCashflowSession then tax:ResetCashflowSession() end
-			PluribusMainFrame:ShowTab(frame, "Guild Tax")
+			PluribusMainFrame:ShowTab(frame, "Economy")
 		end)
 		rstBtn:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -10, 10)
 		y = y - 126
@@ -1785,10 +2051,10 @@ function PluribusMainFrame:ShowGuildTaxTab(frame)
 			{ key = "loot",   label = "Loot & Münzen" },
 			{ key = "quest",  label = "Quest-Belohnungen" },
 			{ key = "vendor", label = "Händler (An-/Verkauf)" },
-			{ key = "ah",     label = "Auktionshaus" },
-			{ key = "repair", label = "Reparaturkosten" },
+			{ key = "ah",     label = "Auktionshaus (GewSt)" },
+			{ key = "repair", label = "Reparatur (Absetzbar)" },
 			{ key = "mail",   label = "Post & Handel" },
-			{ key = "other",  label = "Sonstiges" },
+			{ key = "other",  label = "Flug & Sonstiges" },
 		}
 		local maxCatVol = 1
 		local parsedCats = {}
@@ -1802,7 +2068,7 @@ function PluribusMainFrame:ShowGuildTaxTab(frame)
 		end
 
 		for idx, cd in ipairs(parsedCats) do
-			local row = UI:CreateListRow(scroll.content, 698, 28, idx)
+			local row = UI:CreateListRow(scroll.content, 696, 28, idx)
 			row:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 0, y)
 			local l1 = UI:CreateLabel(row, cd.label, 0.92, 0.95, 0.99, "GameFontHighlightSmall")
 			l1:SetPoint("LEFT", row, "LEFT", 10, 0)
@@ -1833,24 +2099,42 @@ function PluribusMainFrame:ShowGuildTaxTab(frame)
 			end
 			y = y - 30
 		end
+
+	-- ------------------------------------------------------------------------
+	-- SUB-TAB 4: BUCHUNGSJOURNAL (Chronological Tax & Deduction Ledger)
+	-- ------------------------------------------------------------------------
 	else
 		local db = PluribusHive:GetDB()
 		local hist = (db.tax and db.tax.history) or {}
+		local TAG_MAP = {
+			PAID     = "|cff4ade80[BEZAHLT]|r ",
+			ACCRUED  = "|cfffbbf24[STEUER]|r ",
+			DEDUCT   = "|cff38bdf8[WERBUNG]|r ",
+			PET      = "|cffa78bfa[HAUSTIER]|r ",
+			LUXURY   = "|cfff472b6[LUXUS]|r ",
+			LATEFEE  = "|cfff87171[SÄUMNIS]|r ",
+			EVASION  = "|cfff87171[FAHNDUNG]|r ",
+		}
 		for idx, h in ipairs(hist) do
-			local row = UI:CreateListRow(scroll.content, 698, 28, idx)
+			local row = UI:CreateListRow(scroll.content, 696, 26, idx)
 			row:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 0, y)
-			local tag = h.kind == "PAID" and "|cff4ade80[PAID]|r " or "|cfffbbf24[TAX]|r "
-			local l1 = UI:CreateLabel(row, tag .. PluribusUtils:FormatGold(h.copper or 0) .. "  —  " .. tostring(h.note or ""))
+			local tag = TAG_MAP[h.kind] or "|cfffbbf24[BUCHUNG]|r "
+			local tsStr = (h.ts and h.ts > 0 and date) and date("%d.%m. %H:%M", h.ts) or ""
+			local l1 = UI:CreateLabel(row, tag .. PluribusUtils:FormatGold(h.copper or 0) .. "  —  " .. tostring(h.note or ""), 0.94, 0.96, 1.0, "GameFontHighlightSmall")
 			l1:SetPoint("LEFT", row, "LEFT", 8, 0)
-			y = y - 30
+			if tsStr ~= "" then
+				local lTs = UI:CreateLabel(row, tsStr, 0.56, 0.66, 0.78, "GameFontHighlightSmall")
+				lTs:SetPoint("RIGHT", row, "RIGHT", -8, 0)
+			end
+			y = y - 28
 		end
 		if #hist == 0 then
-			local em = UI:CreateLabel(scroll.content, "No tax entries recorded yet. Loot gold or turn in quests to see automatic tracking!", 0.68, 0.78, 0.88)
+			local em = UI:CreateLabel(scroll.content, "Noch keine Buchungen im Finanzamt-Journal vorhanden.", 0.68, 0.78, 0.88)
 			em:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 6, -8)
 		end
 	end
 
-	scroll.content:SetHeight(math.max(290, math.abs(y) + 12))
+	scroll.content:SetHeight(math.max(260, math.abs(y) + 12))
 end
 
 -- ============================================================================
@@ -1898,22 +2182,29 @@ function PluribusMainFrame:ShowNavigationTab(frame)
 end
 
 -- ============================================================================
--- TAB 7: MARKET & TOOLS (AH Prices & P2P DB | Raid Cooldowns | Suite Modules)
+-- TAB 3: ECONOMY (AH Markt & DB | Gilden-Marktplatz | Finanzamt)
 -- ============================================================================
 function PluribusMainFrame:ShowMarketToolsTab(frame)
 	local UI = _G.PluribusUIFramework
 	local p = frame.contentFrame
 
-	local function SwitchTool(mode)
-		PluribusMainFrame.toolsSubTab = mode
-		PluribusMainFrame:ShowTab(frame, "Market & Tools")
+	if self.toolsSubTab == "cooldowns" or self.toolsSubTab == "modules" then
+		self.toolsSubTab = "market"
+	elseif self.toolsSubTab == "cashflow" then
+		self.toolsSubTab = "tax"
+		self.taxSubTab = "cashflow"
 	end
 
-	local bMarket = UI:CreateButton(p, "AH Market & DB", 132, 26, function() SwitchTool("market") end)
+	local function SwitchTool(mode)
+		PluribusMainFrame.toolsSubTab = mode
+		PluribusMainFrame:ShowTab(frame, "Economy")
+	end
+
+	local bMarket = UI:CreateButton(p, "AH Markt & DB", 142, 26, function() SwitchTool("market") end)
 	bMarket:SetPoint("TOPLEFT", p, "TOPLEFT", 14, -12)
 	bMarket:SetActiveState(self.toolsSubTab == "market")
 
-	local bExch = UI:CreateButton(p, "Gilden-Marktplatz", 142, 26, function()
+	local bExch = UI:CreateButton(p, "Gilden-Marktplatz", 150, 26, function()
 		if _G.PluribusRaidCommand and _G.PluribusRaidCommand.RequestExchangeSync then
 			local now = time and time() or 0
 			if not _G.PluribusRaidCommand._lastExchSyncReq or (now - _G.PluribusRaidCommand._lastExchSyncReq) > 30 then
@@ -1926,13 +2217,9 @@ function PluribusMainFrame:ShowMarketToolsTab(frame)
 	bExch:SetPoint("LEFT", bMarket, "RIGHT", 6, 0)
 	bExch:SetActiveState(self.toolsSubTab == "exchange")
 
-	local bCd = UI:CreateButton(p, "Raid Cooldowns", 122, 26, function() SwitchTool("cooldowns") end)
-	bCd:SetPoint("LEFT", bExch, "RIGHT", 6, 0)
-	bCd:SetActiveState(self.toolsSubTab == "cooldowns")
-
-	local bMods = UI:CreateButton(p, "Suite Launchpad", 126, 26, function() SwitchTool("modules") end)
-	bMods:SetPoint("LEFT", bCd, "RIGHT", 6, 0)
-	bMods:SetActiveState(self.toolsSubTab == "modules")
+	local bTax = UI:CreateButton(p, "Finanzamt", 136, 26, function() SwitchTool("tax") end)
+	bTax:SetPoint("LEFT", bExch, "RIGHT", 6, 0)
+	bTax:SetActiveState(self.toolsSubTab == "tax")
 
 	if self.toolsSubTab ~= "market" then
 		if frame._plbMarketPanel then frame._plbMarketPanel:Hide() end
@@ -1947,7 +2234,7 @@ function PluribusMainFrame:ShowMarketToolsTab(frame)
 			exHost:SetPoint("TOPLEFT", p, "TOPLEFT", 14, -44)
 			exHost:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", -14, 8)
 			_G.PluribusRaidCommand:RenderExchangeInto(exHost, 724, 412, function()
-				PluribusMainFrame:ShowTab(frame, "Market & Tools")
+				PluribusMainFrame:ShowTab(frame, "Economy")
 			end)
 		else
 			RenderDisabledAddonNotice(p, "PluribusRaid", "Gilden-Marktplatz")
@@ -1955,234 +2242,15 @@ function PluribusMainFrame:ShowMarketToolsTab(frame)
 		return
 	end
 
-	if self.toolsSubTab == "cooldowns" then
-		local cdMod = _G.PluribusHiveCooldowns
-		local rtMod = _G.PluribusHiveRaidTools
+	if self.toolsSubTab == "tax" then
+		local taxHost = CreateFrame("Frame", nil, p)
+		taxHost:SetPoint("TOPLEFT", p, "TOPLEFT", 0, -40)
+		taxHost:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", 0, 0)
+		self:ShowGuildTaxTab(frame, taxHost)
+		return
+	end
 
-		-- Top-right Overlay toggle (fits cleanly right of the 4 main subtabs with 70px+ breathing room)
-		local stripBtn = UI:CreateButton(p, "Overlay An/Aus", 112, 26, function()
-			if _G.PluribusHiveUI then _G.PluribusHiveUI:ToggleCooldownOverlay() end
-		end, true)
-		stripBtn:SetPoint("TOPRIGHT", p, "TOPRIGHT", -14, -12)
-
-		-- Second toolbar: Active vs On-Screen Selection Menu + Scope filter + Raid Utility buttons (zero overlap across 724px)
-		local subActive = UI:CreateButton(p, "Aktive CDs", 92, 22, function()
-			PluribusMainFrame.cdSubTab = "active"
-			PluribusMainFrame:ShowTab(frame, "Market & Tools")
-		end)
-		subActive:SetPoint("TOPLEFT", p, "TOPLEFT", 14, -44)
-		subActive:SetActiveState(self.cdSubTab ~= "config")
-
-		local subCfg = UI:CreateButton(p, "Auswahl-Menü", 108, 22, function()
-			PluribusMainFrame.cdSubTab = "config"
-			PluribusMainFrame:ShowTab(frame, "Market & Tools")
-		end)
-		subCfg:SetPoint("LEFT", subActive, "RIGHT", 4, 0)
-		subCfg:SetActiveState(self.cdSubTab == "config")
-
-		local curScope = (cdMod and cdMod.GetScope and cdMod:GetScope()) or "ALL"
-		local scGroup = UI:CreateButton(p, "Gruppe", 60, 22, function()
-			if cdMod then cdMod:SetScope("GROUP") end
-			PluribusMainFrame:ShowTab(frame, "Market & Tools")
-		end)
-		scGroup:SetPoint("LEFT", subCfg, "RIGHT", 10, 0)
-		scGroup:SetActiveState(curScope == "GROUP")
-
-		local scGuild = UI:CreateButton(p, "Gilde", 52, 22, function()
-			if cdMod then cdMod:SetScope("GUILD") end
-			PluribusMainFrame:ShowTab(frame, "Market & Tools")
-		end)
-		scGuild:SetPoint("LEFT", scGroup, "RIGHT", 3, 0)
-		scGuild:SetActiveState(curScope == "GUILD")
-
-		local scAll = UI:CreateButton(p, "Alle", 42, 22, function()
-			if cdMod then cdMod:SetScope("ALL") end
-			PluribusMainFrame:ShowTab(frame, "Market & Tools")
-		end)
-		scAll:SetPoint("LEFT", scGuild, "RIGHT", 3, 0)
-		scAll:SetActiveState(curScope == "ALL")
-
-		local prevBtn = UI:CreateButton(p, "Vorschau", 72, 22, function()
-			if cdMod and cdMod.TriggerPreviewCooldowns then cdMod:TriggerPreviewCooldowns() end
-			PluribusMainFrame:ShowTab(frame, "Market & Tools")
-		end)
-		prevBtn:SetPoint("TOPRIGHT", p, "TOPRIGHT", -14, -44)
-
-		local rcBtn = UI:CreateButton(p, L("RAID_READY_BTN"), 86, 22, function()
-			if rtMod and rtMod.OpenReadyCheckWindow then rtMod:OpenReadyCheckWindow(true) end
-		end)
-		rcBtn:SetPoint("RIGHT", prevBtn, "LEFT", -4, 0)
-
-		local barBtn = UI:CreateButton(p, L("RAID_MARKER_BAR"), 84, 22, function()
-			if rtMod and rtMod.ToggleMarkerBar then rtMod:ToggleMarkerBar() end
-		end)
-		barBtn:SetPoint("RIGHT", rcBtn, "LEFT", -4, 0)
-
-		if self.cdSubTab == "config" and cdMod and cdMod.CATALOG then
-			-- Preset bar
-			local pLbl = UI:CreateLabel(p, "|cff94a3b8Vorlagen:|r", 0.72, 0.80, 0.90, "GameFontHighlightSmall")
-			pLbl:SetPoint("TOPLEFT", p, "TOPLEFT", 16, -74)
-
-			local presets = {
-				{ id = "RAID",      label = "Raid-Standard" },
-				{ id = "TANK_HEAL", label = "Tank & Heiler" },
-				{ id = "ALL",       label = "Alle an" },
-				{ id = "NONE",      label = "Alle aus" },
-			}
-			local px = 76
-			for _, pr in ipairs(presets) do
-				local pb = UI:CreateButton(p, pr.label, 98, 20, function()
-					cdMod:ApplyPreset(pr.id)
-					PluribusMainFrame:ShowTab(frame, "Market & Tools")
-				end)
-				pb:SetPoint("TOPLEFT", p, "TOPLEFT", px, -70)
-				px = px + 104
-			end
-
-			local selectedCount = 0
-			for _, item in ipairs(cdMod.CATALOG) do
-				if cdMod:IsSpellSelected(item.key) then selectedCount = selectedCount + 1 end
-			end
-			local cntLbl = UI:CreateLabel(p, string.format("|cff38bdf8%d / %d aktiv On-Screen|r", selectedCount, #cdMod.CATALOG), 1, 1, 1, "GameFontHighlightSmall")
-			cntLbl:SetPoint("TOPRIGHT", p, "TOPRIGHT", -18, -74)
-
-			local scroll = UI:CreateScrollFrame(p, "PluribusHubCDConfigScroll", 724, 348)
-			scroll:SetPoint("TOPLEFT", p, "TOPLEFT", 14, -96)
-
-			local catOrder = {
-				{ id = "BREZ",      title = "Battle Rez & Raid-Rettung" },
-				{ id = "DEFENSIVE", title = "Tank & Defensive Cooldowns" },
-				{ id = "UTILITY",   title = "Heiler & Raid-Utility" },
-				{ id = "OFFENSIVE", title = "Offensive Raid-Cooldowns" },
-				{ id = "INTERRUPT", title = "Unterbrechungen & CC" },
-			}
-
-			local y = -4
-			for _, cat in ipairs(catOrder) do
-				local catItems = {}
-				for _, item in ipairs(cdMod.CATALOG) do
-					if item.category == cat.id then table.insert(catItems, item) end
-				end
-				if #catItems > 0 then
-					local hdr = UI:CreateLabel(scroll.content, "|cfffbbf24" .. cat.title .. "|r", nil, nil, nil, "GameFontNormal")
-					hdr:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 4, y)
-					y = y - 22
-
-					local rows = math.ceil(#catItems / 2)
-					for idx, item in ipairs(catItems) do
-						local col = (idx - 1) % 2
-						local rowIdx = math.floor((idx - 1) / 2)
-						local rx = col * 348
-						local ry = y - rowIdx * 28
-
-						local _, _, _, hex = UI:GetClassColor(item.class)
-						local disp = cdMod:GetDisplayName(item)
-						local cdText = PluribusUtils:FormatTime(item.cd)
-						local lblText = string.format("%s%s|r |cff94a3b8(%s)|r", hex, disp, cdText)
-						local isOn = cdMod:IsSpellSelected(item.key)
-
-						local cb = UI:CreateCheckbox(scroll.content, lblText, isOn, function(checked)
-							cdMod:SetSpellSelected(item.key, checked)
-							local n = 0
-							for _, it in ipairs(cdMod.CATALOG) do
-								if cdMod:IsSpellSelected(it.key) then n = n + 1 end
-							end
-							cntLbl:SetText(string.format("|cff38bdf8%d / %d aktiv On-Screen|r", n, #cdMod.CATALOG))
-						end)
-						cb:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", rx + 4, ry)
-					end
-					y = y - rows * 28 - 8
-				end
-			end
-			scroll.content:SetHeight(math.max(336, math.abs(y) + 12))
-		else
-			local scroll = UI:CreateScrollFrame(p, "PluribusHubCDScroll", 724, 372)
-			scroll:SetPoint("TOPLEFT", p, "TOPLEFT", 14, -74)
-			local active = (cdMod and cdMod:GetActiveCooldowns()) or {}
-			local y = -4
-			for _, cd in ipairs(active) do
-				local r, g, b = UI:GetClassColor(cd.class)
-				local bar = UI:CreateStatusBar(scroll.content, 696, 24, r, g, b)
-				bar:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 0, y)
-				local pct = math.max(0, math.min(100, (cd.remaining / math.max(1, cd.duration)) * 100))
-				local est = cd.estimated and " |cff94a3b8[Est]|r" or " |cff4ade80[Exact]|r"
-				bar:SetBarData(pct, string.format("[%s] %s — %s%s", cd.category, cd.player, cd.name, est), PluribusUtils:FormatTime(cd.remaining), r, g, b)
-				y = y - 28
-			end
-			if #active == 0 then
-				local em = UI:CreateBannerCard(scroll.content, 694, 58, "Interface\\Icons\\Spell_Holy_BorrowedTime",
-					"|cff4ade80Alle ausgewählten Gilden- & Raid-Cooldowns sind bereit|r",
-					"Klicke oben auf 'On-Screen Auswahl-Menü', um genau festzulegen welche Fähigkeiten angezeigt werden, oder 'Test-Vorschau'.",
-					0.29, 0.87, 0.50)
-				em:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 0, y)
-			end
-			scroll.content:SetHeight(math.max(350, math.abs(y) + 12))
-		end
-	elseif self.toolsSubTab == "modules" then
-		local scroll = UI:CreateScrollFrame(p, "PluribusHubModulesScroll", 724, 402)
-		scroll:SetPoint("TOPLEFT", p, "TOPLEFT", 14, -48)
-		local y = -2
-
-		-- Unified 1-Click Suite Quick-Launcher Deck (every integrated module accessible via UI button!)
-		local deck = UI:CreateSection(scroll.content, "Schnellstart-Deck — Alle integrierten Suite-Funktionen (1-Klick)", 696, 94)
-		deck:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 0, y)
-		local row1 = {
-			{ label = "Codex / Attune", w = 102, primary = true, fn = function() if _G.PluribusCodex then _G.PluribusCodex:Open("attune") end end },
-			{ label = "Dungeon Journal", w = 106, fn = function() if _G.PluribusCodex then _G.PluribusCodex:Open("journal") end end },
-			{ label = "Instanz-Atlas", w = 92, fn = function() if _G.PluribusCodex then _G.PluribusCodex:Open("atlas") end end },
-			{ label = "Raid & MRT", w = 84, primary = true, fn = function() if _G.PluribusRaidCommand then _G.PluribusRaidCommand:Open("note") end end },
-			{ label = "Gilden-Handel", w = 94, fn = function() SwitchTool("exchange") end },
-			{ label = "CLM / DKP", w = 78, fn = function() PluribusMainFrame.hubSubTab = "clm"; PluribusMainFrame:OpenToTab("Guild Hub") end },
-			{ label = "Loot-Tracker", w = 90, fn = function() local g = _G.PluribusGearAdvisor or _G.PluribusHiveGearJudge; if g and g.ToggleLootTracker then g:ToggleLootTracker() end end },
-		}
-		local rx = 8
-		for _, b in ipairs(row1) do
-			local btn = UI:CreateButton(deck, b.label, b.w, 22, b.fn, b.primary)
-			btn:SetPoint("TOPLEFT", deck, "TOPLEFT", rx, -28)
-			rx = rx + b.w + 4
-		end
-		local row2 = {
-			{ label = "Loot Vault", w = 78, fn = function() if _G.PluribusHiveAtlasLoot then _G.PluribusHiveAtlasLoot:Toggle() end end },
-			{ label = "Wayfinder", w = 78, fn = function() if _G.PluribusHiveForever then _G.PluribusHiveForever:Toggle() end end },
-			{ label = "Combat DPS", w = 82, fn = function() if _G.PluribusCombatMeter then _G.PluribusCombatMeter:Toggle() end end },
-			{ label = "Quest Route", w = 82, fn = function() PluribusMainFrame.navSubTab = "compass"; PluribusMainFrame:OpenToTab("Nav & Guides") end },
-			{ label = "Gather Guide", w = 82, fn = function() if _G.PluribusHiveForever then _G.PluribusHiveForever:Open("gathering") end end },
-			{ label = "Officer DKP", w = 82, fn = function() if _G.PluribusOfficerDashboard then _G.PluribusOfficerDashboard:Toggle() end end },
-			{ label = "Finanzamt", w = 76, fn = function() PluribusMainFrame.taxSubTab = "cashflow"; PluribusMainFrame:OpenToTab("Guild Tax") end },
-			{ label = "HealBot+LoS", w = 84, fn = function() PluribusMainFrame:OpenToTab("HealBot") end },
-		}
-		rx = 8
-		for _, b in ipairs(row2) do
-			local btn = UI:CreateButton(deck, b.label, b.w, 22, b.fn)
-			btn:SetPoint("TOPLEFT", deck, "TOPLEFT", rx, -58)
-			rx = rx + b.w + 4
-		end
-		y = y - 102
-
-		local addons = (_G.PluribusAddonManager and _G.PluribusAddonManager.GetAllAddons) and _G.PluribusAddonManager:GetAllAddons() or {}
-		table.sort(addons, function(a, b) return (a.name or "") < (b.name or "") end)
-		for idx, addon in ipairs(addons) do
-			local isEnabled = addon.enabled == true
-			local row = UI:CreateListRow(scroll.content, 696, 28, idx)
-			row:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 0, y)
-			local badge = isEnabled and "|cff4ade80ON|r " or "|cfff87171OFF|r"
-			local lbl = UI:CreateLabel(row, badge .. "  |cffffffff" .. addon.name .. "|r  |cff94a3b8v" .. tostring(addon.version or "1.0") .. "|r")
-			lbl:SetPoint("LEFT", row, "LEFT", 8, 0)
-			local toggleBtn = UI:CreateButton(row, isEnabled and "Disable" or "Enable", 74, 22, function()
-				if _G.PluribusAddonManager then
-					_G.PluribusAddonManager:SetAddonEnabled(addon.name, not isEnabled)
-					PluribusMainFrame:ShowTab(frame, "Market & Tools")
-				end
-			end)
-			toggleBtn:SetPoint("RIGHT", row, "RIGHT", -6, 0)
-			local openBtn = UI:CreateButton(row, "Open", 64, 22, function()
-				PluribusMainFrame:LaunchAddon(addon.name)
-			end, true)
-			openBtn:SetPoint("RIGHT", toggleBtn, "LEFT", -6, 0)
-			y = y - 30
-		end
-		scroll.content:SetHeight(math.max(380, math.abs(y) + 12))
-	else
+	do
 		-- Persistent, preserved Market & P2P DB panel with TRUE Windowed Virtual Scrolling:
 		-- Lazily instantiates ONLY the <=8 rows visible in the viewport (even across 15,000+ AH items),
 		-- defers live GetItemInfo hydration during rapid scrollbar drags, and skips redundant row updates.
@@ -2555,9 +2623,112 @@ function PluribusMainFrame:ShowMarketToolsTab(frame)
 	end
 end
 
-function PluribusMainFrame:ShowHealBotTab(frame)
+-- ============================================================================
+-- TAB 5: RAID & HEAL (Live Raid Cooldowns | HealBot & Decursive)
+-- ============================================================================
+function PluribusMainFrame:ShowRaidHealTab(frame)
 	local UI = _G.PluribusUIFramework
-	local content = frame.contentFrame
+	local p = frame.contentFrame
+
+	local function SwitchRH(mode)
+		PluribusMainFrame.raidHealSubTab = mode
+		PluribusMainFrame:ShowTab(frame, "Raid & Heal")
+	end
+
+	local bCd = UI:CreateButton(p, "Raid Cooldowns", 136, 26, function() SwitchRH("cooldowns") end)
+	bCd:SetPoint("TOPLEFT", p, "TOPLEFT", 14, -12)
+	bCd:SetActiveState(self.raidHealSubTab ~= "healbot")
+
+	local bHb = UI:CreateButton(p, "HealBot & Decursive", 162, 26, function() SwitchRH("healbot") end)
+	bHb:SetPoint("LEFT", bCd, "RIGHT", 6, 0)
+	bHb:SetActiveState(self.raidHealSubTab == "healbot")
+
+	local bCodex = UI:CreateButton(p, "Codex & Attune", 122, 26, function()
+		if _G.PluribusCodex and _G.PluribusCodex.Open then _G.PluribusCodex:Open("attune") end
+	end)
+	bCodex:SetPoint("LEFT", bHb, "RIGHT", 12, 0)
+
+	if self.raidHealSubTab == "healbot" then
+		local hbHost = CreateFrame("Frame", nil, p)
+		hbHost:SetPoint("TOPLEFT", p, "TOPLEFT", 0, -40)
+		hbHost:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", 0, 0)
+		self:ShowHealBotTab(frame, hbHost)
+		return
+	end
+
+	local cdMod = _G.PluribusHiveCooldowns
+	local rtMod = _G.PluribusHiveRaidTools
+
+	local stripBtn = UI:CreateButton(p, "Overlay An/Aus", 112, 26, function()
+		if _G.PluribusHiveUI then _G.PluribusHiveUI:ToggleCooldownOverlay() end
+	end, true)
+	stripBtn:SetPoint("TOPRIGHT", p, "TOPRIGHT", -14, -12)
+
+	local curScope = (cdMod and cdMod.GetScope and cdMod:GetScope()) or "ALL"
+	local scGroup = UI:CreateButton(p, "Gruppe", 68, 22, function()
+		if cdMod then cdMod:SetScope("GROUP") end
+		PluribusMainFrame:ShowTab(frame, "Raid & Heal")
+	end)
+	scGroup:SetPoint("TOPLEFT", p, "TOPLEFT", 14, -44)
+	scGroup:SetActiveState(curScope == "GROUP")
+
+	local scGuild = UI:CreateButton(p, "Gilde", 60, 22, function()
+		if cdMod then cdMod:SetScope("GUILD") end
+		PluribusMainFrame:ShowTab(frame, "Raid & Heal")
+	end)
+	scGuild:SetPoint("LEFT", scGroup, "RIGHT", 4, 0)
+	scGuild:SetActiveState(curScope == "GUILD")
+
+	local scAll = UI:CreateButton(p, "Alle", 52, 22, function()
+		if cdMod then cdMod:SetScope("ALL") end
+		PluribusMainFrame:ShowTab(frame, "Raid & Heal")
+	end)
+	scAll:SetPoint("LEFT", scGuild, "RIGHT", 4, 0)
+	scAll:SetActiveState(curScope == "ALL")
+
+	local cfgBtn = UI:CreateButton(p, "Auswahl (Optionen)", 128, 22, function()
+		if _G.PluribusSettingsPanel and _G.PluribusSettingsPanel.Open then
+			_G.PluribusSettingsPanel:Open("Raid, DBM & Cooldowns")
+		end
+	end)
+	cfgBtn:SetPoint("TOPRIGHT", p, "TOPRIGHT", -14, -44)
+
+	local rcBtn = UI:CreateButton(p, L("RAID_READY_BTN"), 94, 22, function()
+		if rtMod and rtMod.OpenReadyCheckWindow then rtMod:OpenReadyCheckWindow(true) end
+	end)
+	rcBtn:SetPoint("RIGHT", cfgBtn, "LEFT", -6, 0)
+
+	local barBtn = UI:CreateButton(p, L("RAID_MARKER_BAR"), 90, 22, function()
+		if rtMod and rtMod.ToggleMarkerBar then rtMod:ToggleMarkerBar() end
+	end)
+	barBtn:SetPoint("RIGHT", rcBtn, "LEFT", -6, 0)
+
+	local scroll = UI:CreateScrollFrame(p, "PluribusHubCDScroll", 724, 372)
+	scroll:SetPoint("TOPLEFT", p, "TOPLEFT", 14, -74)
+	local active = (cdMod and cdMod:GetActiveCooldowns()) or {}
+	local y = -4
+	for _, cd in ipairs(active) do
+		local r, g, b = UI:GetClassColor(cd.class)
+		local bar = UI:CreateStatusBar(scroll.content, 696, 24, r, g, b)
+		bar:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 0, y)
+		local pct = math.max(0, math.min(100, (cd.remaining / math.max(1, cd.duration)) * 100))
+		local est = cd.estimated and " |cff94a3b8[Est]|r" or " |cff4ade80[Exact]|r"
+		bar:SetBarData(pct, string.format("[%s] %s — %s%s", cd.category, cd.player, cd.name, est), PluribusUtils:FormatTime(cd.remaining), r, g, b)
+		y = y - 28
+	end
+	if #active == 0 then
+		local em = UI:CreateBannerCard(scroll.content, 694, 58, "Interface\\Icons\\Spell_Holy_BorrowedTime",
+			"|cff4ade80Alle ausgewählten Gilden- & Raid-Cooldowns sind bereit|r",
+			"Welche Cooldowns angezeigt werden, lässt sich unter Einstellungen → Raid, DBM & Cooldowns festlegen.",
+			0.29, 0.87, 0.50)
+		em:SetPoint("TOPLEFT", scroll.content, "TOPLEFT", 0, y)
+	end
+	scroll.content:SetHeight(math.max(350, math.abs(y) + 12))
+end
+
+function PluribusMainFrame:ShowHealBotTab(frame, host)
+	local UI = _G.PluribusUIFramework
+	local content = host or frame.contentFrame
 	local hd = _G.PluribusHealDecursive
 	if hd and not hd.initialized and hd.Initialize then
 		hd:Initialize()
@@ -2570,18 +2741,22 @@ function PluribusMainFrame:ShowHealBotTab(frame)
 
 	local cfg = hd.config
 	local activeSub = self.healSubTab or "clickcast"
+	if activeSub == "preview" then
+		activeSub = "clickcast"
+		self.healSubTab = "clickcast"
+	end
 	local activeMod = self.healModTab or "none" -- none | shift | ctrl | alt
 	local cls = hd.GetPlayerClass and hd:GetPlayerClass() or "PRIEST"
 	local gridVisible = (hd.gridFrame and hd.gridFrame:IsShown()) or false
 	local panelW = math.max(700, math.floor((content:GetWidth() or 752) - 28))
-	local bodyH = math.max(300, math.floor((content:GetHeight() or 464) - 134))
+	local bodyH = math.max(260, math.floor((content:GetHeight() or (host and 424 or 464)) - 114))
 
-	-- Header Status & Quick-Launch Banner
-	local banner = UI:CreateCard(content, panelW, 74)
-	banner:SetPoint("TOPLEFT", 14, -12)
+	-- Clean Header Status & Quick-Launch Banner (zero inline shortcut clutter)
+	local banner = UI:CreateCard(content, panelW, 56)
+	banner:SetPoint("TOPLEFT", 14, -6)
 
 	local title = banner:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-	title:SetPoint("TOPLEFT", 14, -10)
+	title:SetPoint("TOPLEFT", 14, -8)
 	title:SetText("|cff38bdf8Pluribus HealBot + Decursive|r")
 
 	local stateStr = (hd.testBarCount and hd.testBarCount > 0)
@@ -2592,11 +2767,6 @@ function PluribusMainFrame:ShowHealBotTab(frame)
 	sub:SetPoint("TOPLEFT", 14, -30)
 	sub:SetText(string.format("Status: %s  ·  %s  ·  Klasse: |cfffbbf24%s|r  ·  Heilungen: |cff4ade80%d|r  ·  Cleanse: |cff38bdf8%d|r",
 		stateStr, modeStr, cls, (hd.sessionStats and hd.sessionStats.casts) or 0, (hd.sessionStats and hd.sessionStats.cleanses) or 0))
-
-	local hint = banner:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	hint:SetPoint("TOPLEFT", 14, -48)
-	hint:SetTextColor(0.58, 0.66, 0.76)
-	hint:SetText("Befehle: /healbot, /hb test 20, /hb tank, /hb skin raid40, /decursive  ·  20 Klick-Zauber + SmartCast Rez")
 
 	local toggleGridBtn = UI:CreateButton(banner, (cfg.enabled and gridVisible) and "Grid ausblenden" or "Live-Grid zeigen", 124, 24, function()
 		if hd.testBarCount and hd.testBarCount > 0 then
@@ -2611,9 +2781,9 @@ function PluribusMainFrame:ShowHealBotTab(frame)
 			hd:SaveConfig()
 			hd:RequestRebuild()
 		end
-		PluribusMainFrame:ShowTab(frame, "HealBot")
+		PluribusMainFrame:ShowTab(frame, "Raid & Heal")
 	end, cfg.enabled and gridVisible)
-	toggleGridBtn:SetPoint("TOPRIGHT", -10, -8)
+	toggleGridBtn:SetPoint("RIGHT", -10, 0)
 
 	local mufBtn = UI:CreateButton(banner, cfg.compactMUF and "Modus: MUF" or "Modus: HealBot", 104, 24, function()
 		hd:ToggleCompactMUF()
@@ -2627,39 +2797,25 @@ function PluribusMainFrame:ShowHealBotTab(frame)
 	end, cfg.showSolo == true)
 	soloBtn:SetPoint("RIGHT", mufBtn, "LEFT", -5, 0)
 
-	local testQuickBtn = UI:CreateButton(banner, (hd.testBarCount and hd.testBarCount > 0) and "Test AUS" or "Test (20)", 78, 22, function()
-		hd:SetTestBars((hd.testBarCount and hd.testBarCount > 0) and 0 or 20)
-		PluribusMainFrame:ShowTab(frame, "HealBot")
-	end, (hd.testBarCount and hd.testBarCount > 0))
-	testQuickBtn:SetPoint("BOTTOMRIGHT", -94, 8)
-
-	local resetBtn = UI:CreateButton(banner, "Standard", 76, 22, function()
-		hd:ResetClassDefaults()
-		UI:ShowNotification("Klassen-Standardzauber wiederhergestellt.", 2.0)
-		PluribusMainFrame:ShowTab(frame, "HealBot")
-	end)
-	resetBtn:SetPoint("BOTTOMRIGHT", -10, 8)
-
-	-- 5 Sub-tabs covering ALL HealBot + Decursive features
+	-- 4 Core Sub-tabs (Test-Balken, Reset & Stats via /hb test, /hb reset, /hb stats)
 	local subTabs = {
-		{ key = "clickcast", label = "Klick-Zauber (20)", w = 136 },
-		{ key = "decursive", label = "Decursive & Debuffs", w = 148 },
-		{ key = "groups",    label = "Gruppen & Tanks",   w = 136 },
-		{ key = "layout",    label = "Skins & Layout",    w = 130 },
-		{ key = "preview",   label = "Test-Balken",       w = 114 },
+		{ key = "clickcast", label = "Klick-Zauber (20)", w = 148 },
+		{ key = "decursive", label = "Decursive & Debuffs", w = 160 },
+		{ key = "groups",    label = "Gruppen & Tanks",   w = 148 },
+		{ key = "layout",    label = "Skins & Layout",    w = 140 },
 	}
 	local sx = 14
 	for _, st in ipairs(subTabs) do
 		local b = UI:CreateButton(content, st.label, st.w, 24, function()
 			PluribusMainFrame.healSubTab = st.key
-			PluribusMainFrame:ShowTab(frame, "HealBot")
+			PluribusMainFrame:ShowTab(frame, "Raid & Heal")
 		end, activeSub == st.key)
-		b:SetPoint("TOPLEFT", sx, -94)
+		b:SetPoint("TOPLEFT", sx, -70)
 		sx = sx + st.w + 6
 	end
 
 	local bodyCard = UI:CreateCard(content, panelW, bodyH)
-	bodyCard:SetPoint("TOPLEFT", 14, -124)
+	bodyCard:SetPoint("TOPLEFT", 14, -100)
 	local scroll = UI:CreateScrollFrame(bodyCard, "PluribusHealBotBodyScroll", panelW - 14, bodyH - 14)
 	scroll:SetPoint("TOPLEFT", bodyCard, "TOPLEFT", 7, -7)
 	local body = scroll.content
@@ -3003,61 +3159,6 @@ function PluribusMainFrame:ShowHealBotTab(frame)
 		end)
 		centerBtn:SetPoint("TOPLEFT", 10, y - 6)
 		endY = y - 44
-
-	else
-		-- TAB 5: LIVE ON-SCREEN TEST BARS & SESSION STATS
-		local hdr = UI:CreateLabel(body, "|cff38bdf8Live Test-Balken auf deinem Bildschirm (/hb test)|r", 1, 1, 1, "GameFontNormal")
-		hdr:SetPoint("TOPLEFT", 10, -8)
-
-		local subP = UI:CreateLabel(body, "Simuliere eine 5er-, 10er-, 20er- oder 40er-Gruppe direkt auf dem echten HealBot-Grid, um Skins, Spalten, Mana-Balken & Position perfekt einzustellen (beendet sich automatisch bei Kampfbeginn).", 0.72, 0.80, 0.90, "GameFontHighlightSmall")
-		subP:SetPoint("TOPLEFT", 10, -28)
-		subP:SetWidth(676)
-
-		local testDefs = {
-			{ n = 0,  l = "Test AUS (Live)" },
-			{ n = 5,  l = "5er Gruppe" },
-			{ n = 10, l = "10er Raid" },
-			{ n = 20, l = "20er Raid (ZG/AQ20)" },
-			{ n = 40, l = "40er Raid (MC/Naxx)" },
-		}
-		local tx = 10
-		for _, td in ipairs(testDefs) do
-			local tb = UI:CreateButton(body, td.l, 128, 28, function()
-				hd:SetTestBars(td.n)
-				PluribusMainFrame:ShowTab(frame, "HealBot")
-			end, (hd.testBarCount or 0) == td.n)
-			tb:SetPoint("TOPLEFT", tx, -68)
-			tx = tx + 134
-		end
-
-		local statCard = UI:CreateCard(body, 676, 86)
-		statCard:SetPoint("TOPLEFT", 10, -112)
-		local stTitle = UI:CreateLabel(statCard, "|cff4ade80Sitzungs-Statistik (Zero-CLEU Combat-Safe):|r", 1, 1, 1, "GameFontNormal")
-		stTitle:SetPoint("TOPLEFT", 12, -10)
-		local mins = math.max(1, math.floor((time() - ((hd.sessionStats and hd.sessionStats.startedAt) or time())) / 60))
-		local casts = (hd.sessionStats and hd.sessionStats.casts) or 0
-		local cleanses = (hd.sessionStats and hd.sessionStats.cleanses) or 0
-		local stBody = UI:CreateLabel(statCard, string.format(
-			"Gewirkte Klick-Heilzauber: |cff4ade80%d|r (%.1f/Min)  ·  Entzauberungen (Cleanse): |cff38bdf8%d|r  ·  Sitzung: %d Min",
-			casts, casts / mins, cleanses, mins), 0.88, 0.94, 0.98)
-		stBody:SetPoint("TOPLEFT", 12, -34)
-		local rstStats = UI:CreateButton(statCard, "Statistik zurücksetzen", 156, 22, function()
-			hd.sessionStats = { casts = 0, cleanses = 0, startedAt = time() }
-			PluribusMainFrame:ShowTab(frame, "HealBot")
-		end)
-		rstStats:SetPoint("BOTTOMLEFT", 12, 8)
-
-		local launchBtn = UI:CreateButton(body, "Echtes Live-Grid jetzt auf Bildschirm anzeigen", 310, 30, function()
-			hd.testBarCount = 0
-			cfg.enabled = true
-			cfg.showSolo = true
-			hd:SaveConfig()
-			hd:RequestRebuild()
-			UI:ShowNotification("HealBot Live-Grid aktiviert! Mit der Maus verschiebbar.", 2.5)
-			PluribusMainFrame:ShowTab(frame, "HealBot")
-		end, true)
-		launchBtn:SetPoint("TOPLEFT", 10, -214)
-		endY = -270
 	end
 
 	body:SetHeight(math.max(390, math.abs(endY) + 16))

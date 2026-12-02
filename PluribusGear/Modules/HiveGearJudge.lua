@@ -1024,7 +1024,195 @@ function PluribusGearAdvisor:ScoreItem(itemLinkOrID, profile, capTotals)
 	}
 end
 
--- Accurate Slot Comparison: 2H compares against MH + OH combined; Rings/Trinkets/1H compare against the weaker equipped slot!
+-- ============================================================================
+-- PRE-SIMULATED PYTHON GEARSIM LOOKUP (ITEMS + SET BONUSES + LEVEL + TALENTS + SPELLS)
+-- ============================================================================
+local ROLE_LABELS = {
+	melee_dps = "Nahkampf-DPS",
+	ranged_dps = "Fernkampf-DPS",
+	caster_dps = "Zauber-DPS",
+	tank = "Tank",
+	healer = "Heiler",
+}
+
+local CLASS_ROLES = {
+	WARRIOR = { "melee_dps", "tank" },
+	PALADIN = { "healer", "tank", "melee_dps" },
+	HUNTER  = { "ranged_dps" },
+	ROGUE   = { "melee_dps" },
+	PRIEST  = { "healer", "caster_dps" },
+	SHAMAN  = { "healer", "caster_dps", "melee_dps" },
+	MAGE    = { "caster_dps" },
+	WARLOCK = { "caster_dps" },
+	DRUID   = { "healer", "tank", "melee_dps", "caster_dps" },
+}
+
+local EQUIPLOC_TO_SIMSLOT = {
+	INVTYPE_HEAD = "Head", INVTYPE_NECK = "Neck", INVTYPE_SHOULDER = "Shoulder",
+	INVTYPE_CLOAK = "Back", INVTYPE_CHEST = "Chest", INVTYPE_ROBE = "Chest",
+	INVTYPE_WRIST = "Wrist", INVTYPE_HAND = "Hands", INVTYPE_WAIST = "Waist",
+	INVTYPE_LEGS = "Legs", INVTYPE_FEET = "Feet", INVTYPE_FINGER = "Finger1",
+	INVTYPE_TRINKET = "Trinket1", INVTYPE_WEAPONMAINHAND = "MainHand",
+	INVTYPE_WEAPON = "MainHand", INVTYPE_2HWEAPON = "MainHand",
+	INVTYPE_WEAPONOFFHAND = "OffHand", INVTYPE_SHIELD = "OffHand",
+	INVTYPE_HOLDABLE = "OffHand", INVTYPE_RANGED = "Ranged",
+	INVTYPE_RANGEDRIGHT = "Ranged", INVTYPE_THROWN = "Ranged", INVTYPE_RELIC = "Ranged",
+}
+
+local SIMSLOT_TO_RANK_KEY = {
+	Head = "HeadSlot", Neck = "NeckSlot", Shoulder = "ShoulderSlot",
+	Back = "BackSlot", Chest = "ChestSlot", Wrist = "WristSlot",
+	Hands = "HandsSlot", Waist = "WaistSlot", Legs = "LegsSlot",
+	Feet = "FeetSlot", Finger1 = "Finger0Slot", Finger2 = "Finger1Slot",
+	Trinket1 = "Trinket0Slot", Trinket2 = "Trinket1Slot",
+	MainHand = "MainHandSlot", OffHand = "SecondaryHandSlot", Ranged = "RangedSlot",
+}
+
+function PluribusGearAdvisor:GetGearSimDB()
+	if _G.PluribusDB and _G.PluribusDB.GetGearSim then
+		return _G.PluribusDB:GetGearSim()
+	end
+	return _G.PluribusGearSimDB or (_G.PluribusDB and _G.PluribusDB.GearSim)
+end
+
+function PluribusGearAdvisor:GetSelectedSimRole()
+	local gdb = self:GetGearDB()
+	local _, cls = UnitClass and UnitClass("player")
+	cls = cls or "WARRIOR"
+	local valid = CLASS_ROLES[cls] or { "melee_dps" }
+	if gdb.simRole then
+		for _, r in ipairs(valid) do
+			if r == gdb.simRole then return r end
+		end
+	end
+	gdb.simRole = valid[1]
+	return gdb.simRole
+end
+
+function PluribusGearAdvisor:CycleSimRole()
+	local gdb = self:GetGearDB()
+	local _, cls = UnitClass and UnitClass("player")
+	cls = cls or "WARRIOR"
+	local valid = CLASS_ROLES[cls] or { "melee_dps" }
+	local cur = self:GetSelectedSimRole()
+	for i, r in ipairs(valid) do
+		if r == cur then
+			gdb.simRole = valid[(i % #valid) + 1]
+			break
+		end
+	end
+	self.statCache = {}
+	self:RefreshBagUpgradeArrows()
+	self:RefreshCharacterDrawer()
+	self:RefreshTalentOverlay()
+	return gdb.simRole
+end
+
+function PluribusGearAdvisor:GetActiveGearSimProfile(levelOverride)
+	local gs = self:GetGearSimDB()
+	if not gs or not gs.profiles then return nil, nil end
+	local _, cls = UnitClass and UnitClass("player")
+	cls = cls or "WARRIOR"
+	local role = self:GetSelectedSimRole()
+	local myLvl = tonumber(levelOverride) or (UnitLevel and UnitLevel("player")) or 60
+	local bestLvl, bestProf = -1, nil
+	local prefix = cls .. ":" .. role .. ":"
+	for pKey, prof in pairs(gs.profiles) do
+		if pKey:sub(1, #prefix) == prefix then
+			local lv = tonumber(pKey:sub(#prefix + 1)) or 0
+			if lv <= myLvl and lv > bestLvl then
+				bestLvl = lv
+				bestProf = prof
+			end
+		end
+	end
+	if not bestProf then
+		-- Fallback to lowest available bracket for this class/role
+		local lowLvl = 999
+		for pKey, prof in pairs(gs.profiles) do
+			if pKey:sub(1, #prefix) == prefix then
+				local lv = tonumber(pKey:sub(#prefix + 1)) or 999
+				if lv < lowLvl then lowLvl = lv; bestProf = prof end
+			end
+		end
+	end
+	return bestProf, gs
+end
+
+function PluribusGearAdvisor:GetEquippedSetCounts()
+	local gs = self:GetGearSimDB()
+	local counts = {}
+	if not gs or not gs.items or not GetInventoryItemLink then return counts end
+	for invSlot = 1, 18 do
+		local lnk = GetInventoryItemLink("player", invSlot)
+		local iid = lnk and tonumber(lnk:match("item:(%d+)"))
+		local it = iid and gs.items[iid]
+		if it and it.set and it.set ~= "" then
+			counts[it.set] = (counts[it.set] or 0) + 1
+		end
+	end
+	return counts
+end
+
+function PluribusGearAdvisor:GetGearSimGuide(clsOverride, roleOverride)
+	local gs = self:GetGearSimDB()
+	if not gs or not gs.guides then return nil end
+	local _, cls = UnitClass and UnitClass("player")
+	cls = clsOverride or cls or "WARRIOR"
+	local role = roleOverride or self:GetSelectedSimRole()
+	return gs.guides[cls .. ":" .. role]
+end
+
+function PluribusGearAdvisor:GetSimSlotRankingList(prof, simSlot)
+	if not prof or not simSlot then return nil end
+	local rankKey = SIMSLOT_TO_RANK_KEY[simSlot] or simSlot
+	if prof.r and prof.r[rankKey] then
+		return prof.r[rankKey]
+	end
+	if prof.slots and prof.slots[simSlot] then
+		return prof.slots[simSlot]
+	end
+	return nil
+end
+
+function PluribusGearAdvisor:ScoreSimSetBonus(bonusEntry, weights)
+	if not bonusEntry then return 0 end
+	if bonusEntry.val then
+		return tonumber(bonusEntry.val) or 35
+	end
+	local st = bonusEntry.st
+	if type(st) ~= "table" then return 35 end
+	local total = 0
+	for k, v in pairs(st) do
+		local w = (weights and tonumber(weights[k])) or 1.0
+		total = total + (tonumber(v) or 0) * w
+	end
+	return total > 0 and total or 35
+end
+
+function PluribusGearAdvisor:GetGearSimRankInfo(itemID, equipLoc)
+	local prof, gs = self:GetActiveGearSimProfile()
+	if not prof or not gs or not itemID then return nil end
+	local simSlot = EQUIPLOC_TO_SIMSLOT[equipLoc or ""]
+	if not simSlot then return nil end
+	local list = self:GetSimSlotRankingList(prof, simSlot)
+	if not list then return nil end
+	for rankIdx, entry in ipairs(list) do
+		if entry.id == itemID then
+			return {
+				rank = rankIdx,
+				score = tonumber(entry.sc or entry.s) or 0,
+				enchant = entry.e,
+				total = #list,
+				slot = simSlot,
+				itemMeta = gs.items and gs.items[itemID],
+			}
+		end
+	end
+	return nil
+end
+
+-- Accurate Slot Comparison: Uses Pre-Simulated Python GearSim Ranking + Live Set-Bonus Delta + Level Awareness!
 function PluribusGearAdvisor:EvaluateItem(itemLinkOrID)
 	local specKey, profile = self:GetActiveProfile()
 	local capTotals = self:GetCurrentCapTotals()
@@ -1034,17 +1222,33 @@ function PluribusGearAdvisor:EvaluateItem(itemLinkOrID)
 	local slotIds = EQUIP_SLOTS[cand.equipLoc]
 	if not slotIds then return nil end
 
+	local myLvl = UnitLevel and UnitLevel("player") or 60
+	local _, myCls = UnitClass and UnitClass("player")
+	local candID = cand.id or (cand.link and tonumber(tostring(cand.link):match("item:(%d+)")))
+	local simProf, gs = self:GetActiveGearSimProfile(myLvl)
+
+	-- Lookup pre-simulated Python ranking score if available for this exact class/role/level
+	local candSimInfo = candID and self:GetGearSimRankInfo(candID, cand.equipLoc) or nil
+	local candScore = candSimInfo and candSimInfo.score or cand.score
+
 	local bestEqLink, bestEqEval = nil, nil
 	local compareScore = 0
 	local isEquipped = false
 
 	if cand.equipLoc == "INVTYPE_2HWEAPON" then
-		-- 2H replaces BOTH Mainhand (16) AND Offhand (17)
 		local mhLink = GetInventoryItemLink and GetInventoryItemLink("player", 16) or nil
 		local ohLink = GetInventoryItemLink and GetInventoryItemLink("player", 17) or nil
 		local mhEval = mhLink and self:ScoreItem(mhLink, profile, capTotals) or nil
 		local ohEval = ohLink and self:ScoreItem(ohLink, profile, capTotals) or nil
-		compareScore = (mhEval and mhEval.score or 0) + (ohEval and ohEval.score or 0)
+		local mhID = mhLink and tonumber(mhLink:match("item:(%d+)"))
+		local ohID = ohLink and tonumber(ohLink:match("item:(%d+)"))
+		local mhSim = mhID and self:GetGearSimRankInfo(mhID, "INVTYPE_WEAPONMAINHAND")
+		local ohSim = ohID and self:GetGearSimRankInfo(ohID, "INVTYPE_WEAPONOFFHAND")
+		if candSimInfo and (mhSim or ohSim) then
+			compareScore = (mhSim and mhSim.score or 0) + (ohSim and ohSim.score or 0)
+		else
+			compareScore = (mhEval and mhEval.score or 0) + (ohEval and ohEval.score or 0)
+		end
 		bestEqLink = mhLink
 		bestEqEval = mhEval
 		if cand.link and mhLink and cand.link == mhLink then isEquipped = true end
@@ -1057,7 +1261,9 @@ function PluribusGearAdvisor:EvaluateItem(itemLinkOrID)
 			end
 			if eqLink then
 				local eqEval = self:ScoreItem(eqLink, profile, capTotals)
-				local sc = eqEval and eqEval.score or 0
+				local eqID = tonumber(eqLink:match("item:(%d+)"))
+				local eqSim = eqID and self:GetGearSimRankInfo(eqID, cand.equipLoc)
+				local sc = (candSimInfo and eqSim and eqSim.score) or (eqEval and eqEval.score or 0)
 				if not worstScore or sc < worstScore then
 					worstScore = sc
 					bestEqLink = eqLink
@@ -1073,12 +1279,48 @@ function PluribusGearAdvisor:EvaluateItem(itemLinkOrID)
 		compareScore = worstScore or 0
 	end
 
-	local delta = cand.score - compareScore
+	-- Compute Set-Bonus Delta if candidate or equipped item belongs to a simulated Set!
+	local setBonusDelta = 0
+	if gs and gs.items and gs.sets and candID then
+		local setCounts = self:GetEquippedSetCounts()
+		local cMeta = gs.items[candID]
+		local eqID = bestEqLink and tonumber(bestEqLink:match("item:(%d+)"))
+		local eMeta = eqID and gs.items[eqID]
+		local cSet = cMeta and cMeta.set
+		local eSet = eMeta and eMeta.set
+		local simWeights = simProf and simProf.w or nil
+		if cSet and cSet ~= "" and cSet ~= eSet and gs.sets[cSet] then
+			local curN = setCounts[cSet] or 0
+			local nextN = curN + 1
+			for _, b in ipairs(gs.sets[cSet].b or gs.sets[cSet].bonuses or {}) do
+				if (b.c or b.n) == nextN then
+					setBonusDelta = setBonusDelta + self:ScoreSimSetBonus(b, simWeights)
+				end
+			end
+		end
+		if eSet and eSet ~= "" and eSet ~= cSet and gs.sets[eSet] then
+			local curN = setCounts[eSet] or 0
+			for _, b in ipairs(gs.sets[eSet].b or gs.sets[eSet].bonuses or {}) do
+				if (b.c or b.n) == curN then
+					setBonusDelta = setBonusDelta - self:ScoreSimSetBonus(b, simWeights)
+				end
+			end
+		end
+	end
+
+	local delta = (candScore - compareScore) + setBonusDelta
 	local pct
 	if compareScore <= 0 then
-		pct = cand.score > 0 and 100 or 0
+		pct = (candScore + setBonusDelta) > 0 and 100 or 0
 	else
-		pct = math.floor(((delta / compareScore) * 100) * 10 + 0.5) / 10
+		pct = math.floor(((delta / math.max(1, compareScore)) * 100) * 10 + 0.5) / 10
+	end
+
+	local reqLvl = tonumber(cand.reqLevel) or 0
+	local levelLocked = (reqLvl > myLvl)
+	local canUse = true
+	if self.CanClassUseItem then
+		canUse = self:CanClassUseItem(itemLinkOrID, myCls, myLvl, cand.equipLoc)
 	end
 
 	local capWarning = nil
@@ -1096,15 +1338,19 @@ function PluribusGearAdvisor:EvaluateItem(itemLinkOrID)
 	end
 
 	return {
-		equippable = true,
-		specName = specKey,
+		equippable = canUse,
+		specName = (simProf and simProf.role) or specKey,
+		simRank = candSimInfo and candSimInfo.rank or nil,
+		setBonusDelta = setBonusDelta,
+		levelLocked = levelLocked,
 		candidate = cand,
 		equipped = bestEqEval,
 		equippedLink = bestEqLink,
 		delta = delta,
 		pct = pct,
 		pctDelta = pct,
-		isUpgrade = (not isEquipped) and (pct >= 0.5),
+		isUpgrade = canUse and (not isEquipped) and (pct >= 0.5),
+		isDowngrade = canUse and (not isEquipped) and (pct <= -0.5),
 		isEquipped = isEquipped,
 		capWarning = capWarning,
 	}
@@ -1231,40 +1477,108 @@ function PluribusGearAdvisor:GetUpcomingBagUpgrades()
 	return upcoming
 end
 
-local bagUpgradeArrows = {}
+local bagUpgradeArrows = setmetatable({}, { __mode = "k" })
+
+-- Taint-free Upgrade (▲ green) / Downgrade (▼ red) / Future-Level (▲ gold) arrow badge for ANY equippable item button!
+function PluribusGearAdvisor:UpdateItemArrowBadge(btn, link)
+	if not btn then return end
+	local arr = bagUpgradeArrows[btn]
+	if not arr then
+		arr = btn:CreateTexture(nil, "OVERLAY")
+		arr:SetSize(13, 13)
+		arr:SetPoint("TOPLEFT", btn, "TOPLEFT", 1, -1)
+		arr:Hide()
+		bagUpgradeArrows[btn] = arr
+	end
+	if not link then
+		arr:Hide()
+		return
+	end
+	local ev = self:EvaluateItem(link)
+	if not ev or not ev.equippable or ev.isEquipped then
+		arr:Hide()
+		return
+	end
+	local myLvl = UnitLevel and UnitLevel("player") or 60
+	local reqLvl = (ev.candidate and ev.candidate.reqLevel) or 0
+	if ev.isUpgrade then
+		arr:SetTexture("Interface\\Buttons\\Arrow-Up-Up")
+		if reqLvl <= myLvl then
+			arr:SetVertexColor(0.20, 0.96, 0.42, 1) -- Green Up: Immediate Upgrade!
+		else
+			arr:SetVertexColor(0.98, 0.78, 0.16, 0.95) -- Gold Up: Upgrade at higher level!
+		end
+		arr:Show()
+	elseif ev.isDowngrade then
+		arr:SetTexture("Interface\\Buttons\\Arrow-Down-Up")
+		arr:SetVertexColor(0.96, 0.26, 0.26, 0.92) -- Red Down: Downgrade!
+		arr:Show()
+	else
+		arr:Hide()
+	end
+end
 
 function PluribusGearAdvisor:RefreshBagUpgradeArrows()
 	if InCombatLockdown and InCombatLockdown() then return end
-	local myLvl = UnitLevel and UnitLevel("player") or 60
+	local getSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+	local getLink = (C_Container and C_Container.GetContainerItemLink) or GetContainerItemLink
+
+	-- 1) Native Blizzard ContainerFrames 1..5
 	for bagIdx = 1, 5 do
 		local cf = _G["ContainerFrame" .. bagIdx]
 		if cf and cf:IsShown() then
 			local bagID = cf.GetID and cf:GetID() or (bagIdx - 1)
-			local size = (C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerNumSlots(bagID)) or (GetContainerNumSlots and GetContainerNumSlots(bagID)) or 0
+			local size = getSlots and getSlots(bagID) or 0
 			for btnIdx = 1, size do
 				local btn = _G["ContainerFrame" .. bagIdx .. "Item" .. btnIdx]
 				if btn then
-					local arr = bagUpgradeArrows[btn]
-					if not arr then
-						arr = btn:CreateTexture(nil, "OVERLAY")
-						arr:SetSize(14, 14)
-						arr:SetPoint("TOPLEFT", btn, "TOPLEFT", 1, -1)
-						arr:SetTexture("Interface\\Buttons\\Arrow-Up-Up")
-						arr:SetVertexColor(0.22, 0.96, 0.45, 1)
-						arr:Hide()
-						bagUpgradeArrows[btn] = arr
-					end
 					local slotID = btn.GetID and btn:GetID() or btnIdx
-					local link = (C_Container and C_Container.GetContainerItemLink and C_Container.GetContainerItemLink(bagID, slotID)) or (GetContainerItemLink and GetContainerItemLink(bagID, slotID))
-					local show = false
-					if link then
-						local ev = self:EvaluateItem(link)
-						if ev and ev.isUpgrade and ev.candidate and (ev.candidate.reqLevel or 0) <= myLvl then
-							show = true
-						end
-					end
-					arr:SetShown(show)
+					local link = getLink and getLink(bagID, slotID) or nil
+					self:UpdateItemArrowBadge(btn, link)
 				end
+			end
+		end
+	end
+
+	-- 2) Native Combined Bags (if active)
+	if _G.ContainerFrameCombinedBags and _G.ContainerFrameCombinedBags:IsShown() and _G.ContainerFrameCombinedBags.Items then
+		for _, btn in ipairs(_G.ContainerFrameCombinedBags.Items) do
+			local bagID = btn.GetBagID and btn:GetBagID()
+			local slotID = btn.GetID and btn:GetID()
+			local link = (bagID ~= nil and slotID ~= nil and getLink) and getLink(bagID, slotID) or nil
+			self:UpdateItemArrowBadge(btn, link)
+		end
+	end
+
+	-- 3) Loot Window (LootButton1..4 & GroupLootFrame1..4)
+	if _G.LootFrame and _G.LootFrame:IsShown() then
+		for i = 1, 4 do
+			local btn = _G["LootButton" .. i]
+			if btn and btn:IsShown() then
+				local slot = btn.slot or i
+				local link = GetLootSlotLink and GetLootSlotLink(slot) or nil
+				self:UpdateItemArrowBadge(btn, link)
+			end
+		end
+	end
+	for i = 1, 4 do
+		local glf = _G["GroupLootFrame" .. i]
+		if glf and glf:IsShown() and glf.IconFrame then
+			local link = glf.rollID and GetLootRollItemLink and GetLootRollItemLink(glf.rollID) or nil
+			self:UpdateItemArrowBadge(glf.IconFrame, link)
+		end
+	end
+
+	-- 4) Merchant Window (MerchantItem1..10)
+	if _G.MerchantFrame and _G.MerchantFrame:IsShown() then
+		local page = _G.MerchantFrame.page or 1
+		local perPage = _G.MERCHANT_ITEMS_PER_PAGE or 10
+		for i = 1, perPage do
+			local btn = _G["MerchantItem" .. i .. "ItemButton"]
+			if btn and btn:IsShown() then
+				local idx = (page - 1) * perPage + i
+				local link = GetMerchantItemLink and GetMerchantItemLink(idx) or nil
+				self:UpdateItemArrowBadge(btn, link)
 			end
 		end
 	end
@@ -2118,6 +2432,394 @@ function PluribusGearAdvisor:RefreshLootTracker()
 	f.feedL:SetText(table.concat(lines, "\n"))
 end
 
+-- ============================================================================
+-- CHARACTERFRAME DOCKED GEARJUDGE DRAWER (RESIZABLE) + TALENTFRAME OVERLAY
+-- ============================================================================
+local talentBadges = {}
+
+function PluribusGearAdvisor:NavigateToItemSource(src)
+	if not src then return end
+	if src.inst and _G.PluribusCodex and _G.PluribusCodex.StartDungeonQuestPrepRoute then
+		for _, inst in ipairs(_G.PluribusCodex.INSTANCES or {}) do
+			if inst.id == src.inst or inst.short == src.inst then
+				_G.PluribusCodex:StartDungeonQuestPrepRoute(inst)
+				return
+			end
+		end
+	end
+	if src.z and src.z ~= "" and _G.PluribusHiveForever and _G.PluribusHiveForever.PlanJourneyTo then
+		_G.PluribusHiveForever:PlanJourneyTo(src.z, tonumber(src.x) or 50, tonumber(src.y) or 50, src.label or "GearJudge-Ziel")
+	elseif _G.PluribusHive then
+		_G.PluribusHive:Print("|cff00ccffGearJudge Quelle:|r " .. tostring(src.label or src.z or "Unbekannt"))
+	end
+end
+
+function PluribusGearAdvisor:OpenCharacterPanel()
+	if not (InCombatLockdown and InCombatLockdown()) then
+		if ToggleCharacter and _G.CharacterFrame and not _G.CharacterFrame:IsShown() then
+			pcall(ToggleCharacter, "PaperDollFrame")
+		elseif _G.CharacterFrame and not _G.CharacterFrame:IsShown() then
+			pcall(_G.CharacterFrame.Show, _G.CharacterFrame)
+		end
+	end
+	self:EnsureCharacterDrawer()
+	if _G.PluribusCharacterGearDrawer then
+		_G.PluribusCharacterGearDrawer:Show()
+		self:RefreshCharacterDrawer()
+	end
+end
+
+function PluribusGearAdvisor:EnsureCharacterDrawer()
+	if not _G.CharacterFrame then return nil end
+	local UI = _G.PluribusUIFramework
+
+	if not _G.PluribusCharGearToggleBtn then
+		local tBtn = CreateFrame("Button", "PluribusCharGearToggleBtn", _G.CharacterFrame, "UIPanelButtonTemplate")
+		tBtn:SetSize(92, 22)
+		tBtn:SetPoint("TOPRIGHT", _G.CharacterFrame, "TOPRIGHT", -36, -34)
+		tBtn:SetText("GearJudge")
+		tBtn:SetScript("OnClick", function()
+			local d = PluribusGearAdvisor:EnsureCharacterDrawer()
+			if d then
+				if d:IsShown() then d:Hide() else d:Show(); PluribusGearAdvisor:RefreshCharacterDrawer() end
+			end
+		end)
+	end
+
+	local f = _G.PluribusCharacterGearDrawer
+	if f then return f end
+
+	f = CreateFrame("Frame", "PluribusCharacterGearDrawer", _G.CharacterFrame, BackdropTemplateMixin and "BackdropTemplate" or nil)
+	f:SetSize(370, 440)
+	f:SetPoint("TOPLEFT", _G.CharacterFrame, "TOPRIGHT", 6, -12)
+	f:SetFrameStrata("HIGH")
+	f:SetClampedToScreen(true)
+	f:SetMovable(true)
+	f:EnableMouse(true)
+	f:RegisterForDrag("LeftButton")
+	f:SetScript("OnDragStart", f.StartMoving)
+	f:SetScript("OnDragStop", f.StopMovingOrSizing)
+	if UI and UI.ApplyBackdrop then
+		UI:ApplyBackdrop(f, 0.05, 0.07, 0.11, 0.97, 0.22, 0.56, 0.88, 1)
+	end
+	if UI and UI.MakeResizable then
+		UI:MakeResizable(f, { minWidth = 300, minHeight = 320, maxWidth = 680, maxHeight = 760, onResize = function() PluribusGearAdvisor:RefreshCharacterDrawer() end })
+	end
+
+	f.title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	f.title:SetPoint("TOPLEFT", 12, -10)
+	f.title:SetText("|cff00ccffPluribus GearJudge|r |cff94a3b8(Python-Sim)|r")
+
+	local closeBtn = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+	closeBtn:SetPoint("TOPRIGHT", -2, -2)
+
+	f.subTab = "gear" -- gear | spells | talents
+	f.body = CreateFrame("Frame", nil, f)
+	f.body:SetPoint("TOPLEFT", 8, -32)
+	f.body:SetPoint("BOTTOMRIGHT", -8, 12)
+
+	f:Hide()
+	return f
+end
+
+function PluribusGearAdvisor:RefreshCharacterDrawer()
+	local f = _G.PluribusCharacterGearDrawer
+	if not f or not f:IsShown() then return end
+	local UI = _G.PluribusUIFramework
+	local body = f.body
+	for _, ch in ipairs({ body:GetChildren() }) do ch:Hide(); ch:SetParent(nil) end
+	for _, rg in ipairs({ body:GetRegions() }) do if rg.Hide then rg:Hide() end end
+
+	local myLvl = UnitLevel and UnitLevel("player") or 60
+	local role = self:GetSelectedSimRole()
+	local simProf, gs = self:GetActiveGearSimProfile(myLvl)
+	local w = math.max(280, (body:GetWidth() or 350) - 4)
+
+	-- Role switcher + Sub-tabs
+	local roleBtn = UI:CreateButton(body, "Rolle: " .. (ROLE_LABELS[role] or role), 148, 22, function()
+		PluribusGearAdvisor:CycleSimRole()
+	end, true)
+	roleBtn:SetPoint("TOPLEFT", 0, 0)
+
+	local lvlLbl = body:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	lvlLbl:SetPoint("LEFT", roleBtn, "RIGHT", 8, 0)
+	lvlLbl:SetText(string.format("|cffffd100Stufe %d|r", myLvl))
+
+	local t1 = UI:CreateButton(body, "Ausrüstung", 92, 22, function() f.subTab = "gear"; PluribusGearAdvisor:RefreshCharacterDrawer() end, f.subTab == "gear")
+	t1:SetPoint("TOPLEFT", 0, -28)
+	local t2 = UI:CreateButton(body, "Zauber", 74, 22, function() f.subTab = "spells"; PluribusGearAdvisor:RefreshCharacterDrawer() end, f.subTab == "spells")
+	t2:SetPoint("LEFT", t1, "RIGHT", 4, 0)
+	local t3 = UI:CreateButton(body, "Talente", 74, 22, function() f.subTab = "talents"; PluribusGearAdvisor:RefreshCharacterDrawer() end, f.subTab == "talents")
+	t3:SetPoint("LEFT", t2, "RIGHT", 4, 0)
+
+	local scroll = CreateFrame("ScrollFrame", nil, body, "UIPanelScrollFrameTemplate")
+	scroll:SetPoint("TOPLEFT", 0, -56)
+	scroll:SetPoint("BOTTOMRIGHT", -22, 0)
+	local sc = CreateFrame("Frame", nil, scroll)
+	sc:SetWidth(math.max(240, w - 26))
+	scroll:SetScrollChild(sc)
+
+	local cy = -2
+	if not simProf then
+		local em = sc:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		em:SetPoint("TOPLEFT", 4, -8)
+		em:SetWidth(w - 34)
+		em:SetJustifyH("LEFT")
+		em:SetText("|cffffcc00Keine GearSim-Daten gefunden.|r Aktiviere 'PluribusDB' oder führe |cff00ccffpython3 tools/fetch_wowhead_db.py --sim-only|r aus.")
+		sc:SetHeight(80)
+		return
+	end
+
+	-- Active Set Bonuses Summary Banner
+	local setCounts = self:GetEquippedSetCounts()
+	local setParts = {}
+	for sId, cnt in pairs(setCounts) do
+		local sDisplay = (gs and gs.sets and gs.sets[sId] and gs.sets[sId].n) or sId
+		table.insert(setParts, string.format("%s (%d)", sDisplay, cnt))
+	end
+	if #setParts > 0 then
+		local sTxt = sc:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		sTxt:SetPoint("TOPLEFT", 4, cy)
+		sTxt:SetWidth(w - 34)
+		sTxt:SetJustifyH("LEFT")
+		sTxt:SetText("|cff4ade80Aktive Sets:|r " .. table.concat(setParts, ", "))
+		cy = cy - 22
+	end
+
+	local guide = self:GetGearSimGuide(nil, role)
+
+	if f.subTab == "gear" then
+		local slotOrder = { "Head", "Neck", "Shoulder", "Back", "Chest", "Wrist", "Hands", "Waist", "Legs", "Feet", "Finger1", "Trinket1", "MainHand", "OffHand", "Ranged" }
+		for _, sName in ipairs(slotOrder) do
+			local list = self:GetSimSlotRankingList(simProf, sName)
+			if list and #list > 0 then
+				local top = list[1]
+				local meta = gs and gs.items and gs.items[top.id]
+				local row = CreateFrame("Frame", nil, sc, BackdropTemplateMixin and "BackdropTemplate" or nil)
+				row:SetPoint("TOPLEFT", 0, cy)
+				row:SetSize(w - 30, 38)
+				if UI and UI.ApplyBackdrop then UI:ApplyBackdrop(row, 0.08, 0.11, 0.17, 0.92, 0.20, 0.28, 0.40, 0.85) end
+
+				local lbl = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+				lbl:SetPoint("TOPLEFT", 6, -4)
+				lbl:SetWidth(w - 106)
+				lbl:SetJustifyH("LEFT")
+				local iName = (meta and meta.n) or ("Item #" .. tostring(top.id))
+				local setTag = (meta and meta.set and meta.set ~= "") and (" |cff4ade80[Set]|r") or ""
+				lbl:SetText(string.format("|cff38bdf8%s:|r |cffffd100%s|r%s", sName, iName, setTag))
+
+				local sub = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+				sub:SetPoint("BOTTOMLEFT", 6, 4)
+				sub:SetWidth(w - 106)
+				sub:SetJustifyH("LEFT")
+				local src = meta and meta.src
+				local srcLabel = (src and (src.label or src.z)) or "Dungeon/Quest"
+				local enchTxt = (top.e and top.e ~= "" and top.e ~= "Keine") and (" · VZ: " .. tostring(top.e)) or ""
+				sub:SetText(string.format("Sim-Score: %.0f%s · %s", tonumber(top.sc or top.s) or 0, enchTxt, srcLabel))
+
+				if src and (src.z or src.inst) then
+					local rBtn = UI:CreateButton(row, "Route", 56, 20, function()
+						PluribusGearAdvisor:NavigateToItemSource(src)
+					end, true)
+					rBtn:SetPoint("RIGHT", -6, 0)
+				end
+				cy = cy - 42
+			end
+		end
+	elseif f.subTab == "spells" then
+		local rotHdr = sc:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+		rotHdr:SetPoint("TOPLEFT", 4, cy)
+		rotHdr:SetText("|cff38bdf8Zauber- & Kampf-Priorität (Stufe " .. tostring(myLvl) .. "):|r")
+		cy = cy - 18
+		local rotList = (guide and guide.rotation) or simProf.rotation or {}
+		local rotIdx = 0
+		for _, entry in ipairs(rotList) do
+			local reqLv = type(entry) == "table" and (tonumber(entry.lvl) or 1) or 1
+			if reqLv <= myLvl then
+				rotIdx = rotIdx + 1
+				local fs = sc:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+				fs:SetPoint("TOPLEFT", 8, cy)
+				fs:SetWidth(w - 38)
+				fs:SetJustifyH("LEFT")
+				if type(entry) == "table" then
+					local spName = tostring(entry.s or entry.name or "")
+					local cond = entry.c and (" |cff94a3b8- " .. tostring(entry.c) .. "|r") or ""
+					fs:SetText(string.format("|cffffd100%d.|r %s%s", rotIdx, spName, cond))
+				else
+					fs:SetText(string.format("|cffffd100%d.|r %s", rotIdx, tostring(entry)))
+				end
+				cy = cy - 22
+			end
+		end
+		cy = cy - 8
+		local trHdr = sc:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+		trHdr:SetPoint("TOPLEFT", 4, cy)
+		trHdr:SetText("|cff4ade80Klassenlehrer-Zauber (bis Stufe " .. tostring(myLvl) .. "):|r")
+		cy = cy - 18
+		local trList = (guide and guide.trainer) or simProf.trainer or {}
+		for _, sp in ipairs(trList) do
+			local lv = type(sp) == "table" and (tonumber(sp.lvl) or 1) or 1
+			if lv <= myLvl + 2 then
+				local fs = sc:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+				fs:SetPoint("TOPLEFT", 8, cy)
+				fs:SetWidth(w - 38)
+				fs:SetJustifyH("LEFT")
+				local tag = lv <= myLvl and "|cff4ade80[Lernen!]|r" or "|cff94a3b8[Bald]|r"
+				local spTitle = type(sp) == "table" and tostring(sp.s or sp.name or "") or tostring(sp)
+				local note = (type(sp) == "table" and sp.n) and (" |cff94a3b8(" .. tostring(sp.n) .. ")|r") or ""
+				fs:SetText(string.format("%s L%d %s%s", tag, lv, spTitle, note))
+				cy = cy - 18
+			end
+		end
+	else
+		local buildTitle = (guide and guide.buildName) or simProf.tree or simProf.build or "Standard"
+		local tHdr = sc:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+		tHdr:SetPoint("TOPLEFT", 4, cy)
+		tHdr:SetWidth(w - 36)
+		tHdr:SetJustifyH("LEFT")
+		tHdr:SetText("|cff38bdf8Build:|r |cffffd100" .. tostring(buildTitle) .. "|r")
+		cy = cy - 24
+
+		local openTBtn = UI:CreateButton(sc, "Talentfenster mit Overlay öffnen", 220, 22, function()
+			if ToggleTalentFrame then pcall(ToggleTalentFrame) end
+			PluribusGearAdvisor:RefreshTalentOverlay()
+		end, true)
+		openTBtn:SetPoint("TOPLEFT", 4, cy)
+		cy = cy - 30
+
+		local ptsAvail = math.max(0, myLvl - 9)
+		local pInfo = sc:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		pInfo:SetPoint("TOPLEFT", 4, cy)
+		pInfo:SetText(string.format("|cff94a3b8Talentpunkte auf Stufe %d: %d|r", myLvl, ptsAvail))
+		cy = cy - 20
+
+		local talList = (guide and guide.talents) or simProf.talents or {}
+		for idx, tStep in ipairs(talList) do
+			local fs = sc:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+			fs:SetPoint("TOPLEFT", 8, cy)
+			fs:SetWidth(w - 38)
+			fs:SetJustifyH("LEFT")
+			fs:SetText(string.format("|cffffd100%d.|r %s |cff4ade80(Ziel: %d Pkt · Baum %d)|r", idx, tostring(tStep.n or tStep.name or "Talent"), tonumber(tStep.r or tStep.ranks) or 1, tonumber(tStep.t or tStep.tab) or 1))
+			cy = cy - 18
+		end
+	end
+	sc:SetHeight(math.max(120, math.abs(cy) + 16))
+end
+
+function PluribusGearAdvisor:RefreshTalentOverlay()
+	local tf = _G.PlayerTalentFrame
+	if not tf or not tf:IsShown() then return end
+	local myLvl = UnitLevel and UnitLevel("player") or 60
+	local simProf = self:GetActiveGearSimProfile(myLvl)
+	local guide = self:GetGearSimGuide()
+	if not simProf and not guide then return end
+
+	if not _G.PluribusTalentOverlayBanner then
+		local UI = _G.PluribusUIFramework
+		local b = CreateFrame("Frame", "PluribusTalentOverlayBanner", tf, BackdropTemplateMixin and "BackdropTemplate" or nil)
+		b:SetSize(330, 34)
+		b:SetPoint("BOTTOMLEFT", tf, "TOPLEFT", 12, 2)
+		if UI and UI.ApplyBackdrop then
+			UI:ApplyBackdrop(b, 0.05, 0.08, 0.14, 0.96, 0.22, 0.85, 0.45, 1)
+		end
+		b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		b.text:SetPoint("LEFT", 8, 0)
+		b.text:SetPoint("RIGHT", -8, 0)
+		b.text:SetJustifyH("LEFT")
+	end
+
+	-- Find next talent to invest into across all 3 tabs
+	local curTab = PanelTemplates_GetSelectedTab and PanelTemplates_GetSelectedTab(tf) or 1
+	local nextRec = nil
+	local targetByName = {}
+	local talList = (guide and guide.talents) or (simProf and simProf.talents) or {}
+	local buildTitle = (guide and guide.buildName) or (simProf and (simProf.tree or simProf.build)) or ""
+	for _, tStep in ipairs(talList) do
+		local tName = tostring(tStep.n or tStep.name or "")
+		local tRanks = tonumber(tStep.r or tStep.ranks) or 1
+		local tTab = tonumber(tStep.t or tStep.tab) or 1
+		targetByName[string.lower(tName)] = { ranks = tRanks, tab = tTab, name = tName }
+		if not nextRec and GetNumTalents and GetTalentInfo then
+			for ti = 1, (GetNumTalents(tTab) or 0) do
+				local n, _, _, _, curRank = GetTalentInfo(tTab, ti)
+				if n and string.lower(n):find(string.lower(tName), 1, true) and (curRank or 0) < tRanks then
+					nextRec = { name = n, tab = tTab, cur = curRank or 0, target = tRanks }
+					break
+				end
+			end
+		end
+	end
+
+	local banner = _G.PluribusTalentOverlayBanner
+	if nextRec then
+		banner.text:SetText(string.format("|cff00ccffGearJudge:|r |cffffd100%s|r -> Nächstes: |cff4ade80%s (%d/%d, Baum %d)|r", tostring(buildTitle), nextRec.name, nextRec.cur, nextRec.target, nextRec.tab))
+	else
+		banner.text:SetText(string.format("|cff00ccffGearJudge:|r |cffffd100%s|r (Rolle: %s)", tostring(buildTitle), ROLE_LABELS[self:GetSelectedSimRole()] or ""))
+	end
+	banner:Show()
+
+	-- Draw taint-free rank badges & green glow on PlayerTalentFrameTalent1..24
+	if GetNumTalents and GetTalentInfo then
+		local numT = GetNumTalents(curTab) or 0
+		for i = 1, 24 do
+			local btn = _G["PlayerTalentFrameTalent" .. i]
+			if btn then
+				local badge = talentBadges[btn]
+				if not badge then
+					badge = CreateFrame("Frame", nil, btn)
+					badge:SetAllPoints(btn)
+					badge.fs = badge:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
+					badge.fs:SetPoint("TOPLEFT", btn, "TOPLEFT", 1, -1)
+					badge.glow = badge:CreateTexture(nil, "OVERLAY")
+					badge.glow:SetAllPoints(btn)
+					badge.glow:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
+					badge.glow:SetBlendMode("ADD")
+					badge.glow:SetVertexColor(0.20, 0.98, 0.45, 0.95)
+					badge.glow:Hide()
+					badge:Hide()
+					talentBadges[btn] = badge
+				end
+				if i <= numT then
+					local n, _, _, _, curRank = GetTalentInfo(curTab, i)
+					local matched = nil
+					if n then
+						local lowN = string.lower(n)
+						for k, info in pairs(targetByName) do
+							if info.tab == curTab and (lowN == k or lowN:find(k, 1, true) or k:find(lowN, 1, true)) then
+								matched = info
+								break
+							end
+						end
+					end
+					if matched then
+						local isNext = nextRec and nextRec.tab == curTab and nextRec.name == n
+						badge.fs:SetText(string.format("|cff4ade80%d/%d|r", curRank or 0, matched.ranks))
+						badge.glow:SetShown(isNext == true)
+						badge:Show()
+					else
+						badge:Hide()
+					end
+				else
+					badge:Hide()
+				end
+			end
+		end
+	end
+end
+
+function PluribusGearAdvisor:HookTalentFrame()
+	if self._talentHooked or not _G.PlayerTalentFrame then return end
+	self._talentHooked = true
+	_G.PlayerTalentFrame:HookScript("OnShow", function()
+		PluribusGearAdvisor:RefreshTalentOverlay()
+	end)
+	if hooksecurefunc and _G.PlayerTalentFrame_Update then
+		pcall(hooksecurefunc, "PlayerTalentFrame_Update", function()
+			PluribusGearAdvisor:RefreshTalentOverlay()
+		end)
+	end
+end
+
 function PluribusGearAdvisor:Initialize()
 	if self.initialized then return end
 	self.initialized = true
@@ -2125,13 +2827,29 @@ function PluribusGearAdvisor:Initialize()
 	self.session.lootLog = self.session.lootLog or {}
 	self:GetGearDB()
 
+	-- Dock GearJudge button & resizable drawer onto CharacterFrame
+	if _G.CharacterFrame then
+		self:EnsureCharacterDrawer()
+		_G.CharacterFrame:HookScript("OnShow", function()
+			PluribusGearAdvisor:EnsureCharacterDrawer()
+			PluribusGearAdvisor:RefreshCharacterDrawer()
+		end)
+	end
+	self:HookTalentFrame()
+
 	local f = CreateFrame("Frame")
 	for _, ev in ipairs({
+		"ADDON_LOADED",
 		"PLAYER_ENTERING_WORLD",
 		"PLAYER_EQUIPMENT_CHANGED",
 		"CHARACTER_POINTS_CHANGED",
 		"ACTIVE_TALENT_GROUP_CHANGED",
+		"PLAYER_LEVEL_UP",
 		"BAG_UPDATE_DELAYED",
+		"LOOT_OPENED",
+		"START_LOOT_ROLL",
+		"MERCHANT_SHOW",
+		"MERCHANT_UPDATE",
 		"CHAT_MSG_COMBAT_XP_GAIN",
 		"CHAT_MSG_MONEY",
 		"CHAT_MSG_LOOT",
@@ -2143,7 +2861,11 @@ function PluribusGearAdvisor:Initialize()
 	end
 
 	f:SetScript("OnEvent", function(_, event, arg1, arg2)
-		if event == "PLAYER_ENTERING_WORLD" then
+		if event == "ADDON_LOADED" and arg1 == "Blizzard_TalentUI" then
+			PluribusGearAdvisor:HookTalentFrame()
+		elseif event == "PLAYER_ENTERING_WORLD" then
+			PluribusGearAdvisor:EnsureCharacterDrawer()
+			PluribusGearAdvisor:HookTalentFrame()
 			PluribusGearAdvisor:SnapshotMyGearForAlts()
 			if PluribusGearAdvisor:GetGearDB().showXpBar then
 				PluribusGearAdvisor:ToggleXPBar(true)
@@ -2151,12 +2873,18 @@ function PluribusGearAdvisor:Initialize()
 			if PluribusGearAdvisor:GetGearDB().showLootTracker then
 				PluribusGearAdvisor:ToggleLootTracker(true)
 			end
-		elseif event == "PLAYER_EQUIPMENT_CHANGED" or event == "CHARACTER_POINTS_CHANGED" or event == "ACTIVE_TALENT_GROUP_CHANGED" then
+		elseif event == "PLAYER_EQUIPMENT_CHANGED" or event == "CHARACTER_POINTS_CHANGED" or event == "ACTIVE_TALENT_GROUP_CHANGED" or event == "PLAYER_LEVEL_UP" then
 			PluribusGearAdvisor.statCache = {}
 			PluribusGearAdvisor:SnapshotMyGearForAlts()
 			PluribusGearAdvisor:RefreshBagUpgradeArrows()
-		elseif event == "BAG_UPDATE_DELAYED" then
-			PluribusGearAdvisor:RefreshBagUpgradeArrows()
+			PluribusGearAdvisor:RefreshCharacterDrawer()
+			PluribusGearAdvisor:RefreshTalentOverlay()
+		elseif event == "BAG_UPDATE_DELAYED" or event == "LOOT_OPENED" or event == "START_LOOT_ROLL" or event == "MERCHANT_SHOW" or event == "MERCHANT_UPDATE" then
+			if C_Timer and C_Timer.After then
+				C_Timer.After(0.05, function() PluribusGearAdvisor:RefreshBagUpgradeArrows() end)
+			else
+				PluribusGearAdvisor:RefreshBagUpgradeArrows()
+			end
 		elseif event == "QUEST_COMPLETE" or event == "QUEST_DETAIL" then
 			if C_Timer and C_Timer.After then
 				C_Timer.After(0.1, function() PluribusGearAdvisor:RefreshQuestRewardBadges() end)
@@ -2211,6 +2939,11 @@ function PluribusGearAdvisor:Initialize()
 
 	if hooksecurefunc and _G.ContainerFrame_Update then
 		pcall(hooksecurefunc, "ContainerFrame_Update", function()
+			PluribusGearAdvisor:RefreshBagUpgradeArrows()
+		end)
+	end
+	if hooksecurefunc and _G.MerchantFrame_UpdateMerchantInfo then
+		pcall(hooksecurefunc, "MerchantFrame_UpdateMerchantInfo", function()
 			PluribusGearAdvisor:RefreshBagUpgradeArrows()
 		end)
 	end

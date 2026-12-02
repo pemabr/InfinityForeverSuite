@@ -153,6 +153,11 @@ function PluribusHiveAuction:GetPrice(itemID)
 	return nil
 end
 
+function PluribusHiveAuction:GetMarketPrice(itemID)
+	local rec = self:GetPrice(itemID)
+	return (rec and tonumber(rec.copper)) or 0
+end
+
 function PluribusHiveAuction:UpdateStatusBar()
 	if not self.panel or not self.panel.scanStatusLbl then return end
 	if self.fullScanActive then
@@ -1498,7 +1503,7 @@ function PluribusHiveAuction:AttachToAuctionHouse()
 	local searchBox = UI:CreateInputBox(panel, 380, 24, function()
 		ahDebounceRem = 0.20
 		searchDebounce:Show()
-	end)
+	end, "item")
 	searchBox:SetPoint("TOPLEFT", panel, "TOPLEFT", 12, -52)
 	panel.searchBox = searchBox
 
@@ -1606,13 +1611,34 @@ function PluribusHiveAuction:AttachToAuctionHouse()
 	end
 
 	UI:LayoutSideTabs(host, { sSell, sShop, sCancel, sDE, sNeeds, sPrices }, {
-		preferredY = -48,
-		minYOffset = -48,
-		spacing = 40,
-		drawer = panel,
-		drawerGap = 48,
-		drawerYOffset = -14,
+		preferredY = -52,
+		minYOffset = -52,
+		spacing = 46,
+		size = 34,
+		xOffset = -2,
 	})
+
+	-- Dock panel directly INSIDE the Auction House interior as an in-menu page (not a separate floating window!)
+	panel:ClearAllPoints()
+	panel:SetPoint("TOPLEFT", host, "TOPLEFT", 18, -66)
+	panel:SetPoint("BOTTOMRIGHT", host, "BOTTOMRIGHT", -12, 34)
+	panel:SetFrameLevel((host:GetFrameLevel() or 5) + 22)
+	panel:EnableMouse(true)
+	if panel.SetBackdrop then
+		panel:SetBackdrop({
+			bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
+			edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+			tile = true, tileSize = 32, edgeSize = 14,
+			insets = { left = 3, right = 3, top = 3, bottom = 3 },
+		})
+		panel:SetBackdropColor(0.07, 0.08, 0.11, 0.98)
+		panel:SetBackdropBorderColor(0.76, 0.62, 0.30, 0.95)
+	end
+	if hooksecurefunc and _G.PanelTemplates_SetTab then
+		pcall(hooksecurefunc, "PanelTemplates_SetTab", function(frame)
+			if frame == host then PluribusHiveAuction:ClosePanel() end
+		end)
+	end
 
 	-- Always start CLOSED when opening the AH so tabs never overlap or clutter the window
 	self:ClosePanel()

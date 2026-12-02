@@ -187,9 +187,10 @@ local function LookupQuestCoords(questID, questTitle, fallbackZone, isComplete)
 		end
 	end
 
-	-- 2. Optional PluribusWowheadDB quest coordinates
-	if _G.PluribusWowheadDB and _G.PluribusWowheadDB.quests and questID then
-		local qd = _G.PluribusWowheadDB.quests[questID]
+	-- 2. Optional PluribusDB quest coordinates
+	local pdbQuests = _G.PluribusDB and (_G.PluribusDB.Quests or _G.PluribusDB.quests)
+	if pdbQuests and questID then
+		local qd = pdbQuests[questID]
 		if type(qd) == "table" and qd.zone and qd.x and qd.y then
 			return CanonicalZone(qd.zone), tonumber(qd.x) or 50, tonumber(qd.y) or 50
 		end
@@ -616,10 +617,294 @@ function PluribusHiveDynamicRoute:ScheduleAutoSync(reason)
 	end
 end
 
+-- ============================================================================
+-- RIGHT-CLICK ON QUESTS TO NAVIGATE (QuestLog, QuestWatch & ObjectiveTracker)
+-- ============================================================================
+function PluribusHiveDynamicRoute:NavigateToQuest(questID, questTitle, fallbackZone, isComplete)
+	local nav = _G.PluribusNavigationUI
+	if not nav or not nav.SetWaypoint then return false end
+	local qid = tonumber(questID) or 0
+	local title = tostring(questTitle or ("Quest #" .. tostring(qid)))
+	local curZone = CanonicalZone((GetRealZoneText and GetRealZoneText()) or "Azeroth")
+	local z, x, y, mapID = LookupQuestCoords(qid, title, (fallbackZone and fallbackZone ~= "") and fallbackZone or curZone, isComplete == true)
+	local prefix = (isComplete == true) and "[Abgabe] " or "[Quest] "
+	nav:SetWaypoint(prefix .. title, z, x, y, mapID or 0)
+	return true
+end
+
+function PluribusHiveDynamicRoute:AddQuestToDynamicRoute(questID, questTitle, fallbackZone, isComplete)
+	local qid = tonumber(questID) or 0
+	local title = tostring(questTitle or ("Quest #" .. tostring(qid)))
+	local dr = self:GetDB()
+	local stableId = (qid > 0) and ("quest:" .. tostring(qid)) or ("questname:" .. title:lower())
+	dr.skippedIds[stableId] = nil
+
+	if not dr.includeQuests then
+		local curZone = CanonicalZone((GetRealZoneText and GetRealZoneText()) or "Azeroth")
+		local z, x, y, mapID = LookupQuestCoords(qid, title, (fallbackZone and fallbackZone ~= "") and fallbackZone or curZone, isComplete == true)
+		local exists = false
+		for _, ms in ipairs(dr.manualStops or {}) do
+			if ms.id == stableId then exists = true; break end
+		end
+		if not exists then
+			table.insert(dr.manualStops, {
+				id = stableId,
+				kind = "quest",
+				questID = qid,
+				title = title,
+				detail = (isComplete and "Abgabebereit · " or "") .. tostring(z),
+				zone = z,
+				x = x,
+				y = y,
+				mapID = mapID or 0,
+				isTurnIn = isComplete == true,
+			})
+		end
+	end
+	dr.activeStopId = stableId
+	self:SyncFromSources("quest_right_click", false)
+	return true
+end
+
+function PluribusHiveDynamicRoute:ShowQuestNavContextMenu(anchorFrame, questInfo)
+	if not questInfo or not questInfo.title then return end
+	local UI = _G.PluribusUIFramework
+	if not UI then
+		self:NavigateToQuest(questInfo.questID, questInfo.title, questInfo.zone, questInfo.isComplete)
+		return
+	end
+
+	if not self.questNavMenu then
+		local menu = CreateFrame("Frame", "PluribusQuestNavContextMenu", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+		menu:SetFrameStrata("FULLSCREEN_DIALOG")
+		menu:SetFrameLevel(125)
+		menu:SetClampedToScreen(true)
+		menu:EnableMouse(true)
+		local p = UI.palette
+		UI:ApplyBackdrop(menu, p.bg[1], p.bg[2], p.bg[3], 0.96, p.border[1], p.border[2], p.border[3], 0.95)
+		menu:Hide()
+		if _G.UISpecialFrames then
+			table.insert(_G.UISpecialFrames, "PluribusQuestNavContextMenu")
+		end
+		self.questNavMenu = menu
+	end
+
+	local menu = self.questNavMenu
+	UI:ClearContainer(menu)
+
+	local qRef = questInfo
+	local items = {
+		{
+			label = "Mit Pluribus navigieren",
+			r = 0.29, g = 0.87, b = 0.50,
+			fn = function()
+				PluribusHiveDynamicRoute:NavigateToQuest(qRef.questID, qRef.title, qRef.zone, qRef.isComplete)
+			end,
+		},
+		{
+			label = "Zur Dynamischen Route hinzufügen",
+			r = 0.22, g = 0.74, b = 0.97,
+			fn = function()
+				PluribusHiveDynamicRoute:AddQuestToDynamicRoute(qRef.questID, qRef.title, qRef.zone, qRef.isComplete)
+			end,
+		},
+		{
+			label = "Schließen",
+			r = 0.72, g = 0.78, b = 0.86,
+			fn = function() end,
+		},
+	}
+
+	local mw = 224
+	local rowH = 22
+	local pad = 6
+	menu:SetSize(mw, pad * 2 + 18 + #items * rowH)
+
+	local shortTitle = tostring(qRef.title):sub(1, 28)
+	local hdr = UI:CreateLabel(menu, "|cfffbbf24" .. shortTitle .. "|r", 0.98, 0.78, 0.24, "GameFontNormalSmall")
+	hdr:SetPoint("TOPLEFT", menu, "TOPLEFT", 10, -pad)
+
+	local y = -(pad + 18)
+	for _, it in ipairs(items) do
+		local btn = CreateFrame("Button", nil, menu)
+		btn:SetSize(mw - 10, rowH)
+		btn:SetPoint("TOPLEFT", menu, "TOPLEFT", 5, y)
+		local hl = btn:CreateTexture(nil, "HIGHLIGHT")
+		hl:SetAllPoints()
+		if hl.SetColorTexture then hl:SetColorTexture(0.22, 0.74, 0.97, 0.22) end
+		local txt = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		txt:SetPoint("LEFT", btn, "LEFT", 6, 0)
+		txt:SetJustifyH("LEFT")
+		txt:SetText(it.label)
+		if it.r then txt:SetTextColor(it.r, it.g, it.b, 1) end
+		local fn = it.fn
+		btn:SetScript("OnClick", function()
+			menu:Hide()
+			if fn then fn() end
+		end)
+		y = y - rowH
+	end
+
+	local cx, cy = GetCursorPosition and GetCursorPosition()
+	local scale = (UIParent and UIParent:GetEffectiveScale()) or 1
+	menu:ClearAllPoints()
+	if cx and cy then
+		menu:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", (cx / scale) + 4, (cy / scale) - 4)
+	elseif anchorFrame then
+		menu:SetPoint("TOPLEFT", anchorFrame, "TOPRIGHT", 4, 0)
+	else
+		menu:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+	end
+	menu:Show()
+end
+
+local function ResolveQuestInfoByLogIndex(questIdx)
+	if not questIdx or questIdx <= 0 then return nil end
+	if not _G.PluribusUtils or not _G.PluribusUtils.GetQuestLogEntry then return nil end
+	local title, level, isHeader, questID, isComplete = _G.PluribusUtils:GetQuestLogEntry(questIdx)
+	if not title or isHeader then return nil end
+
+	-- Find nearest preceding zone header in the Quest Log
+	local headerZone = CanonicalZone((GetRealZoneText and GetRealZoneText()) or "Azeroth")
+	for i = questIdx - 1, 1, -1 do
+		local hTitle, _, hIsHeader = _G.PluribusUtils:GetQuestLogEntry(i)
+		if hIsHeader and hTitle then
+			headerZone = CanonicalZone(hTitle)
+			break
+		end
+	end
+	return {
+		questID = tonumber(questID) or 0,
+		title = title,
+		level = tonumber(level) or 0,
+		zone = headerZone,
+		isComplete = (isComplete == true or isComplete == 1),
+	}
+end
+
+local hookedQuestButtons = setmetatable({}, { __mode = "k" })
+
+function PluribusHiveDynamicRoute:HookQuestRightClickNavigation()
+	local inCombat = (InCombatLockdown and InCombatLockdown()) == true
+
+	local function HandleQuestRightClick(btnFrame, questInfo)
+		if not questInfo then return end
+		if IsShiftKeyDown and IsShiftKeyDown() then
+			PluribusHiveDynamicRoute:NavigateToQuest(questInfo.questID, questInfo.title, questInfo.zone, questInfo.isComplete)
+		else
+			PluribusHiveDynamicRoute:ShowQuestNavContextMenu(btnFrame, questInfo)
+		end
+	end
+
+	-- 1. Classic / Warcraft Forever QuestLogTitleButton1..25
+	for i = 1, 25 do
+		local btn = _G["QuestLogTitleButton" .. i]
+		if btn and not hookedQuestButtons[btn] then
+			hookedQuestButtons[btn] = true
+			if not inCombat and btn.RegisterForClicks then
+				pcall(btn.RegisterForClicks, btn, "LeftButtonUp", "RightButtonUp")
+			end
+			if btn.HookScript then
+				pcall(btn.HookScript, btn, "OnClick", function(selfBtn, mouseBtn)
+					if mouseBtn ~= "RightButton" then return end
+					local offset = 0
+					if FauxScrollFrame_GetOffset and _G.QuestLogListScrollFrame then
+						offset = FauxScrollFrame_GetOffset(_G.QuestLogListScrollFrame) or 0
+					end
+					local qIdx = (selfBtn.GetID and selfBtn:GetID() or i) + offset
+					local qInfo = ResolveQuestInfoByLogIndex(qIdx)
+					HandleQuestRightClick(selfBtn, qInfo)
+				end)
+			end
+		end
+	end
+
+	-- 2. Modern Classic QuestLogEx / QuestMapLogTitleButton fallback if present
+	if hooksecurefunc and _G.QuestLogTitleButton_OnClick and not self._questTitleFnHooked then
+		self._questTitleFnHooked = true
+		pcall(hooksecurefunc, "QuestLogTitleButton_OnClick", function(selfBtn, mouseBtn)
+			if mouseBtn ~= "RightButton" or not selfBtn then return end
+			if hookedQuestButtons[selfBtn] then return end
+			local offset = (FauxScrollFrame_GetOffset and _G.QuestLogListScrollFrame) and (FauxScrollFrame_GetOffset(_G.QuestLogListScrollFrame) or 0) or 0
+			local qIdx = (selfBtn.GetID and selfBtn:GetID() or 0) + offset
+			local qInfo = ResolveQuestInfoByLogIndex(qIdx)
+			HandleQuestRightClick(selfBtn, qInfo)
+		end)
+	end
+
+	-- 3. Classic QuestWatchFrame / QuestWatchLine1..30 (right-click tracked quest text to navigate!)
+	if _G.QuestWatchFrame and not self._questWatchHooked then
+		self._questWatchHooked = true
+		if _G.QuestWatchFrame.HookScript then
+			pcall(_G.QuestWatchFrame.HookScript, _G.QuestWatchFrame, "OnMouseUp", function(selfWatch, mouseBtn)
+				if mouseBtn ~= "RightButton" then return end
+				local numWatches = (GetNumQuestWatches and GetNumQuestWatches()) or 0
+				if numWatches <= 0 then return end
+				local _, cy = GetCursorPosition and GetCursorPosition()
+				local scale = (selfWatch.GetEffectiveScale and selfWatch:GetEffectiveScale()) or 1
+				local cursorY = cy and (cy / scale) or nil
+				local bestWatchIdx = 1
+				local bestDelta = 999999
+				for wi = 1, 30 do
+					local line = _G["QuestWatchLine" .. wi]
+					if line and line:IsShown() and cursorY and line.GetTop and line.GetBottom then
+						local mid = ((line:GetTop() or 0) + (line:GetBottom() or 0)) * 0.5
+						local d = math.abs(cursorY - mid)
+						if d < bestDelta then
+							bestDelta = d
+							local text = line.GetText and line:GetText() or ""
+							-- Match quest watch index by title substring
+							for k = 1, numWatches do
+								local qLogIdx = GetQuestIndexForWatch and GetQuestIndexForWatch(k)
+								local qi = qLogIdx and ResolveQuestInfoByLogIndex(qLogIdx)
+								if qi and text ~= "" and text:find(qi.title, 1, true) then
+									bestWatchIdx = k
+									break
+								end
+							end
+						end
+					end
+				end
+				local qLogIdx = GetQuestIndexForWatch and GetQuestIndexForWatch(bestWatchIdx)
+				local qInfo = qLogIdx and ResolveQuestInfoByLogIndex(qLogIdx)
+				HandleQuestRightClick(selfWatch, qInfo)
+			end)
+		end
+	end
+
+	-- 4. Modern ObjectiveTracker dropdown hook (adds "Mit Pluribus navigieren" cleanly if UIDropDownMenu is used)
+	if hooksecurefunc and _G.QuestObjectiveTracker_OnOpenDropDown and not self._objTrackerDropHooked then
+		self._objTrackerDropHooked = true
+		pcall(hooksecurefunc, "QuestObjectiveTracker_OnOpenDropDown", function(selfDrop)
+			if not UIDropDownMenu_CreateInfo or not UIDropDownMenu_AddButton then return end
+			local block = selfDrop and selfDrop.activeFrame
+			local qid = block and block.id
+			if not qid then return end
+			local qTitle = (C_QuestLog and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(qid)) or ("Quest #" .. tostring(qid))
+			local info = UIDropDownMenu_CreateInfo()
+			info.text = "|cff38bdf8Mit Pluribus navigieren|r"
+			info.notCheckable = 1
+			info.func = function()
+				PluribusHiveDynamicRoute:NavigateToQuest(qid, qTitle, nil, false)
+			end
+			UIDropDownMenu_AddButton(info, _G.UIDROPDOWN_MENU_LEVEL)
+		end)
+	end
+
+	-- 5. Re-hook QuestLog buttons when QuestLogFrame is opened
+	if _G.QuestLogFrame and _G.QuestLogFrame.HookScript and not self._questLogShowHooked then
+		self._questLogShowHooked = true
+		pcall(_G.QuestLogFrame.HookScript, _G.QuestLogFrame, "OnShow", function()
+			PluribusHiveDynamicRoute:HookQuestRightClickNavigation()
+		end)
+	end
+end
+
 function PluribusHiveDynamicRoute:Initialize()
 	if self.initialized then return end
 	self.initialized = true
 	self:GetDB()
+	self:HookQuestRightClickNavigation()
 
 	if _G.PluribusMessaging and _G.PluribusMessaging.Subscribe then
 		_G.PluribusMessaging:Subscribe("HIVE_TODO_CHANGED", function()
@@ -642,11 +927,15 @@ function PluribusHiveDynamicRoute:Initialize()
 	end
 	f:SetScript("OnEvent", function(_, ev)
 		if ev == "PLAYER_ENTERING_WORLD" then
+			PluribusHiveDynamicRoute:HookQuestRightClickNavigation()
 			local dr = PluribusHiveDynamicRoute:GetDB()
 			if dr.autoSync and (dr.includeQuests or dr.includeTodos) then
 				PluribusHiveDynamicRoute:ScheduleAutoSync("login")
 			end
 		else
+			if ev == "QUEST_LOG_UPDATE" then
+				PluribusHiveDynamicRoute:HookQuestRightClickNavigation()
+			end
 			PluribusHiveDynamicRoute:ScheduleAutoSync(ev)
 		end
 	end)

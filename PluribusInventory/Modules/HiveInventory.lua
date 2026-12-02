@@ -945,41 +945,44 @@ function PluribusHiveInventory:SearchAll(query)
 	return results
 end
 
--- Bagnon-style side bookmark tab anchored to WoW's Bag & Bank windows (parented to UIParent = ZERO taint!)
+-- Single crisp "Pluribus Taschen" button anchored directly onto WoW's Bag & Bank windows (parented to UIParent = ZERO taint!)
 function PluribusHiveInventory:AttachToContainerHost(parent, isBank)
 	if not parent or attachedHosts[parent] or not _G.PluribusUIFramework then return end
 	if _G.PluribusHive and _G.PluribusHive:GetConfig().attachSideTabs == false then return end
 	attachedHosts[parent] = true
 
-	local tab = _G.PluribusUIFramework:CreateSideTab(UIParent, 1, {
-		icon = isBank and "Interface\\Icons\\INV_Box_02" or "Interface\\Icons\\INV_Misc_Bag_08",
-		title = isBank and "Alts & Guild Banks" or "Alts & Guild Bags",
-		tooltip = "View your Alts' and sharing Guildmates' bags & banks with icons and tooltips.",
-		yOffset = isBank and -54 or -36,
-		onClick = function()
-			if _G.PluribusHiveUI and _G.PluribusHiveUI.ToggleInventoryViewer then
-				_G.PluribusHiveUI:ToggleInventoryViewer(nil, isBank and "BANK" or "ALL")
+	local UI = _G.PluribusUIFramework
+	local btn = UI:CreateButton(UIParent, isBank and "Pluribus Bank" or "Pluribus Taschen", 118, 22, function()
+		PluribusHiveInventory:ToggleBagToolsDrawer(nil, isBank and "BANK" or "ALL")
+	end, true)
+	if btn then
+		btn:ClearAllPoints()
+		btn:SetPoint("BOTTOMLEFT", parent, "TOPLEFT", 6, 4)
+		btn:SetFrameStrata("HIGH")
+		btn:SetShown(parent:IsShown() == true)
+		btn:HookScript("OnEnter", function(selfB)
+			if GameTooltip then
+				GameTooltip:SetOwner(selfB, "ANCHOR_TOP")
+				GameTooltip:SetText("|cff38bdf8Pluribus Taschen-Zentrale|r")
+				GameTooltip:AddLine("Unified-Rucksack, Sortieren, Auto-Verkauf, Auto-Reparatur,", 0.82, 0.88, 0.96)
+				GameTooltip:AddLine("Trash-Liste, Restocker & Alts/Gilden-Inventar an einem Ort.", 0.82, 0.88, 0.96)
+				GameTooltip:Show()
 			end
-		end,
-	})
-	if tab then
-		tab:ClearAllPoints()
-		tab:SetPoint("TOPLEFT", parent, "TOPRIGHT", 0, isBank and -54 or -36)
-		tab:SetFrameStrata(parent:GetFrameStrata() or "HIGH")
-		tab:SetShown(parent:IsShown() == true)
+		end)
+		btn:HookScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
 		if parent.HookScript then
 			pcall(parent.HookScript, parent, "OnShow", function()
 				local cfg = _G.PluribusHive and _G.PluribusHive:GetConfig()
 				if cfg and cfg.attachSideTabs ~= false and not (cfg.replaceNativeBags == true) then
-					tab:ClearAllPoints()
-					tab:SetPoint("TOPLEFT", parent, "TOPRIGHT", 0, isBank and -54 or -36)
-					tab:Show()
+					btn:ClearAllPoints()
+					btn:SetPoint("BOTTOMLEFT", parent, "TOPLEFT", 6, 4)
+					btn:Show()
 				else
-					tab:Hide()
+					btn:Hide()
 				end
 			end)
 			pcall(parent.HookScript, parent, "OnHide", function()
-				tab:Hide()
+				btn:Hide()
 			end)
 		end
 	end
@@ -996,6 +999,264 @@ function PluribusHiveInventory:AttachBagFrameButton()
 		self:AttachToContainerHost(_G.BankFrame, true)
 	end
 	self.bagButtonAttached = true
+end
+
+-- ============================================================================
+-- UNIFIED RESIZABLE "PLURIBUS TASCHEN" DRAWER (All Bag Tools in One Place!)
+-- ============================================================================
+local REPAIR_MODES = {
+	{ key = "PERSONAL_ONLY",  label = "Rep: Eigenes Gold" },
+	{ key = "GUILD_FIRST",    label = "Rep: Gilde -> Eigen" },
+	{ key = "PERSONAL_FIRST", label = "Rep: Eigen -> Gilde" },
+	{ key = "GUILD_ONLY",     label = "Rep: Nur Gilde" },
+}
+
+function PluribusHiveInventory:EnsureBagToolsDrawer()
+	if self.bagToolsDrawer then return self.bagToolsDrawer end
+	local UI = _G.PluribusUIFramework
+	if not UI then return nil end
+
+	local f = UI:CreateFrame("PluribusBagToolsDrawer", UIParent, 620, 470, "Pluribus Taschen & Inventar", "Unified Bag · Sortieren · Auto-Trash & Reparatur · Alts & Gilde")
+	f:SetPoint("CENTER", UIParent, "CENTER", 0, 10)
+	f.selectedChar = nil
+	f.filterScope = "ALL" -- ALL | BAGS | BANK
+	f.searchText = ""
+
+	local body = CreateFrame("Frame", nil, f.content)
+	body:SetPoint("TOPLEFT", f.content, "TOPLEFT", 10, -8)
+	body:SetPoint("BOTTOMRIGHT", f.content, "BOTTOMRIGHT", -10, 8)
+	f.body = body
+
+	if UI.MakeResizable then
+		UI:MakeResizable(f, {
+			storageKey = "PluribusBagToolsDrawer",
+			minWidth = 520,
+			minHeight = 360,
+			maxWidth = 1080,
+			maxHeight = 820,
+			defaultWidth = 620,
+			defaultHeight = 470,
+			onResize = function(_, _, isFinal)
+				if isFinal and f:IsShown() then
+					PluribusHiveInventory:RefreshBagToolsDrawer()
+				end
+			end,
+		})
+	end
+
+	f:Hide()
+	self.bagToolsDrawer = f
+	return f
+end
+
+function PluribusHiveInventory:OpenBagToolsDrawer(charName, scope)
+	local f = self:EnsureBagToolsDrawer()
+	if not f then return end
+	if charName then f.selectedChar = charName end
+	if scope then f.filterScope = scope end
+	f:Show()
+	self:RefreshBagToolsDrawer()
+end
+
+function PluribusHiveInventory:ToggleBagToolsDrawer(charName, scope)
+	local f = self:EnsureBagToolsDrawer()
+	if not f then return end
+	if f:IsShown() and not charName then
+		f:Hide()
+	else
+		self:OpenBagToolsDrawer(charName, scope)
+	end
+end
+
+function PluribusHiveInventory:RefreshBagToolsDrawer()
+	local f = self.bagToolsDrawer
+	if not f or not f:IsShown() then return end
+	local UI = _G.PluribusUIFramework
+	if not UI then return end
+
+	local p = f.body
+	UI:ClearContainer(p)
+	local pw = math.max(490, math.floor((f:GetWidth() or 620) - 24))
+	local ph = math.max(300, math.floor((f:GetHeight() or 470) - 64))
+	local cfg = _G.PluribusHive and _G.PluribusHive:GetConfig() or {}
+
+	-- Row 1: Core Bag Controls (Unified Bag Toggle, Sort, Trash Sell, Trash List, Auto-Repair Mode)
+	local ctrlCard = UI:CreateCard(p, pw, 66)
+	ctrlCard:SetPoint("TOPLEFT", p, "TOPLEFT", 0, -2)
+
+	local uniOn = cfg.replaceNativeBags == true
+	local uniBtn = UI:CreateButton(ctrlCard, uniOn and "Unified Bag: AN" or "Unified Bag: AUS", 118, 22, function()
+		if _G.PluribusHive then
+			_G.PluribusHive:SetConfig("replaceNativeBags", not uniOn)
+			PluribusHiveInventory:SyncNativeBagHooks()
+		end
+		PluribusHiveInventory:RefreshBagToolsDrawer()
+	end, uniOn)
+	uniBtn:SetPoint("TOPLEFT", ctrlCard, "TOPLEFT", 8, -8)
+
+	local sortBtn = UI:CreateButton(ctrlCard, "Taschen sort.", 92, 22, function()
+		PluribusHiveInventory:SortPhysicalBags()
+	end)
+	sortBtn:SetPoint("LEFT", uniBtn, "RIGHT", 5, 0)
+
+	local sellBtn = UI:CreateButton(ctrlCard, "Trash verk.", 80, 22, function()
+		PluribusHiveInventory:SellGrayTrash(false)
+	end)
+	sellBtn:SetPoint("LEFT", sortBtn, "RIGHT", 5, 0)
+
+	local trashBtn = UI:CreateButton(ctrlCard, string.format("Trash (%d)", self:GetCustomTrashCount()), 76, 22, function()
+		PluribusHiveInventory:ToggleTrashManagerWindow()
+	end)
+	trashBtn:SetPoint("LEFT", sellBtn, "RIGHT", 5, 0)
+
+	local restockBtn = UI:CreateButton(ctrlCard, "Restock / Food", 98, 22, function()
+		if _G.PluribusHiveRestocker and _G.PluribusHiveRestocker.Toggle then
+			_G.PluribusHiveRestocker:Toggle("restocker")
+		end
+	end)
+	restockBtn:SetPoint("LEFT", trashBtn, "RIGHT", 5, 0)
+
+	-- Row 1b: Auto-Sell, Auto-Repair Mode, Fast Auto-Loot
+	local sellAutoOn = cfg.autoSellJunk ~= false
+	local autoSellBtn = UI:CreateButton(ctrlCard, sellAutoOn and "Auto-Verkauf: AN" or "Auto-Verkauf: AUS", 122, 20, function()
+		if _G.PluribusHive then _G.PluribusHive:SetConfig("autoSellJunk", not sellAutoOn) end
+		PluribusHiveInventory:RefreshBagToolsDrawer()
+	end, sellAutoOn)
+	autoSellBtn:SetPoint("TOPLEFT", ctrlCard, "TOPLEFT", 8, -36)
+
+	local curRep = cfg.autoRepairMode or "PERSONAL_ONLY"
+	local curRepLbl = "Rep: Eigenes Gold"
+	local curRepIdx = 1
+	for i, rm in ipairs(REPAIR_MODES) do
+		if rm.key == curRep then curRepIdx = i; curRepLbl = rm.label; break end
+	end
+	local repBtn = UI:CreateButton(ctrlCard, curRepLbl, 136, 20, function()
+		local nxt = REPAIR_MODES[(curRepIdx % #REPAIR_MODES) + 1]
+		if _G.PluribusHive then _G.PluribusHive:SetConfig("autoRepairMode", nxt.key) end
+		PluribusHiveInventory:RefreshBagToolsDrawer()
+	end)
+	repBtn:SetPoint("LEFT", autoSellBtn, "RIGHT", 6, 0)
+
+	local fastLootOn = cfg.fastAutoLoot ~= false
+	local lootBtn = UI:CreateButton(ctrlCard, fastLootOn and "Fast-Loot: AN" or "Fast-Loot: AUS", 104, 20, function()
+		if _G.PluribusHive then _G.PluribusHive:SetConfig("fastAutoLoot", not fastLootOn) end
+		PluribusHiveInventory:RefreshBagToolsDrawer()
+	end, fastLootOn)
+	lootBtn:SetPoint("LEFT", repBtn, "RIGHT", 6, 0)
+
+	-- Row 2: Search & Scope Filter (with Item Autocomplete!)
+	local filterCard = UI:CreateCard(p, pw, 34)
+	filterCard:SetPoint("TOPLEFT", ctrlCard, "BOTTOMLEFT", 0, -6)
+
+	local sLbl = UI:CreateLabel(filterCard, "Item suchen:", 0.76, 0.84, 0.94, "GameFontHighlightSmall")
+	sLbl:SetPoint("LEFT", filterCard, "LEFT", 8, 0)
+
+	local sBox = UI:CreateInputBox(filterCard, 178, 22, function()
+		f.searchText = sBox:GetText() or ""
+		PluribusHiveInventory:RefreshBagToolsDrawer()
+	end)
+	sBox:SetPoint("LEFT", sLbl, "RIGHT", 6, 0)
+	sBox:SetText(f.searchText or "")
+	if UI.EnhanceItemInput then
+		UI:EnhanceItemInput(sBox, {
+			onSelect = function(txt)
+				f.searchText = txt or ""
+				PluribusHiveInventory:RefreshBagToolsDrawer()
+			end,
+		})
+	end
+
+	local scopes = { { k = "ALL", l = "Alle", w = 48 }, { k = "BAGS", l = "Taschen", w = 64 }, { k = "BANK", l = "Bank", w = 50 } }
+	local prevS = sBox
+	for _, scDef in ipairs(scopes) do
+		local sb = UI:CreateButton(filterCard, scDef.l, scDef.w, 20, function()
+			f.filterScope = scDef.k
+			PluribusHiveInventory:RefreshBagToolsDrawer()
+		end, f.filterScope == scDef.k)
+		sb:SetPoint("LEFT", prevS, "RIGHT", 5, 0)
+		prevS = sb
+	end
+
+	-- Row 3: Left Character List (Self, Alts, Guild) + Right Item Grid/List
+	local listH = math.max(160, ph - 114)
+	local leftW = 166
+	local rightW = math.max(300, pw - leftW - 8)
+	local chars = self:GetInspectableCharacters()
+	if not f.selectedChar and chars[1] then f.selectedChar = chars[1].name end
+
+	local charScroll = UI:CreateScrollFrame(p, "PluribusBagDrawerCharsScroll", leftW, listH)
+	charScroll:SetPoint("TOPLEFT", filterCard, "BOTTOMLEFT", 0, -6)
+	local csc = charScroll.content
+	local activeChar = chars[1]
+	local cy = -2
+	for _, ch in ipairs(chars) do
+		if ch.name == f.selectedChar then activeChar = ch end
+		local tag = (ch.group == "YOU" and "|cff4ade80[Du]|r ") or (ch.group == "ALT" and "|cff38bdf8[Alt]|r ") or "|cfffbbf24[G]|r "
+		local cb = UI:CreateButton(csc, tag .. ch.name:sub(1, 13), leftW - 22, 24, function()
+			f.selectedChar = ch.name
+			PluribusHiveInventory:RefreshBagToolsDrawer()
+		end, ch.name == f.selectedChar)
+		cb:SetPoint("TOPLEFT", csc, "TOPLEFT", 2, cy)
+		cy = cy - 27
+	end
+	csc:SetHeight(math.max(listH - 8, math.abs(cy) + 10))
+
+	local itemScroll = UI:CreateScrollFrame(p, "PluribusBagDrawerItemsScroll", rightW, listH)
+	itemScroll:SetPoint("TOPLEFT", charScroll, "TOPRIGHT", 8, 0)
+	local isc = itemScroll.content
+	local q = tostring(f.searchText or ""):lower():match("^%s*(.-)%s*$") or ""
+	local iy = -2
+	if q ~= "" then
+		-- Global search across ALL alts & guild!
+		local hits = self:SearchAll(q)
+		for idx, it in ipairs(hits) do
+			if idx > 80 then break end
+			local row = UI:CreateListRow(isc, rightW - 24, 30, idx)
+			row:SetPoint("TOPLEFT", isc, "TOPLEFT", 2, iy)
+			local slot = UI:CreateItemSlot(row, 24, { itemID = it.itemID, name = it.name, link = it.link, quality = it.quality })
+			slot:SetPoint("LEFT", row, "LEFT", 4, 0)
+			local qCol = PluribusUtils:GetQualityColor(it.quality)
+			local l1 = UI:CreateLabel(row, string.format("%s%s|r  |cff94a3b8(%s: %d Tasche / %d Bank)|r", qCol, it.name:sub(1, 22), it.owner, it.bags, it.bank), 1, 1, 1, "GameFontHighlightSmall")
+			l1:SetPoint("LEFT", slot, "RIGHT", 6, 0)
+			iy = iy - 32
+		end
+		if #hits == 0 then
+			local em = UI:CreateLabel(isc, "Keine Treffer in Taschen oder Banken gefunden.", 0.72, 0.80, 0.90, "GameFontHighlightSmall")
+			em:SetPoint("TOPLEFT", isc, "TOPLEFT", 8, -8)
+		end
+	elseif activeChar then
+		local goldStr = PluribusUtils and PluribusUtils:FormatGold(activeChar.gold or 0) or "0c"
+		local hdr = UI:CreateLabel(isc, string.format("|cffffffff%s|r (Lv%d) · Gold: |cfffbbf24%s|r", activeChar.name, activeChar.level or 60, goldStr), 1, 1, 1, "GameFontHighlightSmall")
+		hdr:SetPoint("TOPLEFT", isc, "TOPLEFT", 6, -4)
+		iy = -24
+		local merged = {}
+		if f.filterScope ~= "BANK" then
+			for id, cnt in pairs(activeChar.bags or {}) do merged[id] = (merged[id] or 0) + cnt end
+		end
+		if f.filterScope ~= "BAGS" then
+			for id, cnt in pairs(activeChar.bank or {}) do merged[id] = (merged[id] or 0) + cnt end
+		end
+		local items = {}
+		for id, cnt in pairs(merged) do
+			local nm, lnk, qual = PluribusUtils:GetItemInfo(id)
+			table.insert(items, { itemID = id, count = cnt, name = nm or ("Item #" .. id), link = lnk, quality = qual or 1 })
+		end
+		table.sort(items, function(a, b)
+			if a.quality ~= b.quality then return a.quality > b.quality end
+			return a.name < b.name
+		end)
+		for idx, it in ipairs(items) do
+			local row = UI:CreateListRow(isc, rightW - 24, 30, idx)
+			row:SetPoint("TOPLEFT", isc, "TOPLEFT", 2, iy)
+			local slot = UI:CreateItemSlot(row, 24, { itemID = it.itemID, name = it.name, link = it.link, quality = it.quality, count = it.count })
+			slot:SetPoint("LEFT", row, "LEFT", 4, 0)
+			local qCol = PluribusUtils:GetQualityColor(it.quality)
+			local l1 = UI:CreateLabel(row, string.format("%s%s|r  |cff38bdf8x%d|r", qCol, it.name:sub(1, 28), it.count), 1, 1, 1, "GameFontHighlightSmall")
+			l1:SetPoint("LEFT", slot, "RIGHT", 6, 0)
+			iy = iy - 32
+		end
+	end
+	isc:SetHeight(math.max(listH - 8, math.abs(iy) + 12))
 end
 
 -- ============================================================================
@@ -1295,6 +1556,11 @@ function PluribusHiveInventory:EnsureUnifiedBagWindow()
 		PluribusHiveInventory:RefreshUnifiedBagWindow()
 	end)
 	searchBox:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -46)
+	if UI.EnhanceItemInput then
+		UI:EnhanceItemInput(searchBox, {
+			onSelect = function() PluribusHiveInventory:RefreshUnifiedBagWindow() end,
+		})
+	end
 	f.searchBox = searchBox
 
 	local sortBtn = UI:CreateButton(f, "Sortieren", 68, 22, function()
@@ -1332,10 +1598,8 @@ function PluribusHiveInventory:EnsureUnifiedBagWindow()
 	end)
 	f.trashMgrBtn = trashMgrBtn
 
-	local altBtn = UI:CreateButton(f, "Alts", 44, 22, function()
-		if _G.PluribusMainFrame and _G.PluribusMainFrame.OpenToTab then
-			_G.PluribusMainFrame:OpenToTab("Bags & Bank")
-		end
+	local altBtn = UI:CreateButton(f, "Tools", 44, 22, function()
+		PluribusHiveInventory:ToggleBagToolsDrawer(nil, "ALL")
 	end)
 	altBtn:SetPoint("LEFT", trashMgrBtn, "RIGHT", 4, 0)
 
@@ -1603,6 +1867,7 @@ function PluribusHiveInventory:RefreshUnifiedBagWindow()
 					slot = slot,
 					btn = btn,
 					itemID = itemID,
+					link = link or infoLink,
 					count = count or 1,
 					isLocked = isLocked == true,
 					itemIcon = itemIcon,
@@ -1677,8 +1942,13 @@ function PluribusHiveInventory:RefreshUnifiedBagWindow()
 				if unifiedTrashBadges[btn] then
 					unifiedTrashBadges[btn]:SetShown(entry.isCustomTrash == true)
 				end
+				local arrowShown = false
+				if _G.PluribusGearAdvisor and _G.PluribusGearAdvisor.UpdateItemArrowBadge then
+					local okA, resA = pcall(_G.PluribusGearAdvisor.UpdateItemArrowBadge, _G.PluribusGearAdvisor, btn, entry.link)
+					if okA and resA then arrowShown = true end
+				end
 				if unifiedUpgDots[btn] then
-					unifiedUpgDots[btn]:SetShown(entry.isUpg == true)
+					unifiedUpgDots[btn]:SetShown((not arrowShown) and (entry.isUpg == true))
 				end
 				btn:SetAlpha(entry.matches and 1.0 or 0.16)
 			else
@@ -1692,6 +1962,9 @@ function PluribusHiveInventory:RefreshUnifiedBagWindow()
 				end
 				SetSlotBorderColor(btn, 0.20, 0.27, 0.38, 0.72)
 				UpdateSlotCooldown(btn, entry.bag, entry.slot)
+				if _G.PluribusGearAdvisor and _G.PluribusGearAdvisor.UpdateItemArrowBadge then
+					pcall(_G.PluribusGearAdvisor.UpdateItemArrowBadge, _G.PluribusGearAdvisor, btn, nil)
+				end
 				if unifiedUpgDots[btn] then
 					unifiedUpgDots[btn]:Hide()
 				end
@@ -1950,6 +2223,11 @@ function PluribusHiveInventory:EnsureUnifiedBankWindow()
 		PluribusHiveInventory:RefreshUnifiedBankWindow()
 	end)
 	searchBox:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -46)
+	if UI.EnhanceItemInput then
+		UI:EnhanceItemInput(searchBox, {
+			onSelect = function() PluribusHiveInventory:RefreshUnifiedBankWindow() end,
+		})
+	end
 	f.searchBox = searchBox
 
 	local sortBtn = UI:CreateButton(f, "Sortieren", 68, 22, function()
@@ -1971,10 +2249,8 @@ function PluribusHiveInventory:EnsureUnifiedBankWindow()
 	buySlotBtn:SetPoint("LEFT", sortBtn, "RIGHT", 4, 0)
 	f.buySlotBtn = buySlotBtn
 
-	local altBtn = UI:CreateButton(f, "Alts", 48, 22, function()
-		if _G.PluribusMainFrame and _G.PluribusMainFrame.OpenToTab then
-			_G.PluribusMainFrame:OpenToTab("Bags & Bank")
-		end
+	local altBtn = UI:CreateButton(f, "Tools", 48, 22, function()
+		PluribusHiveInventory:ToggleBagToolsDrawer(nil, "BANK")
 	end)
 	altBtn:SetPoint("LEFT", buySlotBtn, "RIGHT", 4, 0)
 
@@ -2141,7 +2417,7 @@ function PluribusHiveInventory:RefreshUnifiedBankWindow()
 				local matches = catMatch and ((query == "") or dName:lower():find(query, 1, true) ~= nil)
 
 				table.insert(slotEntries, {
-					bag = bag, slot = slot, btn = btn, itemID = itemID,
+					bag = bag, slot = slot, btn = btn, itemID = itemID, link = link or infoLink,
 					count = count or 1, isLocked = isLocked == true,
 					itemIcon = itemIcon, quality = q, nameLower = dName:lower(),
 					catOrder = self:GetItemSortOrder(itemID, q, itemType, classID),
@@ -2195,13 +2471,21 @@ function PluribusHiveInventory:RefreshUnifiedBankWindow()
 				if SetItemButtonDesaturated then pcall(SetItemButtonDesaturated, btn, entry.isLocked == true) end
 				local qc = QUALITY_BORDER_RGB[entry.quality] or QUALITY_BORDER_RGB[1]
 				SetBankSlotBorderColor(btn, qc[1], qc[2], qc[3], 0.95)
-				if unifiedBankUpgDots[btn] then unifiedBankUpgDots[btn]:SetShown(entry.isUpg == true) end
+				local arrowShown = false
+				if _G.PluribusGearAdvisor and _G.PluribusGearAdvisor.UpdateItemArrowBadge then
+					local okA, resA = pcall(_G.PluribusGearAdvisor.UpdateItemArrowBadge, _G.PluribusGearAdvisor, btn, entry.link)
+					if okA and resA then arrowShown = true end
+				end
+				if unifiedBankUpgDots[btn] then unifiedBankUpgDots[btn]:SetShown((not arrowShown) and (entry.isUpg == true)) end
 				btn:SetAlpha(entry.matches and 1.0 or 0.16)
 			else
 				ApplySlotIconTexture(btn, nil)
 				if SetItemButtonCount then pcall(SetItemButtonCount, btn, 0) end
 				if SetItemButtonDesaturated then pcall(SetItemButtonDesaturated, btn, false) end
 				SetBankSlotBorderColor(btn, 0.20, 0.27, 0.38, 0.72)
+				if _G.PluribusGearAdvisor and _G.PluribusGearAdvisor.UpdateItemArrowBadge then
+					pcall(_G.PluribusGearAdvisor.UpdateItemArrowBadge, _G.PluribusGearAdvisor, btn, nil)
+				end
 				if unifiedBankUpgDots[btn] then unifiedBankUpgDots[btn]:Hide() end
 				btn:SetAlpha((query == "" and activeCat == "ALL") and 0.85 or 0.14)
 			end
@@ -2242,6 +2526,10 @@ function PluribusHiveInventory:OpenUnifiedBankWindow()
 end
 
 function PluribusHiveInventory:CloseUnifiedBankWindow()
+	if InCombatLockdown and InCombatLockdown() then
+		self.pendingBankClose = true
+		return
+	end
 	if self.unifiedBankFrame and self.unifiedBankFrame:IsShown() then
 		self.unifiedBankFrame:Hide()
 	end
