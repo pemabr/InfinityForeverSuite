@@ -6,7 +6,7 @@
 ## Dependencies: PluribusCore
 ## OptionalDeps: PluribusDB
 ## X-Category: Map & Minimap
-## X-License: MIT
+## X-License: GPLv3
 
 Data\ExtractedNavMesh.lua
 Modules\HiveGuildTransit.lua

@@ -7,6 +7,12 @@
     "dev": "node server.mjs",
     "start": "node server.mjs",
     "build": "node --check server.mjs",
-    "lint": "node --check server.mjs"
+    "lint": "node --check server.mjs",
+    "test:wow": "node tools/wow-simulator/run_wow_sim.mjs",
+    "test:curseforge": "node tools/curseforge-compliance/check_curseforge_compliance.mjs",
+    "test": "node --test scripts/gemini-agent/agent.test.mjs lib/hiveHealth.test.mjs tools/wow-simulator/sim_and_compliance.test.mjs"
+  },
+  "dependencies": {
+    "fengari": "^0.1.5"
   }
 }

@@ -6,7 +6,7 @@
 ## SavedVariables: PluribusCoreDB
 ## OptionalDeps: PluribusDB
 ## X-Category: Utility
-## X-License: MIT
+## X-License: GPLv3
 
 Localization\Localization.lua
 
