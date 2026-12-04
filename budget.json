@@ -1,7 +1,7 @@
 {
   "version": 1,
   "pacificDay": "2026-12-04",
-  "updatedAt": "2026-12-04T13:56:34.492Z",
+  "updatedAt": "2026-12-04T16:04:36.322Z",
   "models": {
     "gemini-3.1-flash-lite": {
       "requestsToday": 0,
@@ -29,7 +29,8 @@
     }
   },
   "history": [],
-  "runsToday": 2,
+  "runsToday": 3,
   "solvedIssuesToday": 0,
-  "proactiveRunsToday": 0
+  "proactiveRunsToday": 0,
+  "paidModels": {}
 }
