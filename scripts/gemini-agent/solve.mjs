@@ -40,6 +40,7 @@ import {
   DEFAULT_DECISION_MODEL,
   buildPlanDecisionRequest,
   interpretPlanDecisions,
+  normalizeDecisionModelId,
 } from "./decisions.mjs";
 import {
   WIP_HANDOFF_REL,
@@ -421,7 +422,7 @@ async function solveIssue({
   const paidModelId = String(process.env.GEMINI_PAID_MODEL || "gemini-4-neon").trim();
   const paidThinkingLevel = String(process.env.GEMINI_PAID_THINKING_LEVEL || DEFAULT_PAID_THINKING_LEVEL).trim().toUpperCase();
   const paidPlanMode = String(process.env.GEMINI_PAID_PLAN_MODE ?? String(DEFAULT_PAID_PLAN_MODE)).toLowerCase() !== "false";
-  const decisionModelId = String(process.env.GEMINI_DECISION_MODEL || DEFAULT_DECISION_MODEL).trim();
+  const decisionModelId = normalizeDecisionModelId(process.env.GEMINI_DECISION_MODEL || DEFAULT_DECISION_MODEL);
   const freeDraftReview = String(process.env.GEMINI_FREE_DRAFT_REVIEW ?? "true").toLowerCase() !== "false";
 
   // Open or resume isolated WIP branch `ai/issue-<N>` so partial work & `.ai-wip/handoff.json` never pollute `main`
@@ -895,7 +896,7 @@ async function solveIssue({
       if (err?.code === "PAID_KEY_UNAVAILABLE") {
         console.warn(`[Solver] Paid API key unavailable (${err.message}); continuing cleanly without paid escalation.`);
         paidKeyUsable = false;
-        break;
+        continue;
       }
       if (isPaidPhase) {
         validationFeedback = `Paid ${paidModelId}${usedPaidPlanMode ? ` Plan Mode + ${decisionModelId}` : ""} call failed: ${err.message}`;
@@ -988,6 +989,7 @@ async function solveIssue({
     // The fast model drafted the patch using cheap/abundant tokens and passed local Lua 5.1 + WoW Sim checks;
     // now a stronger model with higher thinking reviews ONLY the compact diff + touched files to approve or fix edge cases.
     if (!isPaidPhase && solveRes?.usedFastDraft) {
+      partialEditsApplied = [...new Set([...partialEditsApplied, ...patchResult.changedFiles])];
       const draftDiff = getWipBranchDiffSummary(REPO_ROOT, "origin/main", 18_000);
       const touchedFilesContext = readFilesContext(finalChangedFiles, 65_000);
       const reviewSystem = [
@@ -1140,9 +1142,13 @@ async function solveIssue({
   const paidModeDesc = paidPlanMode
     ? `Plan Mode (\`${paidThinkingLevel}\`) + \`${decisionModelId}\``
     : `\`${paidThinkingLevel}\``;
-  const paidNote = paidAi
-    ? `Escalated to paid \`${paidModelId}\` (${paidModeDesc}) for ${completedPaidAttempts} additional retry attempt(s), which also failed validation.`
-    : `No \`GEMINI_PAID_API_KEY\` secret configured — add it in GitHub Actions Secrets to automatically retry failed issues with \`${paidModelId}\` in ${paidModeDesc}.`;
+  const paidNote = !paidAi
+    ? `No \`GEMINI_PAID_API_KEY\` secret configured — add it in GitHub Actions Secrets to automatically retry failed issues with \`${paidModelId}\` in ${paidModeDesc}.`
+    : !allowPaidForThisIssue
+    ? `Paid escalation skipped by auto-audit spend guard (low/medium \`source:auto-audit\` issues stay free-tier only).`
+    : !paidKeyUsable && completedPaidAttempts === 0
+    ? `Configured \`GEMINI_PAID_API_KEY\` was unavailable or unauthorized, so paid escalation was skipped cleanly.`
+    : `Escalated to paid \`${paidModelId}\` (${paidModeDesc}) for ${completedPaidAttempts} additional retry attempt(s), which also failed validation.`;
 
   await gh.addComment(
     issue.number,
@@ -1301,7 +1307,7 @@ async function main() {
         const paidPlanEnabled =
           String(process.env.GEMINI_PAID_PLAN_MODE ?? String(DEFAULT_PAID_PLAN_MODE)).toLowerCase() !== "false";
         const paidLvl = String(process.env.GEMINI_PAID_THINKING_LEVEL || DEFAULT_PAID_THINKING_LEVEL).trim().toUpperCase();
-        const decModel = String(process.env.GEMINI_DECISION_MODEL || DEFAULT_DECISION_MODEL).trim();
+        const decModel = normalizeDecisionModelId(process.env.GEMINI_DECISION_MODEL || DEFAULT_DECISION_MODEL);
         console.log(
           `[Solver] Paid escalation token detected (${process.env.GEMINI_PAID_MODEL || "gemini-4-neon"} ${paidPlanEnabled ? `Plan Mode @ ${paidLvl} + ${decModel}` : `@ ${paidLvl}`} after failed free-tier attempts).`
         );

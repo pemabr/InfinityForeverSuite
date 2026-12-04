@@ -624,7 +624,10 @@ test("WIP branch manager saves partial edits and .ai-wip/handoff.json across pau
   assert.equal(fs.readFileSync(path.join(tmp, "PluribusCore", "Init.lua"), "utf8"), "local x = 1\n");
   assert.equal(fs.existsSync(path.join(tmp, WIP_HANDOFF_REL)), false);
 
-  // 4. Resume WIP branch -> reads `.ai-wip/handoff.json`, sees partial diff & changed files (excluding .ai-wip)
+  // 4. Resume WIP branch -> reads `.ai-wip/handoff.json`, sees partial diff & changed files (excluding .ai-wip, node_modules & lockfiles)
+  fs.mkdirSync(path.join(tmp, "node_modules", "foo"), { recursive: true });
+  fs.writeFileSync(path.join(tmp, "node_modules", "foo", "index.js"), "module.exports = 1;\n", "utf8");
+  fs.writeFileSync(path.join(tmp, "package-lock.json"), "{}\n", "utf8");
   const b2 = prepareIssueWipBranch(tmp, 42);
   assert.equal(b2.resumedFromRemote, true);
   assert.equal(b2.handoff.completedFreeAttempts, 1);
@@ -815,8 +818,8 @@ test("Paid Neon Plan Mode builds compliant gemini-decision-1 requests, interpret
     normalizeDecisionModelId,
     buildPlanDecisionRequest,
     interpretPlanDecisions,
+    evaluateWithDecisionModel,
   } = await import("./decisions.mjs");
-  const { evaluateWithDecisionModel } = await import("./gemini-client.mjs");
 
   assert.equal(DEFAULT_DECISION_MODEL, "gemini-decision-1");
   assert.equal(normalizeDecisionModelId("models/gemini-decision-1"), "gemini-decision-1");

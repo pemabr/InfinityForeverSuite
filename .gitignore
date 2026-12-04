@@ -1,2 +1,8 @@
+node_modules/
+package-lock.json
+.ai-state/
+dist-release/
 /tools/__pycache__
 /tools/.wowhead_cache
+*.pyc
+.DS_Store
