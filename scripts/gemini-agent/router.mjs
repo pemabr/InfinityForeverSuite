@@ -90,6 +90,113 @@ export function selectModelRoute(
         reason: "End-of-day proactive scan fallback to Hydrogen LOW",
       },
     ];
+  } else if (task === "continuous_audit") {
+    // Use Hydrogen MEDIUM when ample free quota remains for deep bug/perf detection; drop to Flash-Lite when <35% to protect solver budget
+    if (stdPct >= 35) {
+      candidates = [
+        {
+          tier: 2,
+          model: stdModel,
+          thinkingLevel: THINKING_LEVELS.MEDIUM,
+          reason: `Continuous audit routed to ${stdModel} MEDIUM (${stdPct}% free quota available)`,
+        },
+        {
+          tier: 1,
+          model: liteModel,
+          thinkingLevel: THINKING_LEVELS.HIGH,
+          reason: "Continuous audit fallback to high-quota Flash-Lite",
+        },
+      ];
+    } else {
+      candidates = [
+        {
+          tier: 1,
+          model: liteModel,
+          thinkingLevel: THINKING_LEVELS.HIGH,
+          reason: `Preserving Hydrogen quota (${stdPct}% left) — continuous audit routed to Flash-Lite HIGH`,
+        },
+      ];
+    }
+  } else if (task === "solve_draft") {
+    // Fast initial code draft using high-quota Flash-Lite with MINIMAL thinking (preserves scarce Hydrogen tokens)
+    candidates = [
+      {
+        tier: 1,
+        model: liteModel,
+        thinkingLevel: THINKING_LEVELS.MINIMAL,
+        reason: `Fast free-tier code draft on high-quota ${liteModel} (MINIMAL thinking) to conserve scarce ${stdModel} tokens`,
+      },
+      {
+        tier: 2,
+        model: stdModel,
+        thinkingLevel: THINKING_LEVELS.LOW,
+        reason: `Fallback fast draft to ${stdModel} (LOW thinking) because ${liteModel} is unavailable`,
+      },
+    ];
+  } else if (task === "solve_review") {
+    // Stronger-model review & correction of a fast draft (reads compact diff + touched files)
+    const isCritical = priority === "critical";
+    const isHard = complexity >= 4 || isCritical || attempt >= 2;
+    const ultraScarce = stdPct < 15;
+
+    if (isHard) {
+      const deepCfg = catalog[deepModel];
+      const deepLevel =
+        attempt >= 2 && deepCfg?.supportsXHighThinking
+          ? THINKING_LEVELS.XHIGH
+          : THINKING_LEVELS.HIGH;
+      candidates = [
+        {
+          tier: 3,
+          model: deepModel,
+          thinkingLevel: deepLevel,
+          reason: `Deep review & correction on ${deepModel} (${deepLevel}) for high-complexity/critical draft`,
+        },
+        {
+          tier: 2,
+          model: stdModel,
+          thinkingLevel: THINKING_LEVELS.MEDIUM,
+          reason: `Standard review fallback on ${stdModel} (MEDIUM)`,
+        },
+        {
+          tier: 1,
+          model: liteModel,
+          thinkingLevel: THINKING_LEVELS.HIGH,
+          reason: `High-thinking review fallback on ${liteModel} when ${stdModel} quota is exhausted`,
+        },
+      ];
+    } else if (ultraScarce && complexity <= 2) {
+      candidates = [
+        {
+          tier: 1,
+          model: liteModel,
+          thinkingLevel: THINKING_LEVELS.HIGH,
+          reason: `Preserving last ${stdModel} quota (${stdPct}% left) — reviewing simple draft with ${liteModel} (HIGH thinking)`,
+        },
+        {
+          tier: 2,
+          model: stdModel,
+          thinkingLevel: THINKING_LEVELS.MEDIUM,
+          reason: `Fallback review on ${stdModel} (MEDIUM)`,
+        },
+      ];
+    } else {
+      const reviewLevel = abundantEndOfDay ? THINKING_LEVELS.HIGH : THINKING_LEVELS.MEDIUM;
+      candidates = [
+        {
+          tier: 2,
+          model: stdModel,
+          thinkingLevel: reviewLevel,
+          reason: `Reviewing & correcting fast draft with ${stdModel} (${reviewLevel} thinking)`,
+        },
+        {
+          tier: 1,
+          model: liteModel,
+          thinkingLevel: THINKING_LEVELS.HIGH,
+          reason: `Fallback review on ${liteModel} (HIGH thinking) when ${stdModel} quota is exhausted`,
+        },
+      ];
+    }
   } else {
     // Coding / Solving / Fixing tasks
     const isCritical = priority === "critical";

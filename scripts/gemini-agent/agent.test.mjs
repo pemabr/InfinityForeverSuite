@@ -384,3 +384,619 @@ test("Multi-project CurseForge routing resolves TOC, curseforge-projects.json, a
 
   fs.rmSync(tmp, { recursive: true, force: true });
 });
+
+test("CI failure reporter detects affected addons, builds labeled issue payloads, and blocks infinite bot loops", async () => {
+  const {
+    CI_ISSUE_MARKER,
+    detectAffectedAddonsFromLogs,
+    shouldAutoDispatchSolver,
+    buildFailureIssuePayload,
+  } = await import("./report-ci-failure.mjs");
+
+  const sampleLog = [
+    "[FAIL] PluribusNavigation/Modules/HiveNavigation.lua:142: ADDON_ACTION_BLOCKED during combat lockdown",
+    "[FAIL] PluribusEconomy/Modules/HiveMarket.lua:88: attempt to index field 'price' (a nil value)",
+  ].join("\n");
+
+  const detected = detectAffectedAddonsFromLogs(sampleLog);
+  assert.deepEqual(detected, ["PluribusEconomy", "PluribusNavigation"]);
+
+  const payload = buildFailureIssuePayload({
+    failedChecks: ["WoW 1.60.1 API Simulator"],
+    logExcerpts: { "WoW 1.60.1 API Simulator": sampleLog },
+    sha: "abcdef1234567890",
+    refName: "main",
+    workflowName: "WoW API Simulator & CurseForge Compliance Gate",
+    runUrl: "https://github.com/org/repo/actions/runs/42",
+  });
+  assert.match(payload.title, /\[CI Failure\] WoW 1\.60\.1 API Simulator failed on main \(abcdef1\)/);
+  assert.ok(payload.body.includes(CI_ISSUE_MARKER));
+  assert.ok(payload.body.includes("ADDON_ACTION_BLOCKED"));
+  assert.ok(payload.labels.includes("type:bug"));
+  assert.ok(payload.labels.includes("priority:critical"));
+  assert.ok(payload.labels.includes("status:ready-for-ai"));
+  assert.ok(payload.labels.includes("source:ci-failure"));
+  assert.ok(payload.labels.includes("addon:PluribusNavigation"));
+  assert.ok(payload.labels.includes("addon:PluribusEconomy"));
+
+  // Loop-breaker rules:
+  assert.equal(
+    shouldAutoDispatchSolver({ actor: "human-dev", commitMessage: "feat: tweak map pin", sha: "111222333" }).dispatch,
+    true
+  );
+  assert.equal(
+    shouldAutoDispatchSolver({ actor: "pluribus-gemini-bot[bot]", commitMessage: "fix: patch" }).dispatch,
+    false
+  );
+  assert.equal(
+    shouldAutoDispatchSolver({ actor: "human-dev", commitMessage: "fix(nav): guard combat [ai-solved]" }).dispatch,
+    false
+  );
+  assert.equal(
+    shouldAutoDispatchSolver({
+      actor: "human-dev",
+      commitMessage: "feat: test",
+      existingIssue: { labels: [{ name: "status:ai-in-progress" }], body: "" },
+      sha: "999888777",
+    }).dispatch,
+    false
+  );
+  assert.equal(
+    shouldAutoDispatchSolver({
+      actor: "human-dev",
+      commitMessage: "feat: test",
+      existingIssue: { labels: [{ name: "source:ci-failure" }], body: "commit `abcdef1`" },
+      sha: "abcdef1234567890",
+    }).dispatch,
+    false
+  );
+});
+
+test("Timeout checkpoints, stale-lock recovery, and 3-failure free-to-paid Neon XHIGH escalation work end-to-end", async () => {
+  const {
+    parseSolverCheckpoint,
+    formatSolverCheckpointComment,
+    getTimeBudgetStatus,
+    decideNextSolvePhase,
+    findStaleInProgressIssues,
+    buildPaidNeonRequestConfig,
+  } = await import("./checkpoint.mjs");
+  const { recordPaidUsage } = await import("./budget.mjs");
+
+  // 1. Free-tier MUST fail 3 times before paid gemini-4-neon is involved
+  assert.deepEqual(
+    decideNextSolvePhase({ completedFreeAttempts: 0, completedPaidAttempts: 0, hasPaidKey: true }),
+    { phase: "free", attemptNumber: 1, totalInPhase: 3 }
+  );
+  assert.deepEqual(
+    decideNextSolvePhase({ completedFreeAttempts: 1, completedPaidAttempts: 0, hasPaidKey: true }),
+    { phase: "free", attemptNumber: 2, totalInPhase: 3 }
+  );
+  assert.deepEqual(
+    decideNextSolvePhase({ completedFreeAttempts: 2, completedPaidAttempts: 0, hasPaidKey: true }),
+    { phase: "free", attemptNumber: 3, totalInPhase: 3 }
+  );
+  // After 3 failed free attempts -> escalate to paid Neon (2 attempts)
+  assert.deepEqual(
+    decideNextSolvePhase({ completedFreeAttempts: 3, completedPaidAttempts: 0, hasPaidKey: true }),
+    { phase: "paid_neon", attemptNumber: 1, totalInPhase: 2 }
+  );
+  assert.deepEqual(
+    decideNextSolvePhase({ completedFreeAttempts: 3, completedPaidAttempts: 1, hasPaidKey: true }),
+    { phase: "paid_neon", attemptNumber: 2, totalInPhase: 2 }
+  );
+  assert.deepEqual(
+    decideNextSolvePhase({ completedFreeAttempts: 3, completedPaidAttempts: 2, hasPaidKey: true }),
+    { phase: "exhausted", attemptNumber: 0, totalInPhase: 0 }
+  );
+  // Without paid key, stops cleanly after 3 free attempts
+  assert.deepEqual(
+    decideNextSolvePhase({ completedFreeAttempts: 3, completedPaidAttempts: 0, hasPaidKey: false }),
+    { phase: "exhausted", attemptNumber: 0, totalInPhase: 0 }
+  );
+
+  // 2. Checkpoint comment round-trip preserves failed counts, files & feedback
+  const cpBody = formatSolverCheckpointComment({
+    targetFiles: ["PluribusNavigation/Modules/HivePathfinder.lua"],
+    completedFreeAttempts: 3,
+    completedPaidAttempts: 0,
+    handoffCount: 1,
+    lastValidationFeedback: "WoW simulator: nil dereference on line 412",
+    lastModelUsed: "gemini-4-hydrogen (XHIGH)",
+    phase: "paid_neon",
+  });
+  const parsed = parseSolverCheckpoint([{ body: "unrelated comment" }, { body: cpBody }]);
+  assert.equal(parsed.completedFreeAttempts, 3);
+  assert.equal(parsed.completedPaidAttempts, 0);
+  assert.equal(parsed.handoffCount, 1);
+  assert.equal(parsed.phase, "paid_neon");
+  assert.deepEqual(parsed.targetFiles, ["PluribusNavigation/Modules/HivePathfinder.lua"]);
+  assert.match(parsed.lastValidationFeedback, /line 412/);
+
+  // 3. Soft time budget triggers handoff cleanly when headroom is below 10 min
+  const start = 1_000_000;
+  assert.equal(getTimeBudgetStatus({ startedAtMs: start, nowMs: start + 20 * 60_000 }).canStartAttempt, true);
+  assert.equal(getTimeBudgetStatus({ startedAtMs: start, nowMs: start + 36 * 60_000 }).canStartAttempt, false);
+
+  // 4. Stale lock detector finds stuck in-progress issues >= 90 min old and ignores active ones
+  const nowMs = Date.parse("2026-12-03T18:00:00Z");
+  const stale = findStaleInProgressIssues(
+    [
+      { number: 10, state: "open", labels: [{ name: "status:ai-in-progress" }], updated_at: "2026-12-03T16:00:00Z" },
+      { number: 11, state: "open", labels: [{ name: "status:ai-in-progress" }], updated_at: "2026-12-03T17:30:00Z" },
+      { number: 12, state: "open", labels: [{ name: "status:ready-for-ai" }], updated_at: "2026-12-03T12:00:00Z" },
+    ],
+    nowMs
+  );
+  assert.deepEqual(
+    stale.map((s) => s.issue.number),
+    [10]
+  );
+
+  // 5. Paid Neon request config defaults to gemini-4-neon + HIGH (Plan Mode), clamps MINIMAL->LOW on Gemini 4, allows explicit XHIGH override, and uses no deprecated params
+  const builtDefault = buildPaidNeonRequestConfig({
+    model: "gemini-4-neon",
+    systemInstruction: "sys",
+    responseSchema: { type: "OBJECT", properties: {} },
+  });
+  assert.equal(builtDefault.modelId, "gemini-4-neon");
+  assert.equal(builtDefault.thinkingLevel, "HIGH");
+  assert.equal(builtDefault.config.thinkingConfig.thinkingLevel, "HIGH");
+  assert.equal(builtDefault.config.thinkingConfig.thinkingBudget, undefined);
+  assert.equal(builtDefault.config.temperature, undefined);
+  assert.equal(builtDefault.config.responseMimeType, "application/json");
+
+  const builtMinimalClamped = buildPaidNeonRequestConfig({
+    model: "gemini-4-neon",
+    thinkingLevel: "MINIMAL",
+  });
+  assert.equal(builtMinimalClamped.thinkingLevel, "LOW");
+
+  const builtXHigh = buildPaidNeonRequestConfig({
+    model: "gemini-4-neon",
+    thinkingLevel: "XHIGH",
+  });
+  assert.equal(builtXHigh.thinkingLevel, "XHIGH");
+
+  const st = createEmptyBudgetState(new Date("2026-12-03T18:00:00Z"), DEFAULT_MODEL_CATALOG);
+  recordPaidUsage(st, "gemini-4-neon", {
+    promptTokenCount: 12000,
+    candidatesTokenCount: 800,
+    thoughtsTokenCount: 6000,
+    totalTokenCount: 18800,
+  });
+  assert.equal(st.paidModels["gemini-4-neon"].requestsToday, 1);
+  assert.equal(st.paidModels["gemini-4-neon"].thoughtTokensToday, 6000);
+  assert.equal(st.models["gemini-4-hydrogen"].requestsToday, 0);
+  assert.match(formatBudgetMarkdown(st, new Date("2026-12-03T18:00:00Z")), /Paid Escalation Usage/);
+});
+
+test("WIP branch manager saves partial edits and .ai-wip/handoff.json across pauses and removes .ai-wip before merge", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const {
+    WIP_HANDOFF_REL,
+    getWipBranchName,
+    writeWipHandoffFile,
+    readWipHandoffFile,
+    removeWipArtifacts,
+    prepareIssueWipBranch,
+    listWipChangedFiles,
+    getWipBranchDiffSummary,
+  } = await import("./wip-branch.mjs");
+
+  assert.equal(getWipBranchName(42), "ai/issue-42");
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pluribus-wip-"));
+  const git = (...args) => execFileSync("git", args, { cwd: tmp, encoding: "utf8" }).trim();
+
+  git("init", "-b", "main");
+  git("config", "user.name", "Test Bot");
+  git("config", "user.email", "test@example.com");
+
+  fs.mkdirSync(path.join(tmp, "PluribusCore"), { recursive: true });
+  fs.writeFileSync(path.join(tmp, "PluribusCore", "Init.lua"), "local x = 1\n", "utf8");
+  git("add", ".");
+  git("commit", "-m", "initial");
+
+  // 1. Open WIP branch ai/issue-42 from main
+  const b1 = prepareIssueWipBranch(tmp, 42);
+  assert.equal(b1.branch, "ai/issue-42");
+  assert.equal(b1.resumedFromRemote, false);
+  assert.equal(b1.handoff, null);
+
+  // 2. Apply partial valid edit + write `.ai-wip/handoff.json` on quota exhaustion
+  fs.writeFileSync(path.join(tmp, "PluribusCore", "Init.lua"), "local x = 2\n", "utf8");
+  writeWipHandoffFile(tmp, {
+    issueNumber: 42,
+    branch: b1.branch,
+    targetFiles: ["PluribusCore/Init.lua"],
+    completedFreeAttempts: 1,
+    completedPaidAttempts: 0,
+    pauseReason: "quota_exhausted",
+    lastValidationFeedback: "WoW simulator: remaining check on line 10",
+    partialEditsApplied: ["PluribusCore/Init.lua"],
+  });
+  git("add", ".");
+  git("commit", "-m", "wip(#42): save checkpoint");
+
+  // 3. Switch back to main -> main is untouched and has zero .ai-wip files
+  git("checkout", "main");
+  assert.equal(fs.readFileSync(path.join(tmp, "PluribusCore", "Init.lua"), "utf8"), "local x = 1\n");
+  assert.equal(fs.existsSync(path.join(tmp, WIP_HANDOFF_REL)), false);
+
+  // 4. Resume WIP branch -> reads `.ai-wip/handoff.json`, sees partial diff & changed files (excluding .ai-wip)
+  const b2 = prepareIssueWipBranch(tmp, 42);
+  assert.equal(b2.resumedFromRemote, true);
+  assert.equal(b2.handoff.completedFreeAttempts, 1);
+  assert.equal(b2.handoff.pauseReason, "quota_exhausted");
+  assert.deepEqual(listWipChangedFiles(tmp, "main"), ["PluribusCore/Init.lua"]);
+  assert.match(getWipBranchDiffSummary(tmp, "main"), /\+local x = 2/);
+
+  // 5. Remove .ai-wip before merging into main -> main gets the fix and ZERO .ai-wip files
+  assert.equal(removeWipArtifacts(tmp), true);
+  git("rm", "-rf", "--ignore-unmatch", ".ai-wip");
+  fs.writeFileSync(path.join(tmp, "PluribusCore", "Init.lua"), "local x = 3\n", "utf8");
+  git("add", "PluribusCore/Init.lua");
+  git("commit", "-m", "Fix #42: final verified patch");
+
+  git("checkout", "main");
+  git("merge", "--no-ff", "ai/issue-42", "-m", "Merge fix #42");
+  assert.equal(fs.readFileSync(path.join(tmp, "PluribusCore", "Init.lua"), "utf8"), "local x = 3\n");
+  assert.equal(readWipHandoffFile(tmp), null);
+  assert.equal(fs.existsSync(path.join(tmp, ".ai-wip")), false);
+  assert.equal(git("ls-files", ".ai-wip"), "");
+
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test("Continuous bug & optimization scanner enforces queue backpressure, rotating batch cursor, deduplication & paid-spend guard", async () => {
+  const {
+    AUTO_AUDIT_MARKER,
+    evaluateQueueBackpressure,
+    selectRotatingAuditBatch,
+    filterAndRankAuditFindings,
+    buildAuditIssuePayload,
+    computeFindingFingerprint,
+  } = await import("./continuous-audit.mjs");
+  const { allowPaidEscalationForIssue } = await import("./checkpoint.mjs");
+
+  // 1. Backpressure stops scanning when >= 4 open auto-audit issues exist
+  const fourAuditIssues = [1, 2, 3, 4].map((n) => ({
+    number: n,
+    labels: [{ name: "source:auto-audit" }, { name: "status:ready-for-ai" }],
+    body: AUTO_AUDIT_MARKER,
+  }));
+  assert.equal(evaluateQueueBackpressure(fourAuditIssues).shouldScan, false);
+  assert.equal(evaluateQueueBackpressure(fourAuditIssues.slice(0, 2)).shouldScan, true);
+  assert.equal(evaluateQueueBackpressure(fourAuditIssues.slice(0, 2)).remainingAuditSlots, 2);
+
+  // 2. Rotating batch cursor advances cleanly across the suite and wraps around
+  const fakeFiles = [
+    { path: "PluribusCore/A.lua", bytes: 5000 },
+    { path: "PluribusEconomy/B.lua", bytes: 5000 },
+    { path: "PluribusNavigation/C.lua", bytes: 5000 },
+    { path: "PluribusRaid/D.lua", bytes: 5000 },
+  ];
+  const r1 = selectRotatingAuditBatch(fakeFiles, { cursor: 0, batchSize: 2 });
+  assert.deepEqual(r1.selected.map((f) => f.path), ["PluribusCore/A.lua", "PluribusEconomy/B.lua"]);
+  assert.equal(r1.nextCursor, 2);
+  const r2 = selectRotatingAuditBatch(fakeFiles, { cursor: r1.nextCursor, batchSize: 2 });
+  assert.deepEqual(r2.selected.map((f) => f.path), ["PluribusNavigation/C.lua", "PluribusRaid/D.lua"]);
+  assert.equal(r2.nextCursor, 0);
+
+  // 3. Filter rejects low confidence, blocked PluribusDB paths, and duplicates against existing issues
+  const existingFp = computeFindingFingerprint({
+    addon: "PluribusCore",
+    file: "PluribusCore/A.lua",
+    type: "bug",
+    title: "Fix nil crash in A.lua",
+  });
+  const openIssues = [
+    {
+      number: 99,
+      title: "[Auto-Audit] Fix nil crash in A.lua",
+      body: `${AUTO_AUDIT_MARKER}\n<!-- pluribus-auto-audit:fp=${existingFp} -->`,
+      labels: [{ name: "source:auto-audit" }],
+    },
+  ];
+
+  const curated = filterAndRankAuditFindings(
+    [
+      {
+        title: "Fix nil crash in A.lua",
+        file: "PluribusCore/A.lua",
+        type: "bug",
+        priority: "high",
+        complexity: 2,
+        confidence: 95,
+        description: "Duplicate finding that should be filtered out completely.",
+        suggestedFix: "Add nil guard.",
+      },
+      {
+        title: "Touch generated DB file",
+        file: "PluribusDB/Data/Items.lua",
+        type: "bug",
+        priority: "critical",
+        complexity: 1,
+        confidence: 99,
+        description: "Blocked path inside PluribusDB should never become an issue.",
+        suggestedFix: "None",
+      },
+      {
+        title: "Speculative micro-nit",
+        file: "PluribusNavigation/C.lua",
+        type: "enhancement",
+        priority: "low",
+        complexity: 1,
+        confidence: 50,
+        description: "Low confidence nit below threshold should be dropped.",
+        suggestedFix: "None",
+      },
+      {
+        title: "Throttle OnUpdate table allocation in HivePathfinder",
+        file: "PluribusNavigation/Modules/HivePathfinder.lua",
+        type: "performance",
+        priority: "high",
+        complexity: 3,
+        confidence: 88,
+        description: "Per-frame table allocation inside OnUpdate causes GC spikes during travel.",
+        suggestedFix: "Reuse module-level scratch table across frames.",
+      },
+    ],
+    { openIssues, minConfidence: 75, maxResults: 2 }
+  );
+
+  assert.equal(curated.length, 1);
+  assert.equal(curated[0].addon, "PluribusNavigation");
+  assert.equal(curated[0].type, "performance");
+  const payload = buildAuditIssuePayload(curated[0]);
+  assert.ok(payload.labels.includes("source:auto-audit"));
+  assert.ok(payload.labels.includes("status:ready-for-ai"));
+  assert.ok(payload.labels.includes("addon:PluribusNavigation"));
+  assert.ok(payload.body.includes(AUTO_AUDIT_MARKER));
+
+  // 4. Paid Neon spend guard: low/medium auto-audit optimizations stay free-tier only; critical/high bugs & user issues allowed
+  assert.equal(
+    allowPaidEscalationForIssue({ labels: [{ name: "source:auto-audit" }, { name: "priority:low" }] }),
+    false
+  );
+  assert.equal(
+    allowPaidEscalationForIssue({ labels: [{ name: "source:auto-audit" }, { name: "priority:medium" }] }),
+    false
+  );
+  assert.equal(
+    allowPaidEscalationForIssue({ labels: [{ name: "source:auto-audit" }, { name: "priority:high" }] }),
+    true
+  );
+  assert.equal(
+    allowPaidEscalationForIssue({ labels: [{ name: "type:bug" }, { name: "priority:low" }] }),
+    true
+  );
+
+  // 5. Router continuous_audit route uses Hydrogen MEDIUM when ample quota, Flash-Lite HIGH when < 35%
+  const now = new Date("2026-12-03T18:00:00Z");
+  const st = createEmptyBudgetState(now, DEFAULT_MODEL_CATALOG);
+  const routePlentiful = selectModelRoute(st, { task: "continuous_audit", now });
+  assert.equal(routePlentiful[0].model, "gemini-4-hydrogen");
+  st.models["gemini-4-hydrogen"].requestsToday = 200; // 20% left (<35%)
+  const routeScarce = selectModelRoute(st, { task: "continuous_audit", now });
+  assert.equal(routeScarce[0].model, "gemini-3.1-flash-lite");
+
+  // 6. auditCursor survives Pacific Time midnight rollover
+  st.auditCursor = 17;
+  const rolled = normalizeBudgetState(st, new Date("2026-12-04T10:00:00Z"), DEFAULT_MODEL_CATALOG);
+  assert.equal(rolled.auditCursor, 17);
+
+  // 7. Missing paid key (even with forcePaidNeon=true) and paid quota exhaustion degrade cleanly without failing
+  const { decideNextSolvePhase, classifyPaidApiError } = await import("./checkpoint.mjs");
+  const { recordPaidQuotaExhausted, isPaidModelExhausted } = await import("./budget.mjs");
+
+  assert.deepEqual(
+    decideNextSolvePhase({ completedFreeAttempts: 0, completedPaidAttempts: 0, hasPaidKey: false, forcePaidNeon: true }),
+    { phase: "free", attemptNumber: 1, totalInPhase: 3 }
+  );
+  assert.equal(classifyPaidApiError({ status: 429, message: "RESOURCE_EXHAUSTED: spending cap reached" }), "PAID_QUOTA_EXHAUSTED");
+  assert.equal(classifyPaidApiError({ status: 403, message: "PERMISSION_DENIED: billing disabled" }), "PAID_QUOTA_EXHAUSTED");
+  assert.equal(classifyPaidApiError({ status: 401, message: "API_KEY_INVALID" }), "PAID_KEY_UNAVAILABLE");
+
+  const stPaid = createEmptyBudgetState(now, DEFAULT_MODEL_CATALOG);
+  assert.equal(isPaidModelExhausted(stPaid, "gemini-4-neon"), false);
+  recordPaidQuotaExhausted(stPaid, "gemini-4-neon", "429 RESOURCE_EXHAUSTED", now);
+  assert.equal(isPaidModelExhausted(stPaid, "gemini-4-neon"), true);
+  assert.match(formatBudgetMarkdown(stPaid, now), /Quota Reached \(Paused\)/);
+  // Paid exhaustion resets cleanly on next Pacific Time day
+  const rolledPaid = normalizeBudgetState(stPaid, new Date("2026-12-04T10:00:00Z"), DEFAULT_MODEL_CATALOG);
+  assert.equal(isPaidModelExhausted(rolledPaid, "gemini-4-neon"), false);
+});
+
+test("Paid Neon Plan Mode builds compliant gemini-decision-1 requests, interprets approval/rejection, and tracks decision usage", async () => {
+  const {
+    DEFAULT_DECISION_MODEL,
+    normalizeDecisionModelId,
+    buildPlanDecisionRequest,
+    interpretPlanDecisions,
+  } = await import("./decisions.mjs");
+  const { evaluateWithDecisionModel } = await import("./gemini-client.mjs");
+
+  assert.equal(DEFAULT_DECISION_MODEL, "gemini-decision-1");
+  assert.equal(normalizeDecisionModelId("models/gemini-decision-1"), "gemini-decision-1");
+  assert.equal(normalizeDecisionModelId("gemini-decision-1"), "gemini-decision-1");
+
+  const sampleIssue = {
+    number: 3,
+    title: "Raid marker bar triggers ADDON_ACTION_FORBIDDEN in combat",
+    body: "Clicking a marker icon calls SetRaidTarget directly and triggers Blizzard taint error.",
+    labels: [{ name: "type:bug" }, { name: "priority:high" }, { name: "addon:PluribusRaid" }],
+  };
+  const samplePlan = {
+    rootCause: "SetRaidTarget is protected in combat when invoked from a plain Button OnClick handler.",
+    targetFiles: ["PluribusRaid/Modules/HiveRaidTools.lua"],
+    approachOptions: [
+      {
+        id: "secure_macro_buttons",
+        summary: "Use SecureActionButtonTemplate with macrotext1='/tm N' and shift-macrotext1='/tm [@mouseover,exists] N'.",
+        tradeoffs: "Zero taint and works in combat.",
+        riskLevel: "low",
+      },
+      {
+        id: "block_in_combat",
+        summary: "Guard SetRaidTarget with InCombatLockdown() and disable marking in combat.",
+        tradeoffs: "Simple, but raid leaders cannot mark mid-fight.",
+        riskLevel: "medium",
+      },
+    ],
+    clarifyingQuestions: [
+      {
+        id: "mouseover_support",
+        question: "How should Shift+Left-Click behave on raid marker buttons?",
+        options: [
+          { id: "shift_mouseover", label: "Shift-click mouseover", description: "Mark @mouseover when Shift is held" },
+          { id: "target_only", label: "Target only", description: "Always mark current target only" },
+        ],
+      },
+    ],
+    steps: ["Create buttons with SecureActionButtonTemplate", "Set type='macro' and macrotext attributes"],
+    recommendedChannel: "beta",
+    recommendedBump: "patch",
+    cannotSolveReason: "",
+  };
+
+  const { request, meta } = buildPlanDecisionRequest({
+    issue: sampleIssue,
+    plan: samplePlan,
+    model: "models/gemini-decision-1",
+  });
+
+  // Strict Decisions API request shape: bare model ID, snake_case input blocks, valid keys, zero unsupported params
+  assert.equal(request.model, "gemini-decision-1");
+  assert.ok(Array.isArray(request.input) && request.input.length >= 4);
+  assert.equal(request.input[0].type, "text");
+  assert.equal(request.stream, undefined);
+  assert.equal(request.tools, undefined);
+  assert.equal(request.thinking_level, undefined);
+  for (const key of Object.keys(request.questions)) {
+    assert.match(key, /^[A-Za-z0-9_-]{1,64}$/);
+  }
+  assert.equal(request.questions.plan_ready.type, "noul");
+  assert.equal(request.questions.risk_score.type, "score");
+  assert.equal(request.questions.release_channel.type, "choice");
+  assert.equal(request.questions.selected_approach.type, "choice");
+  assert.equal(request.questions.q_1.type, "choice");
+
+  // Approved plan decision interpretation
+  const approvedRes = {
+    answers: {
+      plan_ready: { type: "noul", noul: 0.94, confidence: 0.9 },
+      risk_score: { type: "score", score: 0.8, confidence: 0.85 },
+      release_channel: { type: "choice", choice: "beta", confidence: 0.82 },
+      selected_approach: { type: "choice", choice: "secure_macro_buttons", confidence: 0.91 },
+      q_1: { type: "choice", choice: "shift_mouseover", confidence: 0.88 },
+    },
+    usage: { total_input_tokens: 420, total_output_tokens: 0, total_tokens: 420 },
+  };
+  const okOutcome = interpretPlanDecisions(approvedRes, meta);
+  assert.equal(okOutcome.approved, true);
+  assert.equal(okOutcome.selectedApproachId, "secure_macro_buttons");
+  assert.equal(okOutcome.releaseChannel, "beta");
+  assert.equal(okOutcome.resolvedQuestions.length, 1);
+  assert.equal(okOutcome.resolvedQuestions[0].selectedOption, "shift_mouseover");
+  assert.match(okOutcome.executionDirective, /secure_macro_buttons/);
+  assert.match(okOutcome.executionDirective, /shift_mouseover/);
+
+  // Rejected plan (low readiness or high risk) must block execution
+  const rejectedOutcome = interpretPlanDecisions(
+    {
+      answers: {
+        plan_ready: { type: "noul", noul: 0.35, confidence: 0.8 },
+        risk_score: { type: "score", score: 2.9, confidence: 0.85 },
+        release_channel: { type: "choice", choice: "alpha", confidence: 0.7 },
+      },
+    },
+    meta
+  );
+  assert.equal(rejectedOutcome.approved, false);
+  assert.match(rejectedOutcome.rejectionReason, /below threshold/);
+  assert.match(rejectedOutcome.rejectionReason, /above max allowed/);
+
+  // Missing answers must throw (never fabricate fallback answers)
+  assert.throws(() => interpretPlanDecisions({ prompt_feedback: { block_reason: "SAFETY" } }, meta), /returned no answers/);
+
+  // evaluateWithDecisionModel invokes decisions.create with bare model ID & records usage in paidModels
+  const now = new Date("2026-12-03T18:00:00Z");
+  const st = createEmptyBudgetState(now, DEFAULT_MODEL_CATALOG);
+  let capturedArgs = null;
+  const mockDecisionsAi = {
+    decisions: {
+      create: async (args) => {
+        capturedArgs = args;
+        return approvedRes;
+      },
+    },
+  };
+  const evalRes = await evaluateWithDecisionModel({
+    decisionsAi: mockDecisionsAi,
+    budgetState: st,
+    model: "models/gemini-decision-1",
+    input: request.input,
+    questions: request.questions,
+  });
+  assert.equal(capturedArgs.model, "gemini-decision-1");
+  assert.equal(evalRes.model, "gemini-decision-1");
+  assert.equal(st.paidModels["gemini-decision-1"].requestsToday, 1);
+  assert.equal(st.paidModels["gemini-decision-1"].totalTokensToday, 420);
+
+  // Quota error classification on Decisions API
+  const quotaDecisionsAi = {
+    decisions: {
+      create: async () => {
+        const e = new Error("429 RESOURCE_EXHAUSTED: spending cap reached");
+        e.status = 429;
+        throw e;
+      },
+    },
+  };
+  await assert.rejects(
+    () =>
+      evaluateWithDecisionModel({
+        decisionsAi: quotaDecisionsAi,
+        budgetState: st,
+        model: "gemini-decision-1",
+        input: request.input,
+        questions: request.questions,
+      }),
+    (err) => err.code === "PAID_QUOTA_EXHAUSTED"
+  );
+  assert.equal(st.paidModels["gemini-decision-1"].dailyExhausted, true);
+});
+
+test("Free-tier fast-draft and stronger-model review routes save scarce Hydrogen tokens", () => {
+  const now = new Date("2026-12-02T18:00:00Z");
+  const st = createEmptyBudgetState(now, DEFAULT_MODEL_CATALOG);
+
+  // 1. Fast draft uses high-quota Flash-Lite with MINIMAL thinking (no heavy thinking tokens)
+  const draftRoute = selectModelRoute(st, { task: "solve_draft", priority: "high", complexity: 3, attempt: 1, now });
+  assert.equal(draftRoute[0].model, "gemini-3.1-flash-lite");
+  assert.equal(draftRoute[0].thinkingLevel, THINKING_LEVELS.MINIMAL);
+  assert.equal(draftRoute[1].model, "gemini-4-hydrogen");
+  assert.equal(draftRoute[1].thinkingLevel, THINKING_LEVELS.LOW);
+
+  // 2. Standard review uses Hydrogen MEDIUM to review compact diff + touched files
+  const stdReview = selectModelRoute(st, { task: "solve_review", priority: "medium", complexity: 2, attempt: 1, now });
+  assert.equal(stdReview[0].model, "gemini-4-hydrogen");
+  assert.equal(stdReview[0].thinkingLevel, THINKING_LEVELS.MEDIUM);
+
+  // 3. Critical/complex review escalates to Hydrogen HIGH
+  const deepReview = selectModelRoute(st, { task: "solve_review", priority: "critical", complexity: 4, attempt: 1, now });
+  assert.equal(deepReview[0].model, "gemini-4-hydrogen");
+  assert.equal(deepReview[0].thinkingLevel, THINKING_LEVELS.HIGH);
+
+  // 4. When Hydrogen quota is critically low (<15%), simple draft review stays on Flash-Lite HIGH to protect last Hydrogen tokens
+  st.models["gemini-4-hydrogen"].requestsToday = 225; // 10% left
+  const scarceReview = selectModelRoute(st, { task: "solve_review", priority: "medium", complexity: 2, attempt: 1, now });
+  assert.equal(scarceReview[0].model, "gemini-3.1-flash-lite");
+  assert.equal(scarceReview[0].thinkingLevel, THINKING_LEVELS.HIGH);
+});
+
+
+
+
