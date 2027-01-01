@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "pacificDay": "2026-12-31",
-  "updatedAt": "2027-01-01T06:49:34.696Z",
+  "pacificDay": "2027-01-01",
+  "updatedAt": "2027-01-01T13:53:21.245Z",
   "models": {
     "gemini-3.1-flash-lite": {
       "requestsToday": 0,
@@ -30,23 +30,6 @@
   },
   "paidModels": {},
   "history": [
-    {
-      "pacificDay": "2026-12-17",
-      "solvedIssues": 0,
-      "proactiveRuns": 0,
-      "models": {
-        "gemini-3.1-flash-lite": {
-          "requests": 0,
-          "tokens": 0,
-          "observedDailyCap": null
-        },
-        "gemini-4-hydrogen": {
-          "requests": 0,
-          "tokens": 0,
-          "observedDailyCap": null
-        }
-      }
-    },
     {
       "pacificDay": "2026-12-18",
       "solvedIssues": 0,
@@ -267,9 +250,26 @@
           "observedDailyCap": null
         }
       }
+    },
+    {
+      "pacificDay": "2026-12-31",
+      "solvedIssues": 0,
+      "proactiveRuns": 0,
+      "models": {
+        "gemini-3.1-flash-lite": {
+          "requests": 0,
+          "tokens": 0,
+          "observedDailyCap": null
+        },
+        "gemini-4-hydrogen": {
+          "requests": 0,
+          "tokens": 0,
+          "observedDailyCap": null
+        }
+      }
     }
   ],
-  "runsToday": 12,
+  "runsToday": 1,
   "solvedIssuesToday": 0,
   "proactiveRunsToday": 0,
   "auditCursor": 0
